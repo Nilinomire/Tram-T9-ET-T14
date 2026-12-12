@@ -24,9 +24,10 @@ export default defineConfig(() => {
           short_name: 'Tram T9/T14',
           description:
             'Simulateur de conduite des lignes de tramway T9 et T14 en Île-de-France.',
+          lang: 'fr',
           theme_color: '#0B1117',
           background_color: '#0B1117',
-          display: 'fullscreen',
+          display: 'standalone',
           orientation: 'landscape',
           start_url: base,
           scope: base,
