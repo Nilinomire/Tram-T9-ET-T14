@@ -40,7 +40,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'BRIE_VILLAGE',
-    dwellSeconds: 9,
+    dwellSeconds: 13,
     crowdLevel: 'LOW',
     platformPassengers: 3,
     paxPer30Sec: 0.35,
@@ -54,7 +54,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'BRIE_VILLAGE',
-    dwellSeconds: 14,
+    dwellSeconds: 16,
     crowdLevel: 'MEDIUM',
     platformPassengers: 5,
     paxPer30Sec: 0.55,
@@ -69,7 +69,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'VALLEE_GRAND_MORIN',
-    dwellSeconds: 8,
+    dwellSeconds: 12,
     crowdLevel: 'LOW',
     platformPassengers: 2,
     paxPer30Sec: 0.18,
@@ -228,6 +228,19 @@ export interface BuiltT14Route {
   startS: number;
 }
 
+const T14_LEG_TRAVEL_SEC: Record<string, number> = {
+  'esbly|montry-conde': 178,
+  'montry-conde|couilly-saint-germain-quincy': 217,
+  'couilly-saint-germain-quincy|villiers-montbarbin': 228,
+  'villiers-montbarbin|crecy-la-chapelle': 246,
+};
+
+function getT14LegTravelSec(fromId: string, toId: string, distM: number): number {
+  const keyA = `${fromId}|${toId}`;
+  const keyB = `${toId}|${fromId}`;
+  return T14_LEG_TRAVEL_SEC[keyA] ?? T14_LEG_TRAVEL_SEC[keyB] ?? Math.round(distM / 12.2 + 24);
+}
+
 export function buildT14RouteData(
   direction: Direction,
   startStationOrder = 0
@@ -240,15 +253,17 @@ export function buildT14RouteData(
       ? southboundDist
       : T14_TOTAL_LINE_LENGTH_M - southboundDist;
 
-  // ~13 min de parcours commercial sur 9,9 km (~45 km/h commercial incluant arrêts et PN)
-  let accumSec = 0;
+  // ~15 min de parcours commercial sur 9,9 km (calibré sur les vitesses 30/50/70/80, PN et arrêts)
+  const initialDepSec = 15;
+  let accumSec = initialDepSec;
   const stations: RouteStation[] = orderedDefs.map((def, idx) => {
     const s = mapS(def.distanceM);
     if (idx > 0) {
-      const prevS = mapS(orderedDefs[idx - 1].distanceM);
+      const prevDef = orderedDefs[idx - 1];
+      const prevS = mapS(prevDef.distanceM);
       const dist = Math.abs(s - prevS);
-      const travelSec = Math.round(dist / 13.8 + 18);
-      accumSec += orderedDefs[idx - 1].dwellSeconds + travelSec;
+      const travelSec = getT14LegTravelSec(prevDef.id, def.id, dist);
+      accumSec += (idx > 1 ? prevDef.dwellSeconds : 0) + travelSec;
     }
     return {
       id: def.id,
@@ -261,7 +276,7 @@ export function buildT14RouteData(
       scenery: def.scenery,
       isExtension: false,
       scheduledArrivalSec: idx === 0 ? 0 : accumSec,
-      scheduledDepartureSec: idx === 0 ? 12 : accumSec + def.dwellSeconds,
+      scheduledDepartureSec: idx === 0 ? initialDepSec : accumSec + def.dwellSeconds,
       actualArrivalSec: idx === 0 ? 0 : null,
       actualDepartureSec: null,
       served: false,

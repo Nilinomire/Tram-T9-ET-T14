@@ -4240,8 +4240,12 @@ export class TramSimulationEngine {
     let cursor = baseDepSimSec;
     for (let i = termIdx - 1; i >= 0; i--) {
       const distM = Math.max(0, this.stations[i + 1].s - this.stations[i].s);
-      const speedMps = this.lineId === 'T14' ? 13.8 : 8.2;
-      const travelSec = Math.round(distM / speedMps + (this.lineId === 'T14' ? 18 : 12));
+      const t14ForwardLeg = Math.max(
+        60,
+        this.stations[i + 1].scheduledArrivalSec - this.stations[i].scheduledDepartureSec
+      );
+      const travelSec =
+        this.lineId === 'T14' ? t14ForwardLeg : Math.round(distM / 8.2 + 12);
       cursor += travelSec;
       const arrivalSec = cursor;
       const dwell = i === 0 ? 0 : this.stations[i].dwellSeconds;
@@ -5566,13 +5570,12 @@ export class TramSimulationEngine {
     const isFastScale = timeScale >= 12;
 
     if (isFastScale) {
-      // Pour les vitesses élevées (x12, x16, x20) : horloge, trams et écrans SIEL rapides et fluides sans saturer le thread
+      // Pour les vitesses élevées (x12, x16, x20) : sous-pas fins synchronisés entre physique, signaux et IA pour éviter tout blocage
       const totalSimDt = Math.min(0.55, Math.max(0.001, dtRaw * timeScale));
-      const subSteps = Math.min(4, Math.max(1, Math.ceil(totalSimDt / 0.12)));
+      const subSteps = Math.min(10, Math.max(1, Math.ceil(totalSimDt / 0.055)));
       const subDt = totalSimDt / subSteps;
       for (let s = 0; s < subSteps; s++) {
-        const aiDt = s === subSteps - 1 ? totalSimDt : 0;
-        this.stepSimulation(subDt, aiDt, subDt);
+        this.stepSimulation(subDt, subDt, subDt);
       }
     } else {
       const baseDt = Math.min(0.04, Math.max(0.001, dtRaw));
@@ -9101,32 +9104,16 @@ export class TramSimulationEngine {
       return;
     }
 
-    // Si la rame est déjà portes fermées & verrouillées à quai intermédiaire, on garantit que cet arrêt est marqué desservi pour éviter tout blocage/réouverture au départ
-    if (atPlat && this.tram.doorState === 'CLOSED' && this.tram.doorsLocked) {
-      const isFinalTermAtPlat = isCabA
-        ? atPlat.id === activeTermSt.id
-        : atPlat.id === origSt.id || atPlat.id === personalTpSt?.id;
-      if (!isFinalTermAtPlat) {
-        if (isCabA) {
-          atPlat.served = true;
-        } else {
-          this.returnServedIds.add(atPlat.id);
-        }
-      }
-    }
-
     // Prochaine station devant la rame joueur (Cab A sens +s, Cab B sens -s), en respectant Sauter arrêt & TP individuel
+    // Ne jamais marquer une station comme desservie avant d'avoir quitté la zone de quai (±11.5 m)
+    const tramLenAuto = this.getTramLengthM();
     let nextStopS: number | null = null;
     let nextStopSt: RouteStation | null = null;
-    const closedPastTol = this.tram.doorState === 'CLOSED' && this.tram.doorsLocked ? 0.8 : 3.5;
+    const closedPastTol = 11.5;
     if (isCabA) {
       for (const st of this.stations) {
         if (personalTpSt && st.s > personalTpSt.s + 2) break;
         if (st.s < this.tram.s - closedPastTol && st.id !== activeTermSt.id) {
-          st.served = true;
-          continue;
-        }
-        if (atPlat?.id === st.id && this.tram.doorState === 'CLOSED' && this.tram.doorsLocked && st.id !== activeTermSt.id) {
           st.served = true;
           continue;
         }
@@ -9154,14 +9141,10 @@ export class TramSimulationEngine {
     } else {
       for (let i = this.stations.length - 1; i >= 0; i--) {
         const st = this.stations[i];
-        const stopS = st.s - 45;
+        const stopS = st.s - tramLenAuto;
         if (personalTpSt && st.s < personalTpSt.s - 2) break;
         const isFinalB = st.id === origSt.id || st.id === personalTpSt?.id;
         if (stopS > this.tram.s + closedPastTol && !isFinalB) {
-          this.returnServedIds.add(st.id);
-          continue;
-        }
-        if (atPlat?.id === st.id && this.tram.doorState === 'CLOSED' && this.tram.doorsLocked && !isFinalB) {
           this.returnServedIds.add(st.id);
           continue;
         }
@@ -9214,6 +9197,7 @@ export class TramSimulationEngine {
       this.tram.s <= diagOrigAnchorS + 68 &&
       this.tram.s >= diagOrigAnchorS - 62;
 
+    const autoLookaheadM = 400;
     for (const ix of this.intersections) {
       if (isCabA) {
         const isTrack1TermRailSignal =
@@ -9225,13 +9209,13 @@ export class TramSimulationEngine {
         if (playerDivertedToTermDep && isTrack1TermRailSignal) continue;
         const lineS = ix.s - ix.widthM * 0.5 - 3.5;
         const distToLine = lineS - this.tram.s;
-        if (distToLine < -0.5 || distToLine >= 120) continue;
+        if (distToLine < -0.5 || distToLine >= autoLookaheadM) continue;
 
         const hasFaultOverride = (ix.faultTimer ?? 0) > 0 && this.pccOverrideSignalId === ix.id;
         const carOnRails =
           ix.kind === 'INTERSECTION' &&
           ix.vehicles.some((v) => Math.abs(v.lateralPos) < 2.2 && (v.strandedOnRails || v.speedMs < 4.5));
-        const discStop = ix.r17 === 'DISC' && distToLine > 3.2 && this.tram.speedMs < 6.5;
+        const discStop = ix.r17 === 'DISC' && (distToLine > 18 || this.tram.speedMs < 5.5);
         const obstacleBlocking =
           this.emergencyVehicleIxId === ix.id ||
           this.blockingCarIxId === ix.id ||
@@ -9269,7 +9253,7 @@ export class TramSimulationEngine {
         }
         const stopLineS = ix.s + ix.widthM * 0.5 + 3.5;
         const distToLine = this.tram.s - stopLineS;
-        if (distToLine < -0.5 || distToLine >= 120) continue;
+        if (distToLine < -0.5 || distToLine >= autoLookaheadM) continue;
 
         const hasFaultOverride = (ix.faultTimer ?? 0) > 0 && this.pccOverrideSignalId === ix.id;
         const carOnRails =
@@ -9281,7 +9265,7 @@ export class TramSimulationEngine {
               (v.strandedOnRails || v.speedMs < 4.5)
           );
         const revAspect = ix.r17Rev ?? ix.r17;
-        const discStop = revAspect === 'DISC' && distToLine > 3.2 && this.tram.speedMs < 6.5;
+        const discStop = revAspect === 'DISC' && (distToLine > 18 || this.tram.speedMs < 5.5);
         const obstacleBlocking =
           this.emergencyVehicleIxId === ix.id ||
           this.blockingCarIxId === ix.id ||
@@ -9306,13 +9290,13 @@ export class TramSimulationEngine {
 
     if (isCabA && this.terminusSwitch && this.terminusSwitch.aspect === 'RED_HORIZONTAL') {
       const swDist = this.terminusSwitch.s - 3 - this.tram.s;
-      if (swDist >= -0.5 && swDist < 120) {
+      if (swDist >= -0.5 && swDist < autoLookaheadM) {
         redStopS = Math.min(redStopS ?? Infinity, Math.max(this.tram.s, this.terminusSwitch.s - 3));
       }
     }
     if (!isCabA && this.originSwitch && this.originSwitch.aspect === 'RED_HORIZONTAL') {
       const swDist = this.tram.s - (this.originSwitch.s + 3);
-      if (swDist >= -0.5 && swDist < 120) {
+      if (swDist >= -0.5 && swDist < autoLookaheadM) {
         redStopS = Math.max(redStopS ?? -Infinity, Math.min(this.tram.s, this.originSwitch.s + 3));
       }
     }
@@ -9325,12 +9309,12 @@ export class TramSimulationEngine {
       ) {
         if (isCabA && Math.abs(sc.lateralX) < 2.0) {
           const stopS = sc.s - 18;
-          if (stopS >= this.tram.s - 0.5 && stopS - this.tram.s < 120) {
+          if (stopS >= this.tram.s - 0.5 && stopS - this.tram.s < autoLookaheadM) {
             redStopS = Math.min(redStopS ?? Infinity, Math.max(this.tram.s, stopS));
           }
         } else if (!isCabA && sc.lateralX < -1.2 && sc.lateralX > -6.0) {
           const stopS = sc.s + 18;
-          if (stopS <= this.tram.s + 0.5 && this.tram.s - stopS < 120) {
+          if (stopS <= this.tram.s + 0.5 && this.tram.s - stopS < autoLookaheadM) {
             redStopS = Math.max(redStopS ?? -Infinity, Math.min(this.tram.s, stopS));
           }
         }
@@ -9342,7 +9326,7 @@ export class TramSimulationEngine {
         if (
           Math.abs((a.lateralX ?? 0) - this.tram.lateralX) < 1.8 &&
           a.s > this.tram.s &&
-          a.s - this.tram.s < 140
+          a.s - this.tram.s < autoLookaheadM
         ) {
           redStopS = Math.min(redStopS ?? Infinity, Math.max(this.tram.s, a.s - TRAM_LENGTH_M - 18));
         }
@@ -9352,7 +9336,7 @@ export class TramSimulationEngine {
         if (
           Math.abs((o.lateralX ?? -3.6) - this.tram.lateralX) < 1.8 &&
           o.s < this.tram.s &&
-          this.tram.s - o.s < 140
+          this.tram.s - o.s < autoLookaheadM
         ) {
           redStopS = Math.max(redStopS ?? -Infinity, Math.min(this.tram.s, o.s + TRAM_LENGTH_M + 18));
         }
@@ -9419,7 +9403,15 @@ export class TramSimulationEngine {
       }
     }
 
-    // Limitation actuelle + anticipation zones de vitesse / chantier à 110m + allure PCC
+    // Décélération sécurisée adaptée à l'adhérence météo (gel/neige, orage, pluie), sablière et pente
+    const segNow = getSceneryAt(this.segments, this.tram.s);
+    const gradeAccel = -GRAVITY * (segNow.gradePerMille / 1000) * (isCabA ? 1 : -1);
+    const autoCanSand = this.weather.adhesionMu < 0.145 && this.tram.sandReservePct > 2;
+    const expectedMu = Math.min(0.30, this.weather.adhesionMu + (autoCanSand ? 0.068 : 0));
+    const rawSafeDecel = Math.max(0.38, Math.min(0.84, 0.25 + expectedMu * 2.5));
+    const effSafeDecel = Math.max(0.32, rawSafeDecel + Math.min(0, gradeAccel * 0.85));
+
+    // Limitation actuelle + anticipation zones de vitesse / chantier jusqu'à 400 m + allure PCC
     let limitKmh = getSpeedLimitAt(this.speedZones, this.tram.s);
     if (this.workZone && this.tram.s >= this.workZone.startS - 25 && this.tram.s <= this.workZone.endS) {
       limitKmh = Math.min(limitKmh, this.workZone.limitKmh);
@@ -9430,41 +9422,69 @@ export class TramSimulationEngine {
     if (this.playerPaceMode === 'SLOW') {
       limitKmh = Math.min(limitKmh, 30);
     }
-    let effLimitMs = limitKmh / 3.6;
+    let upcomingLimitMs = limitKmh / 3.6;
     for (const z of this.speedZones) {
       if (isCabA) {
-        if (z.startS > this.tram.s && z.startS - this.tram.s < 110 && z.limitKmh < limitKmh) {
+        if (z.startS > this.tram.s && z.startS - this.tram.s < autoLookaheadM && z.limitKmh < limitKmh) {
           const dZone = z.startS - this.tram.s;
-          effLimitMs = Math.min(effLimitMs, Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * 0.9 * dZone));
+          upcomingLimitMs = Math.min(
+            upcomingLimitMs,
+            Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * effSafeDecel * dZone)
+          );
         }
-      } else if (z.endS < this.tram.s && this.tram.s - z.endS < 110 && z.limitKmh < limitKmh) {
+      } else if (z.endS < this.tram.s && this.tram.s - z.endS < autoLookaheadM && z.limitKmh < limitKmh) {
         const dZone = this.tram.s - z.endS;
-        effLimitMs = Math.min(effLimitMs, Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * 0.9 * dZone));
+        upcomingLimitMs = Math.min(
+          upcomingLimitMs,
+          Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * effSafeDecel * dZone)
+        );
       }
     }
     if (this.workZone) {
-      if (isCabA && this.workZone.startS > this.tram.s && this.workZone.startS - this.tram.s < 110) {
+      if (isCabA && this.workZone.startS > this.tram.s && this.workZone.startS - this.tram.s < autoLookaheadM) {
         const dw = this.workZone.startS - this.tram.s;
-        effLimitMs = Math.min(effLimitMs, Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * 0.9 * dw));
-      } else if (!isCabA && this.workZone.endS < this.tram.s && this.tram.s - this.workZone.endS < 110) {
+        upcomingLimitMs = Math.min(
+          upcomingLimitMs,
+          Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * effSafeDecel * dw)
+        );
+      } else if (!isCabA && this.workZone.endS < this.tram.s && this.tram.s - this.workZone.endS < autoLookaheadM) {
         const dw = this.tram.s - this.workZone.endS;
-        effLimitMs = Math.min(effLimitMs, Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * 0.9 * dw));
+        upcomingLimitMs = Math.min(
+          upcomingLimitMs,
+          Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * effSafeDecel * dw)
+        );
       }
     }
     const paceFactor =
-      this.playerPaceMode === 'SLOW' ? 0.96 : this.playerPaceMode === 'CATCHUP' ? 1.0 : 0.92;
-    const maxCruiseMs = Math.min(this.playerPaceMode === 'SLOW' ? 8.33 : 19.5, effLimitMs * paceFactor);
+      this.playerPaceMode === 'SLOW' ? 0.96 : this.playerPaceMode === 'CATCHUP' ? 1.0 : 0.95;
+    const maxCruiseMs = Math.min(
+      this.playerPaceMode === 'SLOW' ? 8.33 : 20.8,
+      Math.min((limitKmh / 3.6) * paceFactor, upcomingLimitMs)
+    );
+
+    const totalMassAuto = EMPTY_MASS_KG + this.tram.passengerCount * 70;
+    const maxNoSlideBrakeCmd = Math.max(
+      0.24,
+      Math.min(0.92, (this.weather.effectiveMu * totalMassAuto * GRAVITY * 0.9) / MAX_SERVICE_BRAKE_N)
+    );
 
     if (targetStopS !== null) {
       const dist = Math.max(0, isCabA ? targetStopS - this.tram.s : this.tram.s - targetStopS);
       const isStationStop =
         nextStopS !== null && Math.abs(targetStopS - nextStopS) < 0.5 && nextStopSt !== null;
-      if (isStationStop && dist <= 1.8 && nextStopSt) {
-        this.tram.throttleCommand = -0.82;
+      const overshotInsidePlat =
+        isStationStop &&
+        nextStopSt !== null &&
+        atPlat?.id === nextStopSt.id &&
+        (isCabA ? this.tram.s >= nextStopS! - 1.8 : this.tram.s <= nextStopS! + 1.8);
+      if (isStationStop && (dist <= 1.8 || overshotInsidePlat) && nextStopSt) {
+        this.tram.sandingActive = this.weather.adhesionMu < 0.145 && this.tram.speedMs > 0.6 && this.tram.sandReservePct > 1;
+        this.tram.throttleCommand = overshotInsidePlat && this.tram.speedKmh > 6 ? -0.88 : -Math.min(0.82, maxNoSlideBrakeCmd + 0.12);
         this.tram.notch = -3;
         if (this.tram.speedKmh < 1.2) {
           this.tram.speedMs = 0;
           this.tram.speedKmh = 0;
+          this.tram.sandingActive = false;
           this.tram.throttleCommand = 0;
           this.tram.notch = 0;
           this.aiDriverDwellTimer = this.playerPaceMode === 'CATCHUP' ? 4.8 : 7.5;
@@ -9475,35 +9495,54 @@ export class TramSimulationEngine {
         return;
       }
       if (!isStationStop && dist <= 2.2) {
+        this.tram.sandingActive = this.weather.adhesionMu < 0.145 && this.tram.speedMs > 0.6 && this.tram.sandReservePct > 1;
         this.tram.throttleCommand = -0.82;
         this.tram.notch = -3;
         if (this.tram.speedMs < 0.35) {
           this.tram.speedMs = 0;
           this.tram.speedKmh = 0;
+          this.tram.sandingActive = false;
           this.tram.throttleCommand = 0;
           this.tram.notch = 0;
         }
         return;
       }
-      const reqSpeed = Math.sqrt(2 * 0.72 * dist);
-      if (this.tram.speedMs > reqSpeed + 0.35 || this.tram.speedMs > maxCruiseMs + 0.7) {
-        const strongBrake = this.tram.speedMs > reqSpeed + 1.2;
-        this.tram.throttleCommand = strongBrake ? -0.85 : -0.6;
-        this.tram.notch = strongBrake ? -3 : -2;
-      } else if (this.tram.speedMs < Math.min(maxCruiseMs, reqSpeed - 0.55)) {
-        this.tram.throttleCommand = 0.45;
+      const reqSpeed = Math.sqrt(Math.max(0, 2 * effSafeDecel * Math.max(0, dist - 0.5)));
+      if (this.tram.speedMs > reqSpeed + 0.25 || this.tram.speedMs > maxCruiseMs + 0.6) {
+        const overspeedErr = Math.max(this.tram.speedMs - reqSpeed, this.tram.speedMs - maxCruiseMs);
+        const urgentBrake = overspeedErr > 1.35 || (dist < 28 && this.tram.speedMs > reqSpeed + 0.5);
+        this.tram.sandingActive =
+          (this.tram.isSliding || this.weather.adhesionMu < 0.145) &&
+          this.tram.speedMs > 1.0 &&
+          this.tram.sandReservePct > 1;
+        const desiredCmd = urgentBrake
+          ? -Math.min(0.9, Math.max(0.68, maxNoSlideBrakeCmd + 0.14))
+          : -Math.min(0.75, Math.max(0.32, maxNoSlideBrakeCmd * (overspeedErr > 0.7 ? 0.96 : 0.72)));
+        this.tram.throttleCommand = desiredCmd;
+        this.tram.notch = urgentBrake ? -3 : -2;
+      } else if (this.tram.speedMs < Math.min(maxCruiseMs, reqSpeed - 0.5)) {
+        this.tram.sandingActive = false;
+        const lowAdhScale = this.weather.adhesionMu < 0.10 ? 0.38 : 0.52;
+        this.tram.throttleCommand = lowAdhScale;
         this.tram.notch = 2;
       } else {
+        this.tram.sandingActive = false;
         this.tram.throttleCommand = 0;
         this.tram.notch = 0;
       }
-    } else if (this.tram.speedMs > maxCruiseMs + 0.7) {
-      this.tram.throttleCommand = -0.45;
+    } else if (this.tram.speedMs > maxCruiseMs + 0.6) {
+      this.tram.sandingActive =
+        (this.tram.isSliding || this.weather.adhesionMu < 0.145) &&
+        this.tram.speedMs > 1.5 &&
+        this.tram.sandReservePct > 1;
+      this.tram.throttleCommand = -Math.min(0.62, maxNoSlideBrakeCmd * 0.85);
       this.tram.notch = -2;
-    } else if (this.tram.speedMs < maxCruiseMs - 0.8) {
-      this.tram.throttleCommand = 0.5;
+    } else if (this.tram.speedMs < maxCruiseMs - 0.7) {
+      this.tram.sandingActive = false;
+      this.tram.throttleCommand = this.weather.adhesionMu < 0.10 ? 0.42 : 0.54;
       this.tram.notch = 2;
     } else {
+      this.tram.sandingActive = false;
       this.tram.throttleCommand = 0;
       this.tram.notch = 0;
     }
@@ -12151,6 +12190,12 @@ export class TramSimulationEngine {
         }
       }
 
+      const oppMu = this.weather.adhesionMu;
+      const oppSafeDecel = Math.max(0.46, Math.min(1.05, 0.30 + oppMu * 3.1));
+      const oppMaxBrakeDecel = Math.max(0.76, Math.min(1.48, 0.56 + oppMu * 3.8));
+      const oppAccelRate = Math.max(0.68, Math.min(0.95, 0.58 + oppMu * 1.6));
+      const oppLookaheadM = 420;
+
       // Find next opposite station stop point ahead in decreasing s (nose stops at st.s - 45, donc -45 à l'origine)
       let targetStopS: number | null = null;
       let targetStationId: string | null = null;
@@ -12184,8 +12229,8 @@ export class TramSimulationEngine {
           if (
             st.id !== opp.lastServedStationId &&
             !isSkipped &&
-            stopNoseS <= opp.s + 2 &&
-            opp.s - stopNoseS < 130
+            stopNoseS <= opp.s + 9.5 &&
+            opp.s - stopNoseS < oppLookaheadM
           ) {
             targetStopS = stopNoseS;
             targetStationId = st.id;
@@ -12228,7 +12273,7 @@ export class TramSimulationEngine {
         const isRoadOrPed = ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN';
         const stopLineS = ix.s + ix.widthM * 0.5 + 3.2;
         const distToStop = opp.s - stopLineS;
-        if (distToStop < -0.35 || distToStop >= 120) continue;
+        if (distToStop < -0.35 || distToStop >= oppLookaheadM) continue;
 
         const hasFaultOverride =
           (ix.faultTimer ?? 0) > 0 &&
@@ -12250,7 +12295,7 @@ export class TramSimulationEngine {
         const revAspect = ix.r17Rev ?? ix.r17;
         const signalClosed =
           revAspect === 'HORIZONTAL' ||
-          (revAspect === 'DISC' && distToStop > 3.0 && opp.speedMs < 6.5);
+          (revAspect === 'DISC' && (distToStop > 18 || opp.speedMs < 5.5));
 
         if (signalClosed || carOnRails || ixFaultBlocking || ixObstacleBlocking) {
           const candStop = Math.min(opp.s, stopLineS);
@@ -12264,7 +12309,7 @@ export class TramSimulationEngine {
         opp.provisionalShortTurnS != null &&
         opp.provisionalShortTurnS > 0 &&
         opp.s > opp.provisionalShortTurnS + 58 &&
-        opp.s - (opp.provisionalShortTurnS + 58) < 120
+        opp.s - (opp.provisionalShortTurnS + 58) < oppLookaheadM
       ) {
         if (!this.isTrack1ProvisionalTurnClear(opp.provisionalShortTurnS, opp.id)) {
           const cand = Math.min(opp.s, opp.provisionalShortTurnS + 58);
@@ -12273,7 +12318,7 @@ export class TramSimulationEngine {
             blockingIx = null;
           }
         }
-      } else if (this.originSwitch && opp.s > this.originSwitch.s + 2.5 && opp.s - this.originSwitch.s < 120) {
+      } else if (this.originSwitch && opp.s > this.originSwitch.s + 2.5 && opp.s - this.originSwitch.s < oppLookaheadM) {
         const diagBlocked = Boolean(opp.useDiagonalTurnout) && !this.isTrack1OriginDepartureClear(opp.id);
         const arrivalPlatBusy =
           !opp.useDiagonalTurnout &&
@@ -12305,7 +12350,7 @@ export class TramSimulationEngine {
           sc.lateralX > -6.0
         ) {
           const stopS = sc.s + 18;
-          if (stopS <= opp.s + 0.5 && opp.s - stopS < 110 && (redIxStopS === null || stopS > redIxStopS)) {
+          if (stopS <= opp.s + 0.5 && opp.s - stopS < oppLookaheadM && (redIxStopS === null || stopS > redIxStopS)) {
             redIxStopS = Math.min(opp.s, stopS);
             blockingScene = sc;
             blockingIx = null;
@@ -12316,7 +12361,7 @@ export class TramSimulationEngine {
         const oppStOcc = this.isTrack2StationPlatformOccupied(targetStationObj, opp.id);
         if (oppStOcc) {
           const entryStopS = this.getInterruptionStationEntryStopS(2, targetStationObj);
-          if (entryStopS <= opp.s + 1.5 && opp.s - entryStopS < 160) {
+          if (entryStopS <= opp.s + 1.5 && opp.s - entryStopS < oppLookaheadM) {
             const cand = Math.min(opp.s, entryStopS);
             if (redIxStopS === null || cand > redIxStopS) {
               redIxStopS = cand;
@@ -12349,7 +12394,7 @@ export class TramSimulationEngine {
         if (
           Math.abs((other.lateralX ?? -3.6) - (opp.lateralX ?? -3.6)) < 1.8 &&
           other.s < opp.s &&
-          opp.s - other.s < 145
+          opp.s - other.s < oppLookaheadM
         ) {
           const candStop = Math.min(opp.s, other.s + TRAM_LENGTH_M + 18);
           gapStopS = gapStopS === null ? candStop : Math.max(gapStopS, candStop);
@@ -12359,13 +12404,13 @@ export class TramSimulationEngine {
         (this.tram.activeCab === 'B' || this.tram.onDepartureTrack) &&
         cabPos.cabBX < -1.8 &&
         cabPos.cabBS < opp.s + 2 &&
-        opp.s - cabPos.cabBS < 145
+        opp.s - cabPos.cabBS < oppLookaheadM
       ) {
         const playerBackStop = Math.min(opp.s, cabPos.cabAS + 18);
         gapStopS = gapStopS === null ? playerBackStop : Math.max(gapStopS, playerBackStop);
       }
 
-      // Limitation de vitesse + anticipation à 115m + zone travaux + marche prudente IA
+      // Limitation de vitesse + anticipation météo jusqu'à 420m + zone travaux + marche prudente IA
       let limitKmh = getSpeedLimitAt(this.speedZones, opp.s);
       if (opp.s < 60) {
         limitKmh = Math.min(limitKmh, 20);
@@ -12382,15 +12427,15 @@ export class TramSimulationEngine {
       }
       let effLimitMs = limitKmh / 3.6;
       for (const z of this.speedZones) {
-        if (z.endS < opp.s && opp.s - z.endS < 115 && z.limitKmh < limitKmh) {
+        if (z.endS < opp.s && opp.s - z.endS < oppLookaheadM && z.limitKmh < limitKmh) {
           const dZone = opp.s - z.endS;
-          const approachMs = Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * 0.9 * dZone);
+          const approachMs = Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * oppSafeDecel * dZone);
           effLimitMs = Math.min(effLimitMs, approachMs);
         }
       }
-      if (this.workZone && this.workZone.endS < opp.s && opp.s - this.workZone.endS < 115) {
+      if (this.workZone && this.workZone.endS < opp.s && opp.s - this.workZone.endS < oppLookaheadM) {
         const dw = opp.s - this.workZone.endS;
-        const wzMs = Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * 0.9 * dw);
+        const wzMs = Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * oppSafeDecel * dw);
         effLimitMs = Math.min(effLimitMs, wzMs);
       }
       const headwaySecOpp = this.getEffectiveHeadwayMinutes() * 60;
@@ -12502,16 +12547,25 @@ export class TramSimulationEngine {
       }
 
       if (desiredStopS !== null) {
-        const dist = Math.max(0, opp.s - desiredStopS);
-        const reqSpeed = Math.sqrt(2 * 1.15 * dist);
+        const rawDelta = opp.s - desiredStopS;
+        const dist = Math.max(0, rawDelta);
+        const reqSpeed = Math.sqrt(2 * oppSafeDecel * Math.max(0, dist - 0.3));
         const isStationArrival =
           targetStopS !== null &&
           targetStopS === desiredStopS &&
           targetStationObj !== null &&
           targetStationId !== null;
-        if (isStationArrival && dist <= 1.5) {
+        if (isStationArrival && rawDelta <= 1.5) {
+          if (opp.speedMs > 3.8 && rawDelta > -7.5) {
+            opp.braking = true;
+            opp.speedMs = Math.max(0, opp.speedMs - (oppMaxBrakeDecel + 0.55) * dt);
+            opp.s -= opp.speedMs * dt;
+            opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
+            opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
+            continue;
+          }
           const prevSpdMs = opp.speedMs;
-          opp.s = targetStopS!;
+          opp.s = Math.max(targetStopS! - 4, Math.min(targetStopS!, opp.s));
           opp.speedMs = 0;
           opp.braking = false;
           opp.doorState = 'OPENING';
@@ -12691,18 +12745,19 @@ export class TramSimulationEngine {
           opp.s = Math.max(opp.s, desiredStopS);
         } else if (opp.speedMs > reqSpeed + 0.1 || opp.speedMs > maxSpeedMs + 0.5) {
           opp.braking = true;
-          opp.speedMs = Math.max(0, opp.speedMs - 1.45 * dt);
+          const extraDecel = opp.speedMs > reqSpeed + 1.4 || dist < 16 ? 0.25 : 0;
+          opp.speedMs = Math.max(0, opp.speedMs - (oppMaxBrakeDecel + extraDecel) * dt);
         } else {
           opp.braking = false;
           const accelTarget = dist > 12 ? Math.max(2.6, reqSpeed) : Math.max(1.2, reqSpeed);
-          opp.speedMs = Math.min(maxSpeedMs, accelTarget, opp.speedMs + 0.9 * dt);
+          opp.speedMs = Math.min(maxSpeedMs, accelTarget, opp.speedMs + oppAccelRate * dt);
         }
       } else {
         opp.braking = opp.speedMs > maxSpeedMs + 0.5;
         if (opp.braking) {
-          opp.speedMs = Math.max(maxSpeedMs, opp.speedMs - 1.15 * dt);
+          opp.speedMs = Math.max(maxSpeedMs, opp.speedMs - oppMaxBrakeDecel * dt);
         } else {
-          opp.speedMs = Math.min(maxSpeedMs, opp.speedMs + 0.95 * dt);
+          opp.speedMs = Math.min(maxSpeedMs, opp.speedMs + oppAccelRate * dt);
         }
       }
 
@@ -15349,6 +15404,12 @@ export class TramSimulationEngine {
         }
       }
 
+      const aheadMu = this.weather.adhesionMu;
+      const aheadSafeDecel = Math.max(0.46, Math.min(1.05, 0.30 + aheadMu * 3.1));
+      const aheadMaxBrakeDecel = Math.max(0.76, Math.min(1.48, 0.56 + aheadMu * 3.8));
+      const aheadAccelRate = Math.max(0.68, Math.min(0.95, 0.58 + aheadMu * 1.6));
+      const aheadLookaheadM = 420;
+
       // Prochaine station devant la rame
       let targetStopS: number | null = null;
       let targetStation: RouteStation | null = null;
@@ -15371,8 +15432,8 @@ export class TramSimulationEngine {
           }
           if (
             st.id !== ahead.lastServedStationId &&
-            st.s >= ahead.s - 2 &&
-            st.s - ahead.s < 125
+            st.s >= ahead.s - 9.5 &&
+            st.s - ahead.s < aheadLookaheadM
           ) {
             targetStopS = st.s;
             targetStation = st;
@@ -15399,7 +15460,7 @@ export class TramSimulationEngine {
         }
         const stopLineS = ix.s - ix.widthM * 0.5 - 3.0;
         const distToStop = stopLineS - ahead.s;
-        if (distToStop < -0.35 || distToStop >= 130) continue;
+        if (distToStop < -0.35 || distToStop >= aheadLookaheadM) continue;
 
         const hasFaultOverride =
           (ix.faultTimer ?? 0) > 0 &&
@@ -15417,7 +15478,7 @@ export class TramSimulationEngine {
           );
         const signalClosed =
           ix.r17 === 'HORIZONTAL' ||
-          (ix.r17 === 'DISC' && distToStop > 3.0 && ahead.speedMs < 6.5);
+          (ix.r17 === 'DISC' && (distToStop > 18 || ahead.speedMs < 5.5));
 
         if (signalClosed || carOnRails || ixFaultBlocking || ixObstacleBlocking) {
           const candStop = Math.max(ahead.s, stopLineS);
@@ -15427,7 +15488,7 @@ export class TramSimulationEngine {
           }
         }
       }
-      if (ahead.s < swS - 2.2 && swS - ahead.s < 125) {
+      if (ahead.s < swS - 2.2 && swS - ahead.s < aheadLookaheadM) {
         const diagBlocked = Boolean(ahead.useDiagonalTurnout) && !this.isTrack2TerminusDepartureClear(targetTermS, ahead.id);
         const arrivalPlatBusy =
           !ahead.useDiagonalTurnout &&
@@ -15462,7 +15523,7 @@ export class TramSimulationEngine {
           Math.abs(sc.lateralX) < 1.9
         ) {
           const stopS = sc.s - 18;
-          if (stopS >= ahead.s - 0.5 && stopS - ahead.s < 110 && (redIxStopS === null || stopS < redIxStopS)) {
+          if (stopS >= ahead.s - 0.5 && stopS - ahead.s < aheadLookaheadM && (redIxStopS === null || stopS < redIxStopS)) {
             redIxStopS = Math.max(ahead.s, stopS);
             blockingScene = sc;
             blockingIx = null;
@@ -15473,7 +15534,7 @@ export class TramSimulationEngine {
         const aheadStOcc = this.isTrack1StationPlatformOccupied(targetStation, ahead.id);
         if (aheadStOcc) {
           const entryStopS = this.getInterruptionStationEntryStopS(1, targetStation);
-          if (entryStopS >= ahead.s - 1.5 && entryStopS - ahead.s < 160) {
+          if (entryStopS >= ahead.s - 1.5 && entryStopS - ahead.s < aheadLookaheadM) {
             const cand = Math.max(ahead.s, entryStopS);
             if (redIxStopS === null || cand < redIxStopS) {
               redIxStopS = cand;
@@ -15506,7 +15567,7 @@ export class TramSimulationEngine {
         if (
           Math.abs((other.lateralX ?? 0) - (ahead.lateralX ?? 0)) < 1.8 &&
           other.s > ahead.s &&
-          other.s - ahead.s < 150
+          other.s - ahead.s < aheadLookaheadM
         ) {
           const candStop = Math.max(ahead.s, other.s - TRAM_LENGTH_M - 18);
           aheadGapStopS = aheadGapStopS === null ? candStop : Math.min(aheadGapStopS, candStop);
@@ -15515,7 +15576,7 @@ export class TramSimulationEngine {
       if (
         Math.abs(cabPos.cabBX) < 1.8 &&
         cabPos.cabBS > ahead.s - 2 &&
-        cabPos.cabBS - ahead.s < 150
+        cabPos.cabBS - ahead.s < aheadLookaheadM
       ) {
         const behindPlayerStop = Math.max(ahead.s, cabPos.cabBS - 16);
         aheadGapStopS =
@@ -15535,15 +15596,15 @@ export class TramSimulationEngine {
       }
       let effLimitMs = limitKmh / 3.6;
       for (const z of this.speedZones) {
-        if (z.startS > ahead.s && z.startS - ahead.s < 125 && z.limitKmh < limitKmh) {
+        if (z.startS > ahead.s && z.startS - ahead.s < aheadLookaheadM && z.limitKmh < limitKmh) {
           const dZone = z.startS - ahead.s;
-          const approachMs = Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * 0.9 * dZone);
+          const approachMs = Math.sqrt((z.limitKmh / 3.6) ** 2 + 2 * aheadSafeDecel * dZone);
           effLimitMs = Math.min(effLimitMs, approachMs);
         }
       }
-      if (this.workZone && this.workZone.startS > ahead.s && this.workZone.startS - ahead.s < 125) {
+      if (this.workZone && this.workZone.startS > ahead.s && this.workZone.startS - ahead.s < aheadLookaheadM) {
         const dw = this.workZone.startS - ahead.s;
-        const wzMs = Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * 0.9 * dw);
+        const wzMs = Math.sqrt((this.workZone.limitKmh / 3.6) ** 2 + 2 * aheadSafeDecel * dw);
         effLimitMs = Math.min(effLimitMs, wzMs);
       }
 
@@ -15659,13 +15720,22 @@ export class TramSimulationEngine {
       }
 
       if (desiredStopS !== null) {
-        const dist = Math.max(0, desiredStopS - ahead.s);
-        const reqSpeed = Math.sqrt(2 * 1.15 * dist);
+        const rawDelta = desiredStopS - ahead.s;
+        const dist = Math.max(0, rawDelta);
+        const reqSpeed = Math.sqrt(2 * aheadSafeDecel * Math.max(0, dist - 0.3));
         const isStationArrival =
           targetStopS !== null && targetStopS === desiredStopS && targetStation !== null;
-        if (isStationArrival && dist <= 1.5) {
+        if (isStationArrival && rawDelta <= 1.5) {
+          if (ahead.speedMs > 3.8 && rawDelta > -7.5) {
+            ahead.braking = true;
+            ahead.speedMs = Math.max(0, ahead.speedMs - (aheadMaxBrakeDecel + 0.55) * dt);
+            ahead.s += ahead.speedMs * dt;
+            ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
+            ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
+            continue;
+          }
           const prevSpdMs = ahead.speedMs;
-          ahead.s = targetStopS!;
+          ahead.s = Math.min(targetStopS! + 4, Math.max(targetStopS!, ahead.s));
           ahead.speedMs = 0;
           ahead.braking = false;
           ahead.doorState = 'OPENING';
@@ -15855,18 +15925,19 @@ export class TramSimulationEngine {
           ahead.s = Math.min(ahead.s, desiredStopS);
         } else if (ahead.speedMs > reqSpeed + 0.1 || ahead.speedMs > maxSpeedMs + 0.5) {
           ahead.braking = true;
-          ahead.speedMs = Math.max(0, ahead.speedMs - 1.45 * dt);
+          const extraDecel = ahead.speedMs > reqSpeed + 1.4 || dist < 16 ? 0.25 : 0;
+          ahead.speedMs = Math.max(0, ahead.speedMs - (aheadMaxBrakeDecel + extraDecel) * dt);
         } else {
           ahead.braking = false;
           const accelTarget = dist > 12 ? Math.max(2.6, reqSpeed) : Math.max(1.2, reqSpeed);
-          ahead.speedMs = Math.min(maxSpeedMs, accelTarget, ahead.speedMs + 0.9 * dt);
+          ahead.speedMs = Math.min(maxSpeedMs, accelTarget, ahead.speedMs + aheadAccelRate * dt);
         }
       } else {
         ahead.braking = ahead.speedMs > maxSpeedMs + 0.5;
         if (ahead.braking) {
-          ahead.speedMs = Math.max(maxSpeedMs, ahead.speedMs - 1.1 * dt);
+          ahead.speedMs = Math.max(maxSpeedMs, ahead.speedMs - aheadMaxBrakeDecel * dt);
         } else {
-          ahead.speedMs = Math.min(maxSpeedMs, ahead.speedMs + 0.95 * dt);
+          ahead.speedMs = Math.min(maxSpeedMs, ahead.speedMs + aheadAccelRate * dt);
         }
       }
 
@@ -16019,6 +16090,19 @@ export class TramSimulationEngine {
 
     for (let ixIdx = 0; ixIdx < this.intersections.length; ixIdx++) {
       const ix = this.intersections[ixIdx];
+      if (this.sandbox.timeScale >= 12 && ix.kind === 'INTERSECTION' && !ix.isT3aCrossing && ix.vehicles.length > 0) {
+        // Purge les véhicules routiers non immobilisés pour éviter qu'une voiture figée sur les rails ne bloque les feux à >= x12
+        let hasNormalVeh = false;
+        for (let vi = 0; vi < ix.vehicles.length; vi++) {
+          if (!ix.vehicles[vi].strandedOnRails) {
+            hasNormalVeh = true;
+            break;
+          }
+        }
+        if (hasNormalVeh) {
+          ix.vehicles = ix.vehicles.filter((v) => Boolean(v.strandedOnRails));
+        }
+      }
       if (this.openSignalStrandedIxId === ix.id && Math.abs(ix.s - this.tram.s) > 260) {
         for (const v of ix.vehicles) v.strandedOnRails = false;
         this.openSignalStrandedIxId = null;
@@ -16047,9 +16131,10 @@ export class TramSimulationEngine {
         (ix.kind === 'STATION_EXIT' || ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH') &&
         ix.s >= diagOrigAnchorS - 55 &&
         ix.s <= diagOrigAnchorS + 30;
+      const speedTriggerBoost = Math.max(0, (this.tram.speedMs - 11.5) * 3.5);
       const closeTriggerRange = ix.isLevelCrossing
         ? Math.max(155, ix.loopRangeM * 0.92)
-        : Math.max(58, Math.min(82, ix.loopRangeM * 0.72));
+        : Math.max(62, Math.min(ix.loopRangeM, 82 + speedTriggerBoost));
       const anticipatedRange =
         ix.kind === 'STATION_EXIT'
           ? 20
@@ -16380,7 +16465,10 @@ export class TramSimulationEngine {
         ix.sacDiamondRev = true;
         ix.sacExclamation = false;
         ix.sacExclamationRev = false;
-        if (ix.kind === 'INTERSECTION' && this.sandbox.timeScale < 12) {
+        if (
+          ix.kind === 'INTERSECTION' &&
+          (this.sandbox.timeScale < 12 || ix.vehicles.some((v) => Boolean(v.strandedOnRails)))
+        ) {
           this.updateIntersectionVehicles(ix, dt);
         }
         continue;
@@ -16402,7 +16490,10 @@ export class TramSimulationEngine {
           if (this.pccOverrideSignalId === ix.id) this.pccOverrideSignalId = null;
           this.pushToast(`Signalisation rétablie (${ix.name}) — Passage imminent.`, 'INFO');
         }
-        if (ix.kind === 'INTERSECTION' && this.sandbox.timeScale < 12) {
+        if (
+          ix.kind === 'INTERSECTION' &&
+          (this.sandbox.timeScale < 12 || ix.vehicles.some((v) => Boolean(v.strandedOnRails)))
+        ) {
           this.updateIntersectionVehicles(ix, dt);
         }
         continue;
@@ -16752,7 +16843,7 @@ export class TramSimulationEngine {
               ix.minRoadGreenLeft = Math.max(ix.minRoadGreenLeft, 0.45);
             } else {
               let carsCrossing = false;
-              if (ix.kind === 'INTERSECTION') {
+              if (ix.kind === 'INTERSECTION' && this.sandbox.timeScale < 12) {
                 for (let vi = 0; vi < ix.vehicles.length; vi++) {
                   const v = ix.vehicles[vi];
                   if (Math.abs(v.lateralPos) < 16 && v.speedMs > 1.2) {
@@ -16761,10 +16852,14 @@ export class TramSimulationEngine {
                   }
                 }
               }
+              if (this.sandbox.timeScale >= 12) {
+                ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 1.5);
+              }
               const sigMode = this.sandbox.signalPriorityMode ?? 'NORMAL';
               const prioRateMult =
                 sigMode === 'ABSOLUTE' ? 1.65 : sigMode === 'DEGRADED' ? 0.65 : 1.0;
-              const rate = (carsCrossing ? 0.65 : 1.0) * prioRateMult;
+              const waitBoost = !carsCrossing && anyStoppedWaitingAtStopLine ? 1.35 : 1.0;
+              const rate = (carsCrossing ? 0.65 : 1.0) * prioRateMult * waitBoost;
               ix.minRoadGreenLeft = Math.max(0, ix.minRoadGreenLeft - dt * rate);
             }
             const readyToAdvance =
@@ -16818,7 +16913,7 @@ export class TramSimulationEngine {
                 }
               }
             }
-            if (ix.kind === 'INTERSECTION') {
+            if (ix.kind === 'INTERSECTION' && this.sandbox.timeScale < 12) {
               const railClearBound = ix.isLevelCrossing ? 4.4 : 6.8;
               for (let vi = 0; vi < ix.vehicles.length; vi++) {
                 const v = ix.vehicles[vi];
@@ -16862,6 +16957,16 @@ export class TramSimulationEngine {
 
             const openDur = ix.openDurationSec ?? 12.0;
             const warnStart = Math.max(7.0, openDur - 3.0);
+
+            // Maintient l'ouverture (max +5.5 s) si une rame est déjà en approche rapprochée avant l'alerte de fermeture
+            if (
+              (anyCloseMovingApproach || anyTramCrossingSignalOrBox) &&
+              !ix.sacExclamationActive &&
+              ix.tramActiveElapsed >= warnStart - 0.12 &&
+              ix.phaseTimer > -5.5
+            ) {
+              ix.tramActiveElapsed = warnStart - 0.12;
+            }
 
             // Si plus aucune rame n'approche ni ne franchit le carrefour, on déclenche la séquence de fermeture (! 3x 3s -> disque -> barre horizontale)
             if (
@@ -16914,11 +17019,13 @@ export class TramSimulationEngine {
               ix.phase = 'ROAD_GREEN';
               ix.phaseTimer = 14.0;
               ix.minRoadGreenLeft =
-                (ix.kind === 'INTERSECTION'
-                  ? 8.5 + Math.random() * 2.5
-                  : ix.kind === 'PEDESTRIAN'
-                    ? 5.0 + Math.random() * 1.5
-                    : 2.6 + Math.random() * 1.2) * roadGreenMult;
+                this.sandbox.timeScale >= 12
+                  ? 1.2
+                  : (ix.kind === 'INTERSECTION'
+                      ? 8.5 + Math.random() * 2.5
+                      : ix.kind === 'PEDESTRIAN'
+                        ? 5.0 + Math.random() * 1.5
+                        : 2.6 + Math.random() * 1.2) * roadGreenMult;
             }
             break;
         }
@@ -17054,6 +17161,10 @@ export class TramSimulationEngine {
         }
       }
 
+      if (!playerInApproach && !cabBInOppApproach && Math.abs(dist) > 195) {
+        ix.violationLogged = false;
+      }
+
       if (ix.isLevelCrossing) {
         const tramApproachingOrInLoop =
           ix.phase === 'ROAD_AMBER' ||
@@ -17100,6 +17211,12 @@ export class TramSimulationEngine {
             ix.pedestriansOffset = (ix.pedestriansOffset + dt * 1.35) % 10;
           }
         }
+      } else if (
+        ix.kind === 'INTERSECTION' &&
+        !ix.isT3aCrossing &&
+        ix.vehicles.some((v) => Boolean(v.strandedOnRails))
+      ) {
+        this.updateIntersectionVehicles(ix, dt);
       }
     }
     if (this.pnBellCooldown > 0) {
