@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronUp, OctagonAlert } from 'lucide-react';
+import { triggerHaptic } from '../sim/hapticUtility';
 
 interface ManipulatorControlProps {
   throttleCommand: number; // -1..+1 continuous
@@ -46,8 +47,25 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
   const startRamp = (deltaPerTick: number) => {
     stopRamp();
     const applyStep = () => {
-      const next = Math.max(-1, Math.min(1, cmdRef.current + deltaPerTick));
+      const prev = cmdRef.current;
+      const next = Math.max(-1, Math.min(1, prev + deltaPerTick));
       const clean = Math.abs(next) < 0.03 ? 0 : next;
+      const prevPct = Math.round(prev * 100);
+      const currPct = Math.round(clean * 100);
+
+      if (prev !== clean) {
+        if (prev !== 0 && clean === 0) {
+          triggerHaptic('NEUTRAL');
+        } else {
+          const notches = [-100, -80, -60, -40, -20, 20, 40, 60, 80, 100];
+          for (const n of notches) {
+            if ((prevPct < n && currPct >= n) || (prevPct > n && currPct <= n)) {
+              triggerHaptic('NOTCH');
+              break;
+            }
+          }
+        }
+      }
       onSetCommand(clean);
     };
     applyStep();
@@ -62,6 +80,23 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
     const cmd = Math.max(-1, Math.min(1, 1 - ratio * 2));
     // Micro-zone neutre souple pour garder un contrôle parfaitement progressif et fluide
     const smooth = Math.abs(cmd) < 0.035 ? 0 : cmd;
+    const prev = cmdRef.current;
+    if (prev !== smooth) {
+      const prevPct = Math.round(prev * 100);
+      const currPct = Math.round(smooth * 100);
+
+      if (prev !== 0 && smooth === 0) {
+        triggerHaptic('NEUTRAL');
+      } else {
+        const notches = [-100, -80, -60, -40, -20, 20, 40, 60, 80, 100];
+        for (const n of notches) {
+          if ((prevPct < n && currPct >= n) || (prevPct > n && currPct <= n)) {
+            triggerHaptic('NOTCH');
+            break;
+          }
+        }
+      }
+    }
     onSetCommand(smooth);
   };
 
@@ -224,7 +259,10 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
 
         <button
           type="button"
-          onClick={() => onSetCommand(0)}
+          onClick={() => {
+            if (throttleCommand !== 0) triggerHaptic('NEUTRAL');
+            onSetCommand(0);
+          }}
           className="flex min-h-[42px] min-w-[56px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800/85 px-2 text-xs font-bold text-slate-100 transition active:scale-95 hover:bg-slate-700"
         >
           Neutre
@@ -248,7 +286,10 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
         {isEmergencyBrake ? (
           <button
             type="button"
-            onClick={onReleaseEmergency}
+            onClick={() => {
+              triggerHaptic('VALIDATION');
+              onReleaseEmergency();
+            }}
             className="flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-amber-400 bg-amber-500/20 px-2 text-center text-xs font-bold text-amber-200 transition active:scale-95 sm:min-h-[152px]"
           >
             <OctagonAlert className="h-7 w-7 text-amber-400" />
@@ -258,7 +299,10 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
         ) : (
           <button
             type="button"
-            onClick={onEmergencyBrake}
+            onClick={() => {
+              triggerHaptic('EMERGENCY');
+              onEmergencyBrake();
+            }}
             className={`flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 text-center text-xs font-bold text-white shadow-lg transition active:scale-95 sm:min-h-[152px] ${
               isDualis
                 ? 'border-rose-300/80 bg-[#C8102E] hover:bg-rose-600'
