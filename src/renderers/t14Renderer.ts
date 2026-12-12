@@ -141,13 +141,13 @@ export function drawT14InfogareBoard(
   ctx.textAlign = 'right';
   ctx.fillText(clockLabel, bx + w - 8, by + headerH * 0.54);
 
-  // 3. Tableau des départs LCD (Lignes alternées blanc sur bleu nuit)
+  // 3. Tableau des départs LCD (Passages chronologiques multi-directions, jusqu'à 4 lignes)
   const tableY = by + headerH + 2;
   const tableH = h - headerH - h * 0.22;
-  const rowH = tableH / 2;
+  const rowCount = Math.min(4, Math.max(2, arrivals.length));
+  const rowH = tableH / rowCount;
 
-  // Affichage de gare T14 : destination, voie et heure d'arrivée.
-  for (let r = 0; r < 2; r++) {
+  for (let r = 0; r < rowCount; r++) {
     const arr = arrivals[r];
     const ry = tableY + r * rowH;
     const isOdd = r % 2 === 1;
@@ -158,10 +158,9 @@ export function drawT14InfogareBoard(
 
     const dest = arr?.destinationLabel || fallbackDest;
     const missionCode = 'T14';
-    const voieLabel = stationName.includes('Couilly') ? (r === 0 ? 'V.1' : 'V.2') : 'V.1';
+    const voieLabel = 'V.1';
 
-    // Mission Code (ex: IENA / FAGE)
-    const fontPx = Math.max(7, Math.round(rowH * 0.46));
+    const fontPx = Math.max(7, Math.min(18, Math.round(rowH * (rowCount >= 4 ? 0.56 : 0.48))));
     ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'left';
     ctx.fillStyle = T14_COLORS.lineAccent;
@@ -169,30 +168,38 @@ export function drawT14InfogareBoard(
 
     // Voie
     ctx.fillStyle = '#94A3B8';
-    ctx.font = `600 ${Math.max(6, Math.round(rowH * 0.4))}px "Outfit", sans-serif`;
-    ctx.fillText(voieLabel, bx + w * 0.22, ry + rowH * 0.54);
+    ctx.font = `600 ${Math.max(6, Math.round(fontPx * 0.84))}px "Outfit", sans-serif`;
+    ctx.fillText(voieLabel, bx + w * 0.17, ry + rowH * 0.54);
 
     // Destination
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 ${fontPx}px "Outfit", sans-serif`;
     const cleanDest = dest.replace(/^Vers\s+/i, '');
-    ctx.fillText(cleanDest, bx + w * 0.36, ry + rowH * 0.54, w * 0.36);
+    ctx.fillText(cleanDest, bx + w * 0.28, ry + rowH * 0.54, w * 0.46);
 
     // Temps d'attente / Statut
     ctx.textAlign = 'right';
     if (arr) {
-      if (arr.atPlatform) {
+      if (arr.departingImminent) {
+        ctx.fillStyle = '#34D399';
+        ctx.font = `800 ${Math.max(7, Math.round(fontPx * 0.92))}px "Outfit", sans-serif`;
+        ctx.fillText('Dép. imm.', bx + w - 8, ry + rowH * 0.54);
+      } else if (arr.atPlatform) {
         ctx.fillStyle = '#34D399';
         ctx.font = `800 ${fontPx}px "Outfit", sans-serif`;
         ctx.fillText('À quai', bx + w - 8, ry + rowH * 0.54);
       } else if (arr.approaching) {
         ctx.fillStyle = '#FDE047';
-        ctx.font = `800 ${fontPx}px "Outfit", sans-serif`;
+        ctx.font = `800 ${Math.max(7, Math.round(fontPx * 0.9))}px "Outfit", sans-serif`;
         ctx.fillText('À l’approche', bx + w - 8, ry + rowH * 0.54);
       } else if (arr.delayed) {
         ctx.fillStyle = '#F87171';
         ctx.font = `700 ${Math.max(6, Math.round(fontPx * 0.85))}px "Outfit", sans-serif`;
-        ctx.fillText('Retardé', bx + w - 8, ry + rowH * 0.54);
+        ctx.fillText(
+          arr.etaMinutes >= 2 ? `Ret. ${arr.etaMinutes} min` : 'Retardé',
+          bx + w - 8,
+          ry + rowH * 0.54
+        );
       } else {
         ctx.fillStyle = '#FFFFFF';
         ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;

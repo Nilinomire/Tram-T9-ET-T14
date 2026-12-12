@@ -402,7 +402,7 @@ export class CabViewRenderer {
           `${a.destinationLabel}:${a.etaMinutes}:${a.delayed ? 1 : 0}:${a.departingImminent ? 1 : 0}:${a.atPlatform ? 1 : 0}:${a.approaching ? 1 : 0}`
       )
       .join('|');
-    const key = `${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${arrKey}`;
+    const key = `${this.lastEngine?.lineId ?? 'T9'}||${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${arrKey}`;
     const cached = this.sielTexCache.get(key);
     if (cached) return cached;
 
@@ -483,7 +483,7 @@ export class CabViewRenderer {
       c.font = `800 ${Math.round(ih * 0.19)}px "Outfit", sans-serif`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText('T9', pad + badgeW * 0.5, ih * 0.15);
+      c.fillText(this.lastEngine?.lineId ?? 'T9', pad + badgeW * 0.5, ih * 0.15);
 
       c.fillStyle = '#BAE6FD';
       c.font = `700 ${Math.round(ih * 0.15)}px "Outfit", sans-serif`;
@@ -553,7 +553,7 @@ export class CabViewRenderer {
           c.fillText(shortName, nx, labelY, iw * 0.25);
         }
       } else {
-        drawHeader('LIGNE T9');
+        drawHeader(`LIGNE ${this.lastEngine?.lineId ?? 'T9'}`);
         c.fillStyle = '#F8FAFC';
         c.font = `800 ${Math.round(ih * 0.26)}px "Outfit", sans-serif`;
         c.textAlign = 'center';
@@ -3019,7 +3019,9 @@ export class CabViewRenderer {
         ? engine.oppositeTrams.find((o) => o.id === ridingAiId)
         : undefined;
       if (boardedAhead) {
-        const rearS = boardedAhead.s - 45;
+        const aiLen = engine.getTramLengthM();
+        const aiDoorCnt = engine.getDoorCount();
+        const rearS = boardedAhead.s - aiLen;
         const frontS = boardedAhead.s;
         const nextIdx = stations.findIndex((st) => st.s >= boardedAhead.s - 10);
         const startIdx = nextIdx >= 0 ? nextIdx : Math.max(0, stations.length - 1);
@@ -3029,11 +3031,11 @@ export class CabViewRenderer {
           .slice(startIdx, startIdx + 4)
           .map((st) => st.name);
         const aiOpen = this.computeAiDoorOpening(boardedAhead.doorState, boardedAhead.dwellTimer);
-        const centerX = engine.getAheadTramCenterX(boardedAhead, boardedAhead.s - 22.5);
+        const centerX = engine.getAheadTramCenterX(boardedAhead, boardedAhead.s - aiLen * 0.5);
         const nearSt = stations.find((st) => Math.abs(st.s - boardedAhead.s) < 60);
         const platSide = centerX < -1.8 ? 'LEFT' : (nearSt?.platformSide ?? 'RIGHT');
-        const negOp = platSide === 'LEFT' ? Array(6).fill(aiOpen) : Array(6).fill(0);
-        const posOp = platSide === 'RIGHT' ? Array(6).fill(aiOpen) : Array(6).fill(0);
+        const negOp = platSide === 'LEFT' ? Array(aiDoorCnt).fill(aiOpen) : Array(aiDoorCnt).fill(0);
+        const posOp = platSide === 'RIGHT' ? Array(aiDoorCnt).fill(aiOpen) : Array(aiDoorCnt).fill(0);
         const isStoppingOrAtStop =
           boardedAhead.doorState !== 'CLOSED' ||
           (nextStObj !== undefined && Math.abs(nextStObj.s - boardedAhead.s) <= 135);
@@ -3062,11 +3064,13 @@ export class CabViewRenderer {
             ),
         });
       } else if (boardedOpp) {
+        const aiLen = engine.getTramLengthM();
+        const aiDoorCnt = engine.getDoorCount();
         const rearS = boardedOpp.s;
-        const frontS = boardedOpp.s + 45;
+        const frontS = boardedOpp.s + aiLen;
         let oppIdx = -1;
         for (let si = stations.length - 1; si >= 0; si--) {
-          if (stations[si].s - 45 <= boardedOpp.s + 10) {
+          if (stations[si].s - aiLen <= boardedOpp.s + 10) {
             oppIdx = si;
             break;
           }
@@ -3079,13 +3083,13 @@ export class CabViewRenderer {
           upcomingStops.push(stations[si].name);
         }
         const aiOpen = this.computeAiDoorOpening(boardedOpp.doorState, boardedOpp.dwellTimer);
-        const centerX = engine.getOppositeTramCenterX(boardedOpp, boardedOpp.s + 22.5);
+        const centerX = engine.getOppositeTramCenterX(boardedOpp, boardedOpp.s + aiLen * 0.5);
         const onTrack1Side = centerX > -1.8;
-        const negOp = onTrack1Side ? Array(6).fill(0) : Array(6).fill(aiOpen);
-        const posOp = onTrack1Side ? Array(6).fill(aiOpen) : Array(6).fill(0);
+        const negOp = onTrack1Side ? Array(aiDoorCnt).fill(0) : Array(aiDoorCnt).fill(aiOpen);
+        const posOp = onTrack1Side ? Array(aiDoorCnt).fill(aiOpen) : Array(aiDoorCnt).fill(0);
         const isStoppingOrAtStop =
           boardedOpp.doorState !== 'CLOSED' ||
-          (nextOppObj !== undefined && Math.abs(nextOppObj.s - 45 - boardedOpp.s) <= 135);
+          (nextOppObj !== undefined && Math.abs(nextOppObj.s - aiLen - boardedOpp.s) <= 135);
         items.push({
           dist: 0.4,
           draw: () =>
@@ -4850,9 +4854,12 @@ export class CabViewRenderer {
     const boardX = xOuterEdge - dirSign * 0.5;
     addItem(boardS, boardX, 2.15, () => {
       const arrivals = sielInfo
-        ? (sielInfo.dir1Label.toLowerCase().includes(destinationLabel.toLowerCase())
-            ? sielInfo.dir1Arrivals
-            : sielInfo.dir2Arrivals).slice(0, 2)
+        ? (sielInfo.combinedArrivals && sielInfo.combinedArrivals.length > 0
+            ? sielInfo.combinedArrivals
+            : sielInfo.dir1Label.toLowerCase().includes(destinationLabel.toLowerCase())
+              ? sielInfo.dir1Arrivals
+              : sielInfo.dir2Arrivals
+          ).slice(0, 4)
         : [];
       const boardTexture = this.getSielBoardTexture(
         sielInfo?.stationName ?? st.name,
@@ -7252,7 +7259,8 @@ export class CabViewRenderer {
               );
 
               // Baies vitrées distinctes séparées par des montants de carrosserie
-              for (let k = 0; k < 3; k++) {
+              const extWinCount = moduleCount === 4 ? 5 : 3;
+              for (let k = 0; k < extWinCount; k++) {
                 const ws0 = s0 + 0.34 + k * 1.92;
                 const ws1 = Math.min(s1 - 0.34, ws0 + 1.48);
                 if (ws1 <= ws0 + 0.3) continue;
@@ -7357,7 +7365,7 @@ export class CabViewRenderer {
                   tram.blockedDoorIndex !== null
                     ? tram.activeCab === 'A'
                       ? tram.blockedDoorIndex
-                      : 5 - tram.blockedDoorIndex
+                      : Math.max(0, worldNegXDoors.length - 1 - tram.blockedDoorIndex)
                     : -1;
                 const isFaultyDoor =
                   matchesCabSide &&
@@ -8523,11 +8531,12 @@ export class CabViewRenderer {
       opp.passengerCount !== undefined
         ? Math.min(1, opp.passengerCount / Math.max(1, (opp.maxPassengers ?? 300) * 0.72))
         : 0.28 + (oppHash % 6) * 0.11;
-    const doorCenters = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5]
-      .map((dc) => opp.s + (dc * tramLength) / 45)
+    const doorCenters = engine
+      .getDoorCentersFromCabB()
+      .map((dc) => opp.s + dc)
       .filter((doorS) => doorS < sTail);
     const oppDoorOpen = this.computeAiDoorOpening(opp.doorState, opp.dwellTimer);
-    const midCenter = getCenterX(opp.s + 22.5);
+    const midCenter = getCenterX(opp.s + tramLength * 0.5);
     const oppDoorSide: -1 | 1 = midCenter > -1.8 ? 1 : -1;
 
     for (let m = 0; m < moduleCount; m++) {
@@ -9249,12 +9258,12 @@ export class CabViewRenderer {
     }
   ) {
     const tramLen = Math.max(10, frontS - rearS);
-    const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map(
-      (distance) => (distance * tramLen) / 45
-    );
     const moduleCount = this.lastEngine?.lineId === 'T14' ? 4 : 7;
+    const doorCentersFromCabB =
+      this.lastEngine?.getDoorCentersFromCabB() ??
+      [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map((distance) => (distance * tramLen) / 45);
     const moduleStride = tramLen / moduleCount;
-    const sliceCount = 26;
+    const sliceCount = moduleCount === 4 ? 32 : 26;
     const slices: { idx: number; s0: number; s1: number; dist: number }[] = [];
     for (let i = 0; i < sliceCount; i++) {
       const s0 = rearS + 0.6 + (i / sliceCount) * (tramLen - 1.2);
@@ -9750,7 +9759,8 @@ export class CabViewRenderer {
     // Évaluer la visibilité des écrans PIS en coordonnées 3D avant d'avancer les transitions
     let anyScreenVisible = false;
     const screenPositions: { sScr: number; cx: number; rz: number }[] = [];
-    for (const scrLocal of [11.5, 22.5, 33.5]) {
+    const screenLocalOffsets = moduleCount === 4 ? [8.2, 18.6, 28.8] : [11.5, 22.5, 33.5];
+    for (const scrLocal of screenLocalOffsets) {
       const sScr = rearS + scrLocal;
       const cx = getCenterX(sScr);
       const pScrRaw = cam.projectRaw(cx, 2.38, sScr);

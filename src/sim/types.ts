@@ -94,6 +94,7 @@ export interface StationSielInfo {
   dir2Label: string;
   dir2Arrivals: StationArrivalEntry[];
   dir2Stops?: string[];
+  combinedArrivals?: StationArrivalEntry[];
 }
 export type SignalKind =
   | 'INTERSECTION'

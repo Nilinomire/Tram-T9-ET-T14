@@ -264,14 +264,13 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
           const renderSielChassis = (
             destinationLabel: string,
             arrivals: StationSielInfo['dir1Arrivals'],
-            isCurrentPlat: boolean
+            isCurrentPlat: boolean,
+            maxRows = 2
           ) => {
-            const rows = [arrivals[0], arrivals[1]];
+            const rows = Array.from({ length: maxRows }, (_, i) => arrivals[i]);
             return (
               <div
-                className={`w-[272px] rounded-xl border px-2.5 pt-1.5 pb-1.5 shadow-2xl ${
-                  isT14 ? 'bg-[#0B2447] ' : 'bg-gradient-to-b from-[#23262b] via-[#17191d] to-[#111316] '
-                }${
+                className={`${isT14 ? 'w-[292px] bg-[#0B2447] ' : 'w-[272px] bg-gradient-to-b from-[#23262b] via-[#17191d] to-[#111316] '}rounded-xl border px-2.5 pt-1.5 pb-1.5 shadow-2xl ${
                   isCurrentPlat
                     ? isT14 ? 'border-teal-400/55 ring-1 ring-teal-400/20' : 'border-amber-400/55 ring-1 ring-amber-400/20'
                     : 'border-zinc-700/75'
@@ -287,7 +286,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                       </span>
                     )}
                   </div>
-                  <span>TEMPS D&apos;ATTENTE</span>
+                  <span>{isT14 ? 'PROCHAINS PASSAGES' : "TEMPS D'ATTENTE"}</span>
                 </div>
 
                 <div className={`${isT14 ? 'rounded border border-sky-200 bg-[#F1F5F9]' : 'siel-led-screen rounded border border-zinc-800/90'} px-2 py-1.5 shadow-inner`}>
@@ -312,12 +311,14 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                         : arr.departingImminent
                           ? 'DÉP. IMM.'
                           : arr.atPlatform
-                            ? 'ARRIVE'
+                            ? isT14 ? 'À QUAI' : 'ARRIVE'
                             : arr.approaching
                               ? blinkOn
-                                ? 'ARRIVE'
+                                ? isT14 ? 'APPROCHE' : 'ARRIVE'
                                 : ' '
-                              : `${arr.etaMinutes}`;
+                              : isT14
+                                ? `${arr.etaMinutes} min`
+                                : `${arr.etaMinutes}`;
 
                       return (
                         <div
@@ -332,7 +333,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                               arr.delayed
                                 ? isT14 ? 'text-red-600 text-[11px]' : 'siel-led-red text-[11px]'
                                 : isT14 ? 'text-[#007F73]' : 'siel-led-amber'
-                            } ${arr.departingImminent || arr.atPlatform ? 'text-[11px]' : ''}`}
+                            } ${arr.departingImminent || arr.atPlatform || (isT14 && arr.approaching) ? 'text-[11px]' : ''}`}
                           >
                             {waitText}
                           </span>
@@ -379,6 +380,24 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
               </div>
             );
           };
+
+          if (isT14) {
+            const t14Arrivals =
+              nearbyStationSiel.combinedArrivals && nearbyStationSiel.combinedArrivals.length > 0
+                ? nearbyStationSiel.combinedArrivals
+                : nearbyStationSiel.dir1Arrivals;
+            const rowCount = Math.min(4, Math.max(2, t14Arrivals.length));
+            return (
+              <div className="pointer-events-auto flex flex-wrap items-start gap-2 self-start">
+                {renderSielChassis(
+                  nearbyStationSiel.dir1Label,
+                  t14Arrivals,
+                  true,
+                  rowCount
+                )}
+              </div>
+            );
+          }
 
           return (
             <div className="pointer-events-auto flex flex-wrap items-start gap-2 self-start">

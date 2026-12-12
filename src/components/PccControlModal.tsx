@@ -138,6 +138,16 @@ const HEADWAY_OPTIONS: { value: number | null; label: string }[] = [
   { value: 8, label: '8 min' },
 ];
 
+const T14_HEADWAY_OPTIONS: { value: number | null; label: string }[] = [
+  { value: null, label: 'Auto' },
+  { value: 15, label: '15 min' },
+  { value: 20, label: '20 min' },
+  { value: 30, label: '30 min' },
+  { value: 40, label: '40 min' },
+  { value: 45, label: '45 min' },
+  { value: 60, label: '60 min' },
+];
+
 export const PccControlModal: React.FC<PccControlModalProps> = ({
   snapshot,
   onClose,
@@ -238,7 +248,12 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 : 'En ligne';
     entries.push({
       id: 'PLAYER',
-      label: playerRole === 'PASSENGER' ? 'Rame joueur · IA' : 'Citadis 405 · JOUEUR',
+      label:
+        playerRole === 'PASSENGER'
+          ? 'Rame joueur · IA'
+          : snapshot.lineId === 'T14'
+            ? 'Citadis Dualis · JOUEUR'
+            : 'Citadis 405 · JOUEUR',
       track: playerTrack,
       isPlayer: true,
       s: Math.max(-500, Math.min(routeLengthM + 460, tram.s)),
@@ -588,7 +603,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
-                {HEADWAY_OPTIONS.map((opt) => {
+                {(snapshot.lineId === 'T14' ? T14_HEADWAY_OPTIONS : HEADWAY_OPTIONS).map((opt) => {
                   const active = sandbox.headwayOverrideMin === opt.value;
                   return (
                     <button
