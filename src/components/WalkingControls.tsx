@@ -1,0 +1,445 @@
+import React, { useEffect, useRef } from 'react';
+import {
+  Armchair,
+  Compass,
+  Footprints,
+  Hand,
+  SlidersHorizontal,
+  TrainFront,
+} from 'lucide-react';
+import {
+  InteractActionInfo,
+  PlayerRole,
+  PlayerWalkState,
+  RouteStation,
+  SimulationSnapshot,
+  StationSielInfo,
+} from '../sim/types';
+
+interface WalkingControlsProps {
+  walk: PlayerWalkState;
+  activeCab: 'A' | 'B';
+  cabBDistanceM: number;
+  doorManualTarget?: SimulationSnapshot['doorManualTarget'];
+  interactAction: InteractActionInfo | null;
+  playerRole: PlayerRole;
+  nearbyStationSiel: StationSielInfo | null;
+  behindQueueCount: number;
+  closestBehindDistanceM: number | null;
+  stations: RouteStation[];
+  onWalkInput: (forward: number, strafe: number) => void;
+  onInteract: () => void;
+  onRecenterLook: () => void;
+  onToggleSit: () => void;
+  onOpenSandbox: () => void;
+  onTeleportWalk: (stationIdx: number) => void;
+  onReturnToDrive: () => void;
+}
+
+export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
+  walk,
+  activeCab,
+  cabBDistanceM,
+  doorManualTarget,
+  interactAction,
+  playerRole,
+  nearbyStationSiel,
+  behindQueueCount,
+  closestBehindDistanceM,
+  stations,
+  onWalkInput,
+  onInteract,
+  onRecenterLook,
+  onToggleSit,
+  onOpenSandbox,
+  onTeleportWalk,
+  onReturnToDrive,
+}) => {
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const activePointerRef = useRef<number | null>(null);
+  const pendingPtrRef = useRef<{ x: number; y: number } | null>(null);
+  const stickRafRef = useRef<number | null>(null);
+
+  const maxRadius = 58;
+  const targetCabLabel = activeCab === 'A' ? 'Cabine B' : 'Cabine A';
+  const doorRepairActive =
+    Boolean(doorManualTarget) &&
+    doorManualTarget!.phase !== 'NONE' &&
+    doorManualTarget!.phase !== 'DONE';
+
+  const ridingAi =
+    walk.insideTram && walk.ridingTramId && walk.ridingTramId !== 'PLAYER';
+  const locationLabel = walk.seated
+    ? walk.seatKind === 'TRAM_SEAT'
+      ? 'Assis dans la rame Citadis'
+      : 'Assis sur le banc de la station'
+    : ridingAi
+      ? 'À bord d’une rame T9 (IA)'
+      : walk.insideTram
+        ? 'À bord de votre Citadis 405'
+        : 'Sur le quai / le long de la ligne';
+
+  const applyStickFromPointer = (clientX: number, clientY: number) => {
+    const pad = padRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    }
+    onWalkInput(-dy / maxRadius, dx / maxRadius);
+  };
+
+  const scheduleStickUpdate = (clientX: number, clientY: number) => {
+    pendingPtrRef.current = { x: clientX, y: clientY };
+    if (stickRafRef.current !== null) return;
+    stickRafRef.current = window.requestAnimationFrame(() => {
+      stickRafRef.current = null;
+      const pending = pendingPtrRef.current;
+      if (!pending || activePointerRef.current === null) return;
+      pendingPtrRef.current = null;
+      applyStickFromPointer(pending.x, pending.y);
+    });
+  };
+
+  const resetStick = () => {
+    activePointerRef.current = null;
+    pendingPtrRef.current = null;
+    if (stickRafRef.current !== null) {
+      window.cancelAnimationFrame(stickRafRef.current);
+      stickRafRef.current = null;
+    }
+    if (knobRef.current) {
+      knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    onWalkInput(0, 0);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (stickRafRef.current !== null) {
+        window.cancelAnimationFrame(stickRafRef.current);
+        stickRafRef.current = null;
+      }
+    };
+  }, []);
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3">
+      {/* Top Sandbox / Walking HUD */}
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          {/* Left: Status + Queue Alert */}
+          <div className="flex flex-col items-start gap-1.5">
+            <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-slate-700/90 bg-[#0E1622]/90 px-3 py-2 text-xs text-slate-100 shadow-lg">
+              <Footprints
+                className={`h-4 w-4 shrink-0 ${
+                  doorRepairActive
+                    ? 'text-amber-400'
+                    : playerRole === 'PASSENGER'
+                      ? 'text-emerald-400'
+                      : 'text-sky-400'
+                }`}
+              />
+              <div>
+                <div className="flex items-center gap-2 font-display font-bold text-white">
+                  <span>{locationLabel}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                      playerRole === 'PASSENGER'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-[#0066CC]/30 text-sky-200'
+                    }`}
+                  >
+                    {playerRole === 'PASSENGER' ? 'Voyageur libre' : 'Conducteur debout'}
+                  </span>
+                </div>
+                <div
+                  className={`font-mono-tabular text-[11px] ${
+                    doorRepairActive ? 'text-amber-300' : 'text-sky-300'
+                  }`}
+                >
+                  {doorRepairActive && doorManualTarget
+                    ? `${doorManualTarget.phase === 'UNBLOCK_PAX' ? '1/2 Dégager seuil' : '2/2 Verrouiller carré'} Porte ${doorManualTarget.side === 'LEFT' ? 'G' : 'D'}${doorManualTarget.doorNumber} à ${doorManualTarget.distanceM.toFixed(1)} m`
+                    : `${targetCabLabel} à ${cabBDistanceM.toFixed(1)} m · Glissez la vue pour tourner`}
+                </div>
+              </div>
+            </div>
+
+            {behindQueueCount > 0 && (
+              <div className="pointer-events-auto rounded-lg border border-amber-400/55 bg-amber-950/90 px-2.5 py-1 font-mono-tabular text-[11px] font-bold text-amber-200 shadow-lg">
+                {behindQueueCount} rame{behindQueueCount > 1 ? 's' : ''} en file derrière
+                {closestBehindDistanceM !== null ? ` à ${closestBehindDistanceM} m` : ''}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Quick Action Controls */}
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleSit}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
+            >
+              <Armchair className="h-3.5 w-3.5 text-amber-300" />
+              <span>{walk.seated ? 'Se relever' : 'S’asseoir'}</span>
+            </button>
+
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value !== '') {
+                  onTeleportWalk(Number(e.target.value));
+                  e.target.value = '';
+                }
+              }}
+              aria-label="Se téléporter vers une station"
+              className="min-h-[40px] max-w-[148px] rounded-xl border border-slate-700 bg-[#0E1622]/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 shadow-lg outline-none focus:border-sky-400"
+            >
+              <option value="" disabled>
+                Aller à…
+              </option>
+              {stations.map((st, idx) => (
+                <option key={st.id} value={idx} className="bg-[#0B1117]">
+                  {String(idx + 1).padStart(2, '0')} · {st.name}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={onOpenSandbox}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-400/50 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-sky-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+              <span>Bac à Sable</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onReturnToDrive}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-300 bg-[#0066CC] px-3 py-1.5 text-xs font-bold text-white shadow-lg transition hover:bg-blue-500 active:scale-95 whitespace-nowrap shrink-0"
+            >
+              <TrainFront className="h-3.5 w-3.5" />
+              <span>Reprendre le poste</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onRecenterLook}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
+            >
+              <Compass className={`h-3.5 w-3.5 ${doorRepairActive ? 'text-amber-400' : 'text-sky-400'}`} />
+              <span>
+                {doorRepairActive && doorManualTarget
+                  ? `Viser P${doorManualTarget.doorNumber}`
+                  : `Viser ${targetCabLabel}`}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Écran SIEL T9 fidèle (caisson anthracite, matrice LED ambre, heure & perturbation défilante) */}
+        {nearbyStationSiel && (() => {
+          const blinkOn = Math.floor(performance.now() / 480) % 2 === 0;
+          const onTrack2Plat = walk.x < -2.0;
+
+          const renderSielChassis = (
+            destinationLabel: string,
+            arrivals: StationSielInfo['dir1Arrivals'],
+            isCurrentPlat: boolean
+          ) => {
+            const rows = [arrivals[0], arrivals[1]];
+            return (
+              <div
+                className={`w-[272px] rounded-xl border bg-gradient-to-b from-[#23262b] via-[#17191d] to-[#111316] px-2.5 pt-1.5 pb-1.5 shadow-2xl ${
+                  isCurrentPlat ? 'border-amber-400/55 ring-1 ring-amber-400/20' : 'border-zinc-700/75'
+                }`}
+              >
+                {/* En-tête sérigraphié DIRECTION / TEMPS D'ATTENTE */}
+                <div className="mb-1 flex items-center justify-between px-0.5 text-[9px] font-semibold tracking-[0.08em] text-zinc-200">
+                  <div className="flex items-center gap-1.5">
+                    <span>DIRECTION</span>
+                    {isCurrentPlat && (
+                      <span className="rounded bg-amber-400/15 px-1 py-0.2 text-[8px] font-bold tracking-normal text-amber-300">
+                        VOTRE QUAI
+                      </span>
+                    )}
+                  </div>
+                  <span>TEMPS D&apos;ATTENTE</span>
+                </div>
+
+                {/* Dalle LED matrice ambre */}
+                <div className="siel-led-screen rounded border border-zinc-800/90 px-2 py-1.5 shadow-inner">
+                  <div className="flex flex-col gap-0.5 font-mono-tabular text-[13px] font-bold leading-tight tracking-wide">
+                    {rows.map((arr, idx) => {
+                      if (!arr) {
+                        return (
+                          <div
+                            key={idx}
+                            className="siel-led-amber flex items-center justify-between gap-2 opacity-60"
+                          >
+                            <span className="truncate">{destinationLabel}</span>
+                            <span>--</span>
+                          </div>
+                        );
+                      }
+
+                      const waitText = arr.delayed
+                        ? arr.etaMinutes >= 2
+                          ? `RET. ${arr.etaMinutes} min`
+                          : 'RETARDÉ'
+                        : arr.departingImminent
+                          ? 'DÉP. IMM.'
+                          : arr.atPlatform
+                            ? 'ARRIVE'
+                            : arr.approaching
+                              ? blinkOn
+                                ? 'ARRIVE'
+                                : ' '
+                              : `${arr.etaMinutes}`;
+
+                      return (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="siel-led-amber truncate">
+                            {arr.destinationLabel || destinationLabel}
+                          </span>
+                          <span
+                            className={`shrink-0 text-right ${
+                              arr.delayed ? 'siel-led-red text-[11px]' : 'siel-led-amber'
+                            } ${arr.departingImminent || arr.atPlatform ? 'text-[11px]' : ''}`}
+                          >
+                            {waitText}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 3e ligne LED : message statique sur l'aperçu HUD (le défilement reste actif sur le vrai écran de station) */}
+                  <div className="mt-1 border-t border-amber-500/15 pt-1 font-mono-tabular text-[11px] font-bold tracking-wider">
+                    {nearbyStationSiel.lineDisruptionMessage ? (
+                      <div className="flex items-center justify-between gap-2">
+                        {nearbyStationSiel.lineDisruptionMessage.startsWith('Fin de perturbation') ? (
+                          <span className="min-w-0 flex-1 truncate text-[10px] text-emerald-400">
+                            ✓ Fin de perturbation : trafic rétabli
+                          </span>
+                        ) : (
+                          <span className="siel-led-amber min-w-0 flex-1 truncate text-[10px]">
+                            ⚠ Trafic perturbé sur la ligne T9
+                          </span>
+                        )}
+                        <span className="siel-led-amber shrink-0 border-l border-amber-500/25 pl-1.5">
+                          {nearbyStationSiel.clockLabel}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="siel-led-amber text-center">
+                        {nearbyStationSiel.clockLabel}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Pied de caisson : station + micro logo Île-de-France Mobilités */}
+                <div className="mt-1 flex items-center justify-between px-0.5 text-[8px] text-zinc-400">
+                  <span className="truncate font-semibold text-zinc-300">
+                    {nearbyStationSiel.stationName}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 font-semibold tracking-tight text-zinc-300">
+                    <span>îledeFrance</span>
+                    <span className="text-sky-400">mobilités</span>
+                  </span>
+                </div>
+              </div>
+            );
+          };
+
+          return (
+            <div className="pointer-events-auto flex flex-wrap items-start gap-2 self-start">
+              {renderSielChassis(
+                nearbyStationSiel.dir1Label,
+                nearbyStationSiel.dir1Arrivals,
+                !onTrack2Plat
+              )}
+              {renderSielChassis(
+                nearbyStationSiel.dir2Label,
+                nearbyStationSiel.dir2Arrivals,
+                onTrack2Plat
+              )}
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* Contrôles bas : Joystick pouce gauche + Bouton Interagir pouce droit */}
+      <div className="flex items-end justify-between gap-4 pb-1">
+        {/* Joystick virtuel tactile & souris */}
+        <div
+          ref={padRef}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            activePointerRef.current = e.pointerId;
+            applyStickFromPointer(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (activePointerRef.current !== e.pointerId) return;
+            e.stopPropagation();
+            scheduleStickUpdate(e.clientX, e.clientY);
+          }}
+          onPointerUp={(e) => {
+            if (activePointerRef.current !== e.pointerId) return;
+            e.stopPropagation();
+            e.currentTarget.releasePointerCapture(e.pointerId);
+            resetStick();
+          }}
+          onPointerCancel={resetStick}
+          className="pointer-events-auto relative flex h-[168px] w-[168px] touch-none select-none items-center justify-center rounded-full border-2 border-slate-600/85 bg-[#0B121B]/80 shadow-xl"
+          aria-label="Joystick de déplacement"
+        >
+          <div className="pointer-events-none absolute inset-4 rounded-full border border-dashed border-slate-700/70" />
+          <div
+            ref={knobRef}
+            style={{
+              transform: 'translate3d(0px, 0px, 0)',
+            }}
+            className="pointer-events-none flex h-16 w-16 items-center justify-center rounded-full border border-sky-300/75 bg-[#0066CC] shadow-md will-change-transform"
+          >
+            <span className="text-[11px] font-bold text-white">DÉPL.</span>
+          </div>
+        </div>
+
+        {/* Bouton Interagir contextuel */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onInteract();
+          }}
+          disabled={!interactAction}
+          className={`pointer-events-auto flex min-h-[58px] min-w-[168px] items-center justify-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-bold shadow-xl transition active:scale-95 ${
+            interactAction
+              ? 'border-sky-300 bg-[#0066CC] text-white hover:bg-[#0077ED]'
+              : 'border-slate-700/80 bg-[#0E1622]/85 text-slate-400'
+          }`}
+        >
+          <Hand className="h-5 w-5 shrink-0" />
+          <span>{interactAction ? interactAction.label : 'Passez par une porte ouverte'}</span>
+        </button>
+      </div>
+    </div>
+  );
+});

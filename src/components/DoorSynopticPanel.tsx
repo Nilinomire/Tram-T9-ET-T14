@@ -1,0 +1,463 @@
+import React from 'react';
+import { DoorOpenMode, DoorSide, DoorState } from '../sim/types';
+
+interface DoorSynopticPanelProps {
+  doorState: DoorState;
+  openSide: DoorSide | 'BOTH' | null;
+  authorizedSide?: DoorSide | 'BOTH' | null;
+  doorOpenMode?: DoorOpenMode;
+  doorAutoCloseEnabled?: boolean;
+  doorsLocked?: boolean;
+  doorLeftOpenings: number[]; // 6 values 0..1
+  doorRightOpenings: number[]; // 6 values 0..1
+  doorLeftStates?: DoorState[];
+  doorRightStates?: DoorState[];
+  doorLeftRequests?: boolean[];
+  doorRightRequests?: boolean[];
+  isolatedLeftDoors?: boolean[];
+  isolatedRightDoors?: boolean[];
+  platformSideHint?: DoorSide | null;
+  blockedDoorIndex?: number | null;
+  blockedDoorSide?: DoorSide | null;
+}
+
+type LeafVisualStatus = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING' | 'BLOCKED' | 'ISOLATED';
+
+function getLeafStatus(progress: number, leafState: DoorState): LeafVisualStatus {
+  if (leafState === 'CLOSING') return 'CLOSING';
+  if (leafState === 'OPENING') return 'OPENING';
+  if (leafState === 'OPEN' || progress >= 0.92) return 'OPEN';
+  if (leafState === 'CLOSED' && progress <= 0.04) return 'CLOSED';
+  return progress > 0.5 ? 'OPEN' : 'CLOSED';
+}
+
+export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
+  doorState,
+  openSide,
+  authorizedSide = null,
+  doorOpenMode = 'AUTO',
+  doorAutoCloseEnabled = false,
+  doorsLocked = true,
+  doorLeftOpenings,
+  doorRightOpenings,
+  doorLeftStates,
+  doorRightStates,
+  doorLeftRequests,
+  doorRightRequests,
+  isolatedLeftDoors,
+  isolatedRightDoors,
+  platformSideHint,
+  blockedDoorIndex = null,
+  blockedDoorSide = null,
+}) => {
+  // Citadis Dualis (4 modules / 4 pairs of doors) or Citadis 405 (7 modules / 6 pairs of doors)
+  const is4Doors = doorLeftOpenings.length === 4;
+  const doorXs = is4Doors ? [52, 98, 144, 190] : [48, 74, 102, 130, 158, 184];
+  const doorCount = is4Doors ? 4 : 6;
+  const hasBlocked = blockedDoorIndex !== null && blockedDoorSide !== null;
+  const blockedDoorLabel = hasBlocked
+    ? `${blockedDoorSide === 'LEFT' ? 'G' : 'D'}${doorCount - blockedDoorIndex!}`
+    : null;
+  const activeSideRef = openSide ?? authorizedSide;
+  const sideLabelFull =
+    activeSideRef === 'BOTH' ? 'G + D' : activeSideRef === 'LEFT' ? 'GAUCHE' : 'DROITE';
+  const sideLabelShort =
+    activeSideRef === 'BOTH' ? 'G+D' : activeSideRef === 'LEFT' ? 'G' : 'D';
+
+  const globalLabel = hasBlocked
+    ? `PORTE ${blockedDoorLabel} BLOQUÉE`
+    : doorState === 'CLOSED'
+      ? doorsLocked
+        ? 'VERROUILLÉES'
+        : authorizedSide !== null
+          ? `AUTOR. (${sideLabelShort})`
+          : 'NON VERROU.'
+      : doorState === 'OPEN'
+        ? `OUVERTES (${sideLabelFull})`
+        : doorState === 'OPENING'
+          ? `OUVERTURE (${sideLabelShort})`
+          : `FERMETURE (${sideLabelShort})`;
+
+  const globalColor = hasBlocked
+    ? 'text-orange-400 animate-pulse'
+    : doorState === 'CLOSED'
+      ? doorsLocked
+        ? 'text-red-400'
+        : authorizedSide !== null
+          ? 'text-sky-300'
+          : 'text-amber-300'
+      : doorState === 'OPEN'
+        ? 'text-emerald-400'
+        : 'text-yellow-300';
+
+  const hasIsolated =
+    Boolean(isolatedLeftDoors?.some(Boolean)) || Boolean(isolatedRightDoors?.some(Boolean));
+
+  const renderDoorLeaf = (
+    cx: number,
+    isLeftSide: boolean,
+    progress: number,
+    idx: number
+  ) => {
+    const isIsolated = isLeftSide
+      ? Boolean(isolatedLeftDoors?.[idx])
+      : Boolean(isolatedRightDoors?.[idx]);
+    const isThisBlocked =
+      hasBlocked &&
+      blockedDoorIndex === idx &&
+      ((isLeftSide && blockedDoorSide === 'LEFT') || (!isLeftSide && blockedDoorSide === 'RIGHT'));
+
+    const leafDoorState: DoorState =
+      (isLeftSide ? doorLeftStates?.[idx] : doorRightStates?.[idx]) ?? doorState;
+    const isRequested = isLeftSide
+      ? Boolean(doorLeftRequests?.[idx])
+      : Boolean(doorRightRequests?.[idx]);
+    const sideAuthorized =
+      authorizedSide === 'BOTH' ||
+      (isLeftSide ? authorizedSide === 'LEFT' : authorizedSide === 'RIGHT');
+
+    const status: LeafVisualStatus = isIsolated
+      ? 'ISOLATED'
+      : isThisBlocked
+        ? 'BLOCKED'
+        : getLeafStatus(progress, leafDoorState);
+    // Top edge of car = Left side (y = 22), Bottom edge of car = Right side (y = 54)
+    const wallY = isLeftSide ? 22 : 54;
+    const outDir = isLeftSide ? -1 : 1;
+    const effectiveProgress = isIsolated ? 0 : progress;
+    const slideOut = effectiveProgress * 7.5; // projects outside body when open
+    const gapHalf = effectiveProgress * 5.2; // horizontal sliding split of double leaves
+
+    let leafFill = '#DC2626';
+    let leafStroke = '#FCA5A5';
+    if (status === 'ISOLATED') {
+      leafFill = '#334155';
+      leafStroke = '#94A3B8';
+    } else if (status === 'BLOCKED') {
+      leafFill = '#F97316';
+      leafStroke = '#FFEDD5';
+    } else if (status === 'OPENING' || status === 'CLOSING') {
+      leafFill = '#EAB308';
+      leafStroke = '#FEF08A';
+    } else if (status === 'OPEN') {
+      leafFill = '#22C55E';
+      leafStroke = '#86EFAC';
+    } else if (!doorsLocked && (sideAuthorized || authorizedSide === null)) {
+      leafFill = '#D97706';
+      leafStroke = '#FDE68A';
+    }
+
+    const doorNum = 6 - idx; // Front door = 1, rear door = 6
+
+    return (
+      <g key={`${isLeftSide ? 'L' : 'R'}-${idx}`}>
+        {/* Open doorway void highlight when partially/fully open */}
+        {effectiveProgress > 0.05 && (
+          <rect
+            x={cx - 5.5}
+            y={wallY - 2}
+            width={11}
+            height={4}
+            rx={1}
+            fill={status === 'BLOCKED' ? '#F97316' : status === 'OPEN' ? '#22C55E' : '#EAB308'}
+            opacity={0.85}
+          />
+        )}
+
+        {/* Left & Right sliding door leaves */}
+        <rect
+          x={cx - 5.5 - gapHalf}
+          y={wallY - 2 + outDir * slideOut}
+          width={5.2}
+          height={4}
+          rx={1}
+          fill={leafFill}
+          stroke={leafStroke}
+          strokeWidth={0.9}
+        />
+        <rect
+          x={cx + 0.3 + gapHalf}
+          y={wallY - 2 + outDir * slideOut}
+          width={5.2}
+          height={4}
+          rx={1}
+          fill={leafFill}
+          stroke={leafStroke}
+          strokeWidth={0.9}
+        />
+
+        {/* Passenger button press request indicator (manual mode / reopen) */}
+        {isRequested && !isIsolated && (
+          <circle
+            cx={cx}
+            cy={isLeftSide ? wallY - 6 : wallY + 6}
+            r={2.2}
+            fill="#38BDF8"
+            stroke="#E0F2FE"
+            strokeWidth={0.7}
+          />
+        )}
+
+        {/* Isolated door cross marker */}
+        {status === 'ISOLATED' && (
+          <path
+            d={`M ${cx - 4.5} ${wallY - 2} L ${cx + 4.5} ${wallY + 2} M ${cx - 4.5} ${wallY + 2} L ${cx + 4.5} ${wallY - 2}`}
+            stroke="#F8FAFC"
+            strokeWidth={1.1}
+            strokeLinecap="round"
+          />
+        )}
+
+        {/* Direction chevron while moving */}
+        {(status === 'OPENING' || status === 'CLOSING') && (
+          <path
+            d={
+              status === 'OPENING'
+                ? isLeftSide
+                  ? `M ${cx - 3} ${wallY - 9} L ${cx} ${wallY - 13} L ${cx + 3} ${wallY - 9}`
+                  : `M ${cx - 3} ${wallY + 9} L ${cx} ${wallY + 13} L ${cx + 3} ${wallY + 9}`
+                : isLeftSide
+                  ? `M ${cx - 3} ${wallY - 13} L ${cx} ${wallY - 9} L ${cx + 3} ${wallY - 13}`
+                  : `M ${cx - 3} ${wallY + 13} L ${cx} ${wallY + 9} L ${cx + 3} ${wallY + 13}`
+            }
+            fill="none"
+            stroke="#FDE047"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {/* Door index micro label */}
+        <text
+          x={cx}
+          y={isLeftSide ? 32 : 48}
+          fill={status === 'ISOLATED' ? '#64748B' : isRequested ? '#38BDF8' : '#94A3B8'}
+          fontSize="6.5"
+          fontWeight="600"
+          fontFamily="JetBrains Mono, monospace"
+          textAnchor="middle"
+        >
+          {isLeftSide ? `G${doorNum}` : `D${doorNum}`}
+        </text>
+      </g>
+    );
+  };
+
+  return (
+    <div className="flex w-[280px] sm:w-[292px] flex-col justify-between rounded-xl border border-slate-800 bg-[#0D151E] px-3 py-2">
+      {/* Top Status Strip */}
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] font-semibold text-slate-400">
+            PORTES
+          </span>
+          <span
+            className={`rounded px-1 py-0.5 font-mono-tabular text-[9px] font-bold ${
+              doorOpenMode === 'MANUAL'
+                ? 'bg-sky-500/20 text-sky-300'
+                : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {doorOpenMode === 'MANUAL' ? 'MAN.' : 'AUTO'}
+          </span>
+          <span
+            className={`rounded px-1 py-0.5 font-mono-tabular text-[9px] font-bold ${
+              doorAutoCloseEnabled
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-slate-800 text-slate-500'
+            }`}
+          >
+            F.{doorAutoCloseEnabled ? 'ON' : 'OFF'}
+          </span>
+        </div>
+        <span className={`font-mono-tabular text-[11px] font-bold ${globalColor}`}>
+          {globalLabel}
+        </span>
+      </div>
+
+      {/* Full 7-Module Citadis 405 Door Schematic */}
+      <div className="relative my-0.5 flex items-center justify-center">
+        <svg viewBox="0 0 256 76" className="h-[74px] w-[252px]">
+          {/* Side Indicators */}
+          <text
+            x="4"
+            y="14"
+            fill={
+              openSide === 'LEFT' ||
+              openSide === 'BOTH' ||
+              authorizedSide === 'LEFT' ||
+              authorizedSide === 'BOTH' ||
+              platformSideHint === 'LEFT'
+                ? '#38BDF8'
+                : '#64748B'
+            }
+            fontSize="7.5"
+            fontWeight="700"
+            fontFamily="JetBrains Mono, monospace"
+          >
+            GAUCHE
+          </text>
+          <text
+            x="4"
+            y="69"
+            fill={
+              openSide === 'RIGHT' ||
+              openSide === 'BOTH' ||
+              authorizedSide === 'RIGHT' ||
+              authorizedSide === 'BOTH' ||
+              platformSideHint === 'RIGHT'
+                ? '#38BDF8'
+                : '#64748B'
+            }
+            fontSize="7.5"
+            fontWeight="700"
+            fontFamily="JetBrains Mono, monospace"
+          >
+            DROITE
+          </text>
+
+          {/* Platform Side Proximity Highlight */}
+          {platformSideHint === 'LEFT' && (
+            <line
+              x1="30"
+              y1="8"
+              x2="210"
+              y2="8"
+              stroke="#38BDF8"
+              strokeWidth="2"
+              strokeDasharray="4 3"
+              opacity="0.7"
+            />
+          )}
+          {platformSideHint === 'RIGHT' && (
+            <line
+              x1="30"
+              y1="68"
+              x2="210"
+              y2="68"
+              stroke="#38BDF8"
+              strokeWidth="2"
+              strokeDasharray="4 3"
+              opacity="0.7"
+            />
+          )}
+
+          {/* Articulated Modules Outline: Citadis Dualis (4 caisses) or Citadis 405 (7 caisses) */}
+          {is4Doors ? (
+            <>
+              {/* Rear Cab */}
+              <path
+                d="M 14 28 Q 14 22 22 22 L 68 22 L 68 54 L 22 54 Q 14 54 14 48 Z"
+                fill="#162230"
+                stroke="#475569"
+                strokeWidth="1.2"
+              />
+              {/* 2 Intermediate Modules */}
+              {[70, 124].map((mx, i) => (
+                <rect
+                  key={i}
+                  x={mx}
+                  y={22}
+                  width={52}
+                  height={32}
+                  rx={2}
+                  fill="#1A2838"
+                  stroke="#475569"
+                  strokeWidth="1.2"
+                />
+              ))}
+              {/* Front Cab (AV ->) with Dualis nose */}
+              <path
+                d="M 178 22 L 208 22 Q 226 22 232 32 L 232 44 Q 226 54 208 54 L 178 54 Z"
+                fill="#162A28"
+                stroke="#00A88F"
+                strokeWidth="1.5"
+              />
+            </>
+          ) : (
+            <>
+              {/* Rear Cab */}
+              <path
+                d="M 14 28 Q 14 22 22 22 L 36 22 L 36 54 L 22 54 Q 14 54 14 48 Z"
+                fill="#162230"
+                stroke="#475569"
+                strokeWidth="1.2"
+              />
+              {/* 5 Passenger Modules */}
+              {[38, 68, 98, 128, 158, 188].slice(0, 5).map((mx, i) => (
+                <rect
+                  key={i}
+                  x={mx}
+                  y={22}
+                  width={28}
+                  height={32}
+                  rx={2}
+                  fill="#1A2838"
+                  stroke="#475569"
+                  strokeWidth="1.2"
+                />
+              ))}
+              {/* Front Cab (AV ->) */}
+              <path
+                d="M 188 22 L 214 22 Q 228 22 232 32 L 232 44 Q 228 54 214 54 L 188 54 Z"
+                fill="#1E3046"
+                stroke="#0066CC"
+                strokeWidth="1.5"
+              />
+            </>
+          )}
+          {/* Forward Direction Arrow */}
+          <text
+            x="240"
+            y="40"
+            fill="#38BDF8"
+            fontSize="8"
+            fontWeight="700"
+            fontFamily="JetBrains Mono, monospace"
+            dominantBaseline="middle"
+          >
+            AV▸
+          </text>
+
+          {/* 6 Left Doors (G1..G6) & 6 Right Doors (D1..D6) */}
+          {doorXs.map((cx, idx) => (
+            <React.Fragment key={idx}>
+              {renderDoorLeaf(cx, true, doorLeftOpenings[idx] ?? 0, idx)}
+              {renderDoorLeaf(cx, false, doorRightOpenings[idx] ?? 0, idx)}
+            </React.Fragment>
+          ))}
+        </svg>
+      </div>
+
+      {/* Clear Legend Strip */}
+      <div className="flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-1 text-[10px] text-slate-400">
+        <span className="flex items-center gap-1">
+          <span className="inline-block h-2 w-2.5 rounded-xs border border-red-300 bg-red-600" />
+          Verrou.
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="inline-block h-2 w-2.5 rounded-xs border border-yellow-200 bg-yellow-500" />
+          Mouv.
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="inline-block h-2 w-2.5 rounded-xs border border-emerald-200 bg-emerald-500" />
+          Ouverte
+        </span>
+        <span className="flex items-center gap-1">
+          <span
+            className={`inline-block h-2 w-2.5 rounded-xs border ${
+              hasIsolated
+                ? 'border-slate-300 bg-slate-600'
+                : !doorsLocked
+                  ? 'border-amber-200 bg-amber-600'
+                  : 'border-orange-200 bg-orange-500'
+            }`}
+          />
+          {hasIsolated ? 'Isolée' : !doorsLocked ? 'Déverr.' : 'Bloquée'}
+        </span>
+      </div>
+    </div>
+  );
+});
+

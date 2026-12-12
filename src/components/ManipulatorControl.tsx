@@ -1,0 +1,240 @@
+import React, { useEffect, useRef } from 'react';
+import { ChevronDown, ChevronUp, OctagonAlert } from 'lucide-react';
+
+interface ManipulatorControlProps {
+  throttleCommand: number; // -1..+1 continuous
+  isEmergencyBrake: boolean;
+  onSetCommand: (cmd: number) => void;
+  onEmergencyBrake: () => void;
+  onReleaseEmergency: () => void;
+}
+
+export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(({
+  throttleCommand,
+  isEmergencyBrake,
+  onSetCommand,
+  onEmergencyBrake,
+  onReleaseEmergency,
+}) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const cmdRef = useRef(throttleCommand);
+  cmdRef.current = throttleCommand;
+  const rampTimerRef = useRef<number | null>(null);
+  const pendingYRef = useRef<number | null>(null);
+  const moveRafRef = useRef<number | null>(null);
+
+  const stopRamp = () => {
+    if (rampTimerRef.current !== null) {
+      window.clearInterval(rampTimerRef.current);
+      rampTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopRamp();
+      if (moveRafRef.current !== null) {
+        window.cancelAnimationFrame(moveRafRef.current);
+        moveRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const startRamp = (deltaPerTick: number) => {
+    stopRamp();
+    const applyStep = () => {
+      const next = Math.max(-1, Math.min(1, cmdRef.current + deltaPerTick));
+      const clean = Math.abs(next) < 0.03 ? 0 : next;
+      onSetCommand(clean);
+    };
+    applyStep();
+    rampTimerRef.current = window.setInterval(applyStep, 45);
+  };
+
+  const updateFromPointerY = (clientY: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = (clientY - rect.top) / rect.height; // 0 = top (+1), 1 = bottom (-1)
+    const cmd = Math.max(-1, Math.min(1, 1 - ratio * 2));
+    // Micro-zone neutre souple pour garder un contrôle parfaitement progressif et fluide
+    const smooth = Math.abs(cmd) < 0.035 ? 0 : cmd;
+    onSetCommand(smooth);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    draggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateFromPointerY(e.clientY);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    pendingYRef.current = e.clientY;
+    if (moveRafRef.current !== null) return;
+    moveRafRef.current = window.requestAnimationFrame(() => {
+      moveRafRef.current = null;
+      if (!draggingRef.current || pendingYRef.current === null) return;
+      const y = pendingYRef.current;
+      pendingYRef.current = null;
+      updateFromPointerY(y);
+    });
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    draggingRef.current = false;
+    pendingYRef.current = null;
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if not captured
+    }
+  };
+
+  const pctFromTop = ((1 - throttleCommand) / 2) * 100;
+  const pctVal = Math.round(throttleCommand * 100);
+
+  return (
+    <div className="cockpit-touch flex items-stretch gap-3 rounded-xl border border-slate-800 bg-[#0D151E] p-2.5">
+      {/* Grand Manipulateur Traction / Freinage Fluide et Continu */}
+      <div className="flex flex-col items-center gap-1">
+        <span className="text-[10px] font-bold tracking-wide text-emerald-400">
+          TRACTION +
+        </span>
+        <div
+          ref={trackRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="relative h-[138px] w-20 cursor-ns-resize touch-none rounded-xl border border-slate-700 bg-[#080D13] sm:h-[152px] sm:w-24"
+          role="slider"
+          aria-label="Manipulateur fluide traction et freinage"
+          aria-valuemin={-100}
+          aria-valuemax={100}
+          aria-valuenow={pctVal}
+        >
+          {/* Ligne centrale neutre */}
+          <div className="absolute inset-x-1.5 top-1/2 h-[2px] -translate-y-1/2 bg-slate-500/70" />
+
+          {/* Remplissage Traction progressif */}
+          {throttleCommand > 0 && (
+            <div
+              className="absolute inset-x-2.5 rounded-t-md bg-emerald-500/40 shadow-[0_0_10px_rgba(16,185,129,0.35)] transition-[top,bottom] duration-75 ease-out"
+              style={{
+                top: `${pctFromTop}%`,
+                bottom: '50%',
+              }}
+            />
+          )}
+
+          {/* Remplissage Freinage progressif */}
+          {throttleCommand < 0 && (
+            <div
+              className="absolute inset-x-2.5 rounded-b-md bg-amber-500/45 shadow-[0_0_10px_rgba(245,158,11,0.35)] transition-[top,bottom] duration-75 ease-out"
+              style={{
+                top: '50%',
+                bottom: `${100 - pctFromTop}%`,
+              }}
+            />
+          )}
+
+          {/* Graduations fines visuelles (sans crans forcés) */}
+          {[-0.75, -0.5, -0.25, 0.25, 0.5, 0.75].map((g) => (
+            <div
+              key={g}
+              className="pointer-events-none absolute inset-x-4 h-[1px] bg-slate-700/60"
+              style={{ top: `${((1 - g) / 2) * 100}%` }}
+            />
+          ))}
+
+          {/* Poignée ergonomique grand format */}
+          <div
+            className={`pointer-events-none absolute left-1 right-1 flex h-8 -translate-y-1/2 items-center justify-center rounded-lg border-2 text-xs font-bold shadow-md transition-[top,background-color,border-color] duration-75 ease-out ${
+              isEmergencyBrake
+                ? 'border-red-400 bg-red-600 text-white'
+                : throttleCommand > 0.03
+                  ? 'border-emerald-300 bg-emerald-600 text-white'
+                  : throttleCommand < -0.03
+                    ? 'border-amber-300 bg-amber-600 text-slate-950'
+                    : 'border-slate-300 bg-slate-200 text-slate-950'
+            }`}
+            style={{ top: `${Math.max(11, Math.min(89, pctFromTop))}%` }}
+          >
+            <span className="font-mono-tabular">
+              {pctVal > 0 ? `+${pctVal}%` : `${pctVal}%`}
+            </span>
+          </div>
+        </div>
+        <span className="text-[10px] font-bold tracking-wide text-amber-400">
+          FREIN −
+        </span>
+      </div>
+
+      {/* Boutons d'ajustement progressif continu (maintien fluide) + Neutre */}
+      <div className="flex flex-col justify-between gap-1.5">
+        <button
+          type="button"
+          onPointerDown={() => startRamp(0.05)}
+          onPointerUp={stopRamp}
+          onPointerLeave={stopRamp}
+          onPointerCancel={stopRamp}
+          aria-label="Augmenter la traction progressivement"
+          className="flex min-h-[48px] min-w-[56px] items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 transition active:scale-95 hover:bg-emerald-500/25"
+        >
+          <ChevronUp className="h-6 w-6" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSetCommand(0)}
+          className="flex min-h-[42px] min-w-[56px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800/85 px-2 text-xs font-bold text-slate-100 transition active:scale-95 hover:bg-slate-700"
+        >
+          Neutre
+        </button>
+
+        <button
+          type="button"
+          onPointerDown={() => startRamp(-0.05)}
+          onPointerUp={stopRamp}
+          onPointerLeave={stopRamp}
+          onPointerCancel={stopRamp}
+          aria-label="Freiner progressivement"
+          className="flex min-h-[48px] min-w-[56px] items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-300 transition active:scale-95 hover:bg-amber-500/25"
+        >
+          <ChevronDown className="h-6 w-6" />
+        </button>
+      </div>
+
+      {/* Bouton Arrêt d'Urgence (FU) */}
+      <div className="flex flex-col justify-center">
+        {isEmergencyBrake ? (
+          <button
+            type="button"
+            onClick={onReleaseEmergency}
+            className="flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-amber-400 bg-amber-500/20 px-2 text-center text-xs font-bold text-amber-200 transition active:scale-95 sm:min-h-[152px]"
+          >
+            <OctagonAlert className="h-7 w-7 text-amber-400" />
+            <span>Réarmer</span>
+            <span>FU</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onEmergencyBrake}
+            className="flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-red-400/70 bg-red-600 px-2 text-center text-xs font-bold text-white shadow-lg transition hover:bg-red-500 active:scale-95 sm:min-h-[152px]"
+          >
+            <OctagonAlert className="h-7 w-7" />
+            <span>ARRÊT</span>
+            <span>URGENCE</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});

@@ -1,0 +1,590 @@
+import {
+  buildCurveLookup,
+  evaluateOrlyDepotBranchX,
+  evaluateOriginTiroirBranchX,
+  evaluateOriginTiroirCrossoverX,
+  evaluateTerminusTiroirBranchX,
+  evaluateTiroirCrossoverX,
+  getOppositeTrackCenterOffsetAt,
+  getSceneryAt,
+} from '../sim/t9LineData';
+import { TramSimulationEngine } from '../sim/tramEngine';
+
+export class OverheadMapRenderer {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    engine: TramSimulationEngine
+  ) {
+    if (width <= 0 || height <= 0) return;
+
+    const { tram, stations, intersections, segments } = engine;
+    const pixelsPerMeter = Math.max(1.4, Math.min(2.6, height / 115));
+
+    // Background
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, 0, width, height);
+
+    const centerX = width * 0.5;
+    // Place tram nose around 32% from bottom so driver sees far ahead
+    const noseScreenY = height * 0.68;
+
+    const getCurveOffset = buildCurveLookup(segments, tram.s, 180, 4);
+    const trackXAt = (sTarget: number) => {
+      const ds = sTarget - tram.s;
+      return centerX + getCurveOffset(ds) * 0.65 * pixelsPerMeter;
+    };
+
+    const yAt = (sTarget: number) => noseScreenY - (sTarget - tram.s) * pixelsPerMeter;
+
+    const sMin = tram.s - 70;
+    const sMax = tram.s + 140;
+
+    // 1. Road Corridor & Grass/Ballast Trackbed
+    const steps = 28;
+    for (let i = 0; i < steps; i++) {
+      const s0 = sMin + (i / steps) * (sMax - sMin);
+      const s1 = sMin + ((i + 1) / steps) * (sMax - sMin);
+      const seg = getSceneryAt(segments, (s0 + s1) * 0.5);
+      const x0 = trackXAt(s0);
+      const y0 = yAt(s0);
+      const x1 = trackXAt(s1);
+      const y1 = yAt(s1);
+
+      if (engine.lineId === 'T14') {
+        // Natural countryside grass
+        ctx.strokeStyle = '#2D5A27';
+        ctx.lineWidth = 32 * pixelsPerMeter;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        // Ballast bed (single track ~3.8m or passing loop at Couilly)
+        const oppOff = engine.getOppTrackOffsetAt((s0 + s1) * 0.5);
+        const bedCenterShift = (oppOff * 0.5) * pixelsPerMeter;
+        const bedWidth = (Math.abs(oppOff) > 0.5 ? Math.abs(oppOff) + 4.0 : 3.8) * pixelsPerMeter;
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = bedWidth;
+        ctx.beginPath();
+        ctx.moveTo(x0 + bedCenterShift, y0);
+        ctx.lineTo(x1 + bedCenterShift, y1);
+        ctx.stroke();
+      } else {
+        // Adjacent road lanes
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 24 * pixelsPerMeter;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        // Tramway dedicated bed spanning both tracks
+        const oppOff = engine.getOppTrackOffsetAt((s0 + s1) * 0.5);
+        const bedCenterShift = (oppOff * 0.5) * pixelsPerMeter;
+        const bedWidth = (Math.abs(oppOff) + 4.2) * pixelsPerMeter;
+        ctx.strokeStyle = seg.grassTrack ? '#1E4629' : '#334155';
+        ctx.lineWidth = bedWidth;
+        ctx.beginPath();
+        ctx.moveTo(x0 + bedCenterShift, y0);
+        ctx.lineTo(x1 + bedCenterShift, y1);
+        ctx.stroke();
+      }
+    }
+
+    // 2. Intersections, Pedestrian Crossings, Block Signals & Road Vehicles
+    for (const ix of intersections) {
+      if (ix.s < sMin - 20 || ix.s > sMax + 20) continue;
+      const iy = yAt(ix.s);
+      const ixCenter = trackXAt(ix.s);
+      const roadH = ix.widthM * pixelsPerMeter;
+
+      if (ix.kind === 'INTERSECTION') {
+        // Cross street asphalt
+        ctx.fillStyle = '#273244';
+        ctx.fillRect(0, iy - roadH * 0.5, width, roadH);
+
+        // Zebra crosswalks
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+        for (let z = -3; z <= 3; z++) {
+          ctx.fillRect(ixCenter - 10 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
+          ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
+        }
+
+        // Road traffic light bars at stop lines
+        const roadColor =
+          ix.phase === 'ROAD_GREEN'
+            ? '#10B981'
+            : ix.phase === 'ROAD_AMBER'
+              ? '#F59E0B'
+              : '#EF4444';
+        ctx.fillStyle = roadColor;
+        ctx.fillRect(ixCenter - 8 * pixelsPerMeter, iy - roadH * 0.5, 1.5, roadH * 0.5);
+        ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy, 1.5, roadH * 0.5);
+
+        // Draw vehicles
+        for (const v of ix.vehicles) {
+          const vx = ixCenter + v.lateralPos * pixelsPerMeter;
+          const vy = iy + (v.lane === 0 ? 3.2 : -3.2) * pixelsPerMeter;
+          const vw = v.lengthM * pixelsPerMeter;
+          const vh = 2.0 * pixelsPerMeter;
+
+          ctx.fillStyle = v.type === 'BUS' ? '#0066CC' : v.color;
+          ctx.fillRect(vx - vw * 0.5, vy - vh * 0.5, vw, vh);
+
+          if (v.braking) {
+            ctx.fillStyle = '#EF4444';
+            const tailX = v.lane === 0 ? vx - vw * 0.5 : vx + vw * 0.5 - 2;
+            ctx.fillRect(tailX, vy - vh * 0.4, 2, vh * 0.8);
+          }
+          if (v.strandedOnRails && Math.floor(performance.now() / 280) % 2 === 0) {
+            ctx.strokeStyle = '#F59E0B';
+            ctx.lineWidth = 1.8;
+            ctx.strokeRect(vx - vw * 0.5 - 2, vy - vh * 0.5 - 2, vw + 4, vh + 4);
+          }
+        }
+      } else if (ix.kind === 'PEDESTRIAN') {
+        // Passage piéton zébré
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+        for (let xOff = -7; xOff <= 3; xOff += 1.6) {
+          ctx.fillRect(
+            ixCenter + xOff * pixelsPerMeter,
+            iy - 1.8 * pixelsPerMeter,
+            0.8 * pixelsPerMeter,
+            3.6 * pixelsPerMeter
+          );
+        }
+      }
+
+      // R17 & SAC Mini Indicator beside track (Haut = Horizontale, Milieu = Disque, Bas = Verticale)
+      const sigX = ixCenter + 5.6 * pixelsPerMeter;
+      const sigY = iy + roadH * 0.5 + 8;
+      ctx.fillStyle = '#090D12';
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 1;
+      ctx.fillRect(sigX - 7, sigY - 12, 14, 24);
+      ctx.strokeRect(sigX - 7, sigY - 12, 14, 24);
+
+      ctx.fillStyle = ix.r17 === 'HORIZONTAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fillRect(sigX - 4.5, sigY - 9.5, 9, 2.5);
+
+      ctx.beginPath();
+      ctx.arc(sigX, sigY, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = ix.r17 === 'DISC' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fill();
+
+      ctx.fillStyle = ix.r17 === 'VERTICAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fillRect(sigX - 1.25, sigY + 4, 2.5, 6);
+
+      if (ix.sacDiamond) {
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(sigX - 12, sigY - 2, 4, 4);
+      }
+      if (ix.sacExclamation) {
+        ctx.fillStyle = '#F59E0B';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.fillText('!', sigX + 9, sigY + 4);
+      }
+    }
+
+    // 3. Draw Dual Steel Rails (Active + Flared Opposite Track)
+    const railSpecs = [
+      { base: -0.72, isOpp: false },
+      { base: 0.72, isOpp: false },
+      { base: -0.72, isOpp: true },
+      { base: 0.72, isOpp: true },
+    ];
+    for (const spec of railSpecs) {
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i <= 28; i++) {
+        const s = sMin + (i / 28) * (sMax - sMin);
+        const oppOff = spec.isOpp ? engine.getOppTrackOffsetAt(s) : 0;
+        if (spec.isOpp && engine.lineId === 'T14' && Math.abs(oppOff) < 0.5) {
+          continue;
+        }
+        const x = trackXAt(s) + (oppOff + spec.base) * pixelsPerMeter;
+        const y = yAt(s);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.strokeStyle = !spec.isOpp ? '#CBD5E1' : '#94A3B8';
+      ctx.lineWidth = !spec.isOpp ? 1.4 : 1.1;
+      ctx.stroke();
+    }
+
+    if (engine.lineId !== 'T14') {
+    // 3a. Parallel Y-Branch Tiroirs & Crossovers at Termini
+    const termS = engine.getActiveTerminusS();
+    if (sMax >= termS + 4 && sMin <= termS + 165) {
+      const tStart = Math.max(sMin, termS + 6);
+      const tEnd = Math.min(sMax, termS + 160);
+      if (tEnd > tStart) {
+        // Crossover exit to Departure track (-3.6)
+        if (tStart <= termS + 42 && tEnd >= termS + 6) {
+          const cs0 = Math.max(tStart, termS + 6);
+          const cs1 = Math.min(tEnd, termS + 42);
+          for (const rOff of [-0.72, 0.72]) {
+            ctx.beginPath();
+            for (let i = 0; i <= 10; i++) {
+              const s = cs0 + (i / 10) * (cs1 - cs0);
+              const x = trackXAt(s) + (evaluateTiroirCrossoverX(s, termS) + rOff) * pixelsPerMeter;
+              const y = yAt(s);
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.strokeStyle = '#38BDF8';
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+          }
+        }
+        // Branch 1 (right, x = 0) & Branch 2 (left parallel, x = -3.6)
+        for (const branch of [1, 2] as const) {
+          const bs0 = Math.max(tStart, termS + (branch === 2 ? 52 : 6));
+          const bs1 = Math.min(tEnd, termS + 160);
+          if (bs1 > bs0) {
+            for (const rOff of [-0.72, 0.72]) {
+              ctx.beginPath();
+              for (let i = 0; i <= 14; i++) {
+                const s = bs0 + (i / 14) * (bs1 - bs0);
+                const x = trackXAt(s) + (evaluateTerminusTiroirBranchX(s, termS, branch) + rOff) * pixelsPerMeter;
+                const y = yAt(s);
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.strokeStyle = '#38BDF8';
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+            }
+          }
+        }
+      }
+    }
+    if (sMax >= -212 && sMin <= -54) {
+      const oStart = Math.max(sMin, -210);
+      const oEnd = Math.min(sMax, -56);
+      if (oEnd > oStart) {
+        if (oEnd >= -96 && oStart <= -60) {
+          const cs0 = Math.max(oStart, -96);
+          const cs1 = Math.min(oEnd, -60);
+          for (const rOff of [-0.72, 0.72]) {
+            ctx.beginPath();
+            for (let i = 0; i <= 10; i++) {
+              const s = cs0 + (i / 10) * (cs1 - cs0);
+              const x = trackXAt(s) + (evaluateOriginTiroirCrossoverX(s, 0) + rOff) * pixelsPerMeter;
+              const y = yAt(s);
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.strokeStyle = '#38BDF8';
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+          }
+        }
+        for (const branch of [1, 2] as const) {
+          const bs0 = Math.max(oStart, -210);
+          const bs1 = Math.min(oEnd, branch === 2 ? -106 : -56);
+          if (bs1 > bs0) {
+            for (const rOff of [-0.72, 0.72]) {
+              ctx.beginPath();
+              for (let i = 0; i <= 14; i++) {
+                const s = bs0 + (i / 14) * (bs1 - bs0);
+                const x = trackXAt(s) + (evaluateOriginTiroirBranchX(s, 0, branch) + rOff) * pixelsPerMeter;
+                const y = yAt(s);
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.strokeStyle = '#38BDF8';
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+            }
+          }
+        }
+      }
+    }
+
+    // 3b. Orly Depot Branch Track & Maintenance Hall Footprint
+    const orlyIsSB = engine.direction === 'SOUTHBOUND';
+    const depotMinS = orlyIsSB ? engine.routeLengthM + 115 : -518;
+    const depotMaxS = orlyIsSB ? engine.routeLengthM + 468 : -170;
+    if (sMax >= depotMinS - 10 && sMin <= depotMaxS + 10) {
+      const drawStart = Math.max(depotMinS, sMin);
+      const drawEnd = Math.min(depotMaxS, sMax);
+      if (drawEnd > drawStart) {
+        const depotXAt = (sVal: number) =>
+          trackXAt(sVal) +
+          evaluateOrlyDepotBranchX(sVal, orlyIsSB ? engine.routeLengthM : 0, engine.direction) *
+            pixelsPerMeter;
+
+        // Ballast bed along depot branch
+        ctx.strokeStyle = '#3D3A37';
+        ctx.lineWidth = 4.2 * pixelsPerMeter;
+        ctx.beginPath();
+        for (let i = 0; i <= 18; i++) {
+          const s = drawStart + (i / 18) * (drawEnd - drawStart);
+          const x = depotXAt(s);
+          const y = yAt(s);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Rails
+        for (const rOff of [-0.72, 0.72]) {
+          ctx.beginPath();
+          for (let i = 0; i <= 18; i++) {
+            const s = drawStart + (i / 18) * (drawEnd - drawStart);
+            const x = depotXAt(s) + rOff * pixelsPerMeter;
+            const y = yAt(s);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle =
+            engine.orlyDepotSignal?.aspect === 'TO_DEPOT' ? '#FBBF24' : '#94A3B8';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+
+        // Depot hall rectangle when within range
+        const hallS0 = orlyIsSB ? engine.routeLengthM + 382 : -515;
+        const hallS1 = orlyIsSB ? engine.routeLengthM + 465 : -432;
+        if (sMax >= hallS0 && sMin <= hallS1) {
+          const hx = depotXAt((hallS0 + hallS1) * 0.5);
+          const hy0 = yAt(hallS1);
+          const hy1 = yAt(hallS0);
+          const hw = 9.2 * pixelsPerMeter;
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(hx - hw * 0.5, hy0, hw, hy1 - hy0);
+          ctx.strokeRect(hx - hw * 0.5, hy0, hw, hy1 - hy0);
+          ctx.fillStyle = '#E0F2FE';
+          ctx.font = '700 9px "Outfit", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('DÉPÔT T9 · ORLY', hx, (hy0 + hy1) * 0.5);
+        }
+      }
+    }
+    }
+
+    // 4. Dual Station Platforms & Stopping Zone Marker
+    for (const st of stations) {
+      if (st.s < sMin - 15 || st.s > sMax + 55) continue;
+      const yFront = yAt(st.s);
+      const yTail = yAt(st.s - 46);
+      const midS = st.s - 23;
+      const centerTrackX = trackXAt(midS);
+
+      if (st.platformSide === 'RIGHT') {
+        // Player's right platform (+1.45 .. +4.4)
+        const xR = centerTrackX + 2.9 * pixelsPerMeter;
+        const platW = 2.8 * pixelsPerMeter;
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(xR - platW * 0.5, yFront, platW, yTail - yFront);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(xR - platW * 0.5, yFront, 2, yTail - yFront);
+
+        // Opposite direction outer platform (-5.05 .. -8.0)
+        const xL = centerTrackX - 6.5 * pixelsPerMeter;
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(xL - platW * 0.5, yFront, platW, yTail - yFront);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(xL + platW * 0.5 - 2, yFront, 2, yTail - yFront);
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '600 10px "Outfit", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(st.name, xR + platW * 0.65, (yFront + yTail) * 0.5);
+      } else {
+        // Central shared island platform between Track 1 (0) and flared Track 2 (-6.3)
+        const xIsland = centerTrackX - 3.15 * pixelsPerMeter;
+        const islandW = 3.2 * pixelsPerMeter;
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(xIsland - islandW * 0.5, yFront, islandW, yTail - yFront);
+        // Dark anthracite tactile edges on both sides
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(xIsland - islandW * 0.5, yFront, 2, yTail - yFront);
+        ctx.fillRect(xIsland + islandW * 0.5 - 2, yFront, 2, yTail - yFront);
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '600 10px "Outfit", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(st.name, centerTrackX + 2.2 * pixelsPerMeter, (yFront + yTail) * 0.5);
+      }
+
+      // Stopping target bracket at st.s
+      const aligned = Math.abs(tram.s - st.s) <= 4.5;
+      ctx.strokeStyle = aligned ? '#10B981' : '#38BDF8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(trackXAt(st.s) - 2.2 * pixelsPerMeter, yFront);
+      ctx.lineTo(trackXAt(st.s) + 2.2 * pixelsPerMeter, yFront);
+      ctx.stroke();
+    }
+
+    // 5. Draw Articulated Tramway (42m Citadis Dualis on T14 vs 45m Citadis 405 on T9)
+    const moduleCount = engine.lineId === 'T14' ? 4 : 7;
+    const modLen = tram.lengthM / moduleCount;
+    const tramW = 2.65 * pixelsPerMeter;
+
+    // Headlight cone
+    if (tram.headlights) {
+      const hx = trackXAt(tram.s);
+      const hy = yAt(tram.s);
+      const beamGrad = ctx.createLinearGradient(hx, hy, hx, hy - 34 * pixelsPerMeter);
+      beamGrad.addColorStop(0, 'rgba(254, 240, 138, 0.28)');
+      beamGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.beginPath();
+      ctx.moveTo(hx - tramW * 0.4, hy);
+      ctx.lineTo(hx - tramW * 1.9, hy - 34 * pixelsPerMeter);
+      ctx.lineTo(hx + tramW * 1.9, hy - 34 * pixelsPerMeter);
+      ctx.lineTo(hx + tramW * 0.4, hy);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    for (let m = 0; m < moduleCount; m++) {
+      const sFront = tram.s - m * modLen;
+      const sBack = sFront - (modLen - 0.35);
+      const tF = m / moduleCount;
+      const tB = (m + 0.95) / moduleCount;
+      const latF = (tram.lateralX + (tram.tailLateralX - tram.lateralX) * tF) * pixelsPerMeter;
+      const latB = (tram.lateralX + (tram.tailLateralX - tram.lateralX) * tB) * pixelsPerMeter;
+      const pF = { x: trackXAt(sFront) + latF, y: yAt(sFront) };
+      const pB = { x: trackXAt(sBack) + latB, y: yAt(sBack) };
+      const angle = Math.atan2(pB.y - pF.y, pB.x - pF.x) - Math.PI / 2;
+      const segPxLen = Math.hypot(pB.x - pF.x, pB.y - pF.y);
+
+      ctx.save();
+      ctx.translate((pF.x + pB.x) * 0.5, (pF.y + pB.y) * 0.5);
+      ctx.rotate(angle);
+
+      // Module body (white/silver + IDFM livery)
+      ctx.fillStyle = m === 0 || m === moduleCount - 1 ? '#E2E8F0' : '#CBD5E1';
+      ctx.beginPath();
+      ctx.roundRect(-tramW * 0.5, -segPxLen * 0.5, tramW, segPxLen, 2);
+      ctx.fill();
+
+      // Roof stripe (T14 turquoise #00A88F vs T9 blue #0066CC)
+      ctx.fillStyle = engine.lineId === 'T14' ? '#00A88F' : '#0066CC';
+      ctx.fillRect(-tramW * 0.22, -segPxLen * 0.5, tramW * 0.44, segPxLen);
+
+      // Windshield on lead cab
+      if (m === 0) {
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(-tramW * 0.42, -segPxLen * 0.46, tramW * 0.84, segPxLen * 0.28);
+      }
+
+      // Open door glow indicators
+      if (tram.doorState !== 'CLOSED' && tram.openSide && m > 0 && m < moduleCount - 1) {
+        ctx.fillStyle = '#10B981';
+        const dx = tram.openSide === 'RIGHT' ? tramW * 0.5 : -tramW * 0.5 - 2.5;
+        ctx.fillRect(dx, -segPxLen * 0.3, 2.5, segPxLen * 0.6);
+      }
+
+      ctx.restore();
+    }
+
+    // 5b. Draw Opposite-Direction & Ahead 7-Module AI Trams
+    for (const opp of engine.oppositeTrams) {
+      if (opp.s < sMin - 55 || opp.s > sMax + 55) continue;
+      if (opp.headlights) {
+        const ohx = trackXAt(opp.s) + engine.getOppositeTramCenterX(opp, opp.s) * pixelsPerMeter;
+        const ohy = yAt(opp.s);
+        const beamGrad = ctx.createLinearGradient(ohx, ohy, ohx, ohy + 28 * pixelsPerMeter);
+        beamGrad.addColorStop(0, 'rgba(254, 240, 138, 0.25)');
+        beamGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(ohx - tramW * 0.4, ohy);
+        ctx.lineTo(ohx - tramW * 1.6, ohy + 28 * pixelsPerMeter);
+        ctx.lineTo(ohx + tramW * 1.6, ohy + 28 * pixelsPerMeter);
+        ctx.lineTo(ohx + tramW * 0.4, ohy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      for (let m = 0; m < moduleCount; m++) {
+        const sFront = opp.s + m * modLen;
+        const sBack = sFront + (modLen - 0.35);
+        const oppOffF = engine.getOppositeTramCenterX(opp, sFront) * pixelsPerMeter;
+        const oppOffB = engine.getOppositeTramCenterX(opp, sBack) * pixelsPerMeter;
+        const pF = { x: trackXAt(sFront) + oppOffF, y: yAt(sFront) };
+        const pB = { x: trackXAt(sBack) + oppOffB, y: yAt(sBack) };
+        const angle = Math.atan2(pB.y - pF.y, pB.x - pF.x) - Math.PI / 2;
+        const segPxLen = Math.hypot(pB.x - pF.x, pB.y - pF.y);
+
+        ctx.save();
+        ctx.translate((pF.x + pB.x) * 0.5, (pF.y + pB.y) * 0.5);
+        ctx.rotate(angle);
+
+        ctx.fillStyle = m === 0 || m === moduleCount - 1 ? '#CBD5E1' : '#94A3B8';
+        ctx.beginPath();
+        ctx.roundRect(-tramW * 0.5, -segPxLen * 0.5, tramW, segPxLen, 2);
+        ctx.fill();
+
+        ctx.fillStyle = engine.lineId === 'T14' ? '#00A88F' : '#0055A4';
+        ctx.fillRect(-tramW * 0.22, -segPxLen * 0.5, tramW * 0.44, segPxLen);
+
+        if (m === 0) {
+          ctx.fillStyle = '#0F172A';
+          ctx.fillRect(-tramW * 0.42, -segPxLen * 0.46, tramW * 0.84, segPxLen * 0.28);
+        }
+
+        if (opp.doorState !== 'CLOSED' && m > 0 && m < moduleCount - 1) {
+          ctx.fillStyle = '#10B981';
+          ctx.fillRect(tramW * 0.5, -segPxLen * 0.3, 2.5, segPxLen * 0.6);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    for (const ahead of engine.aheadTrams) {
+      if (ahead.s < sMin - 55 || ahead.s > sMax + 55) continue;
+      for (let m = 0; m < moduleCount; m++) {
+        const sFront = ahead.s - m * modLen;
+        const sBack = sFront - (modLen - 0.35);
+        const aOffF = engine.getAheadTramCenterX(ahead, sFront) * pixelsPerMeter;
+        const aOffB = engine.getAheadTramCenterX(ahead, sBack) * pixelsPerMeter;
+        const pF = { x: trackXAt(sFront) + aOffF, y: yAt(sFront) };
+        const pB = { x: trackXAt(sBack) + aOffB, y: yAt(sBack) };
+        const angle = Math.atan2(pB.y - pF.y, pB.x - pF.x) - Math.PI / 2;
+        const segPxLen = Math.hypot(pB.x - pF.x, pB.y - pF.y);
+
+        ctx.save();
+        ctx.translate((pF.x + pB.x) * 0.5, (pF.y + pB.y) * 0.5);
+        ctx.rotate(angle);
+
+        ctx.fillStyle = m === 0 || m === moduleCount - 1 ? '#CBD5E1' : '#94A3B8';
+        ctx.beginPath();
+        ctx.roundRect(-tramW * 0.5, -segPxLen * 0.5, tramW, segPxLen, 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#0284C7';
+        ctx.fillRect(-tramW * 0.22, -segPxLen * 0.5, tramW * 0.44, segPxLen);
+
+        if (m === 0) {
+          ctx.fillStyle = '#0F172A';
+          ctx.fillRect(-tramW * 0.42, -segPxLen * 0.46, tramW * 0.84, segPxLen * 0.28);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    // Mini Top-Left Legend Pill-Free Telemetry
+    ctx.fillStyle = 'rgba(11, 17, 23, 0.78)';
+    ctx.fillRect(8, 8, 128, 22);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`TRACÉ AÉRIEN · PK ${(tram.s / 1000).toFixed(2)}`, 14, 22);
+  }
+}

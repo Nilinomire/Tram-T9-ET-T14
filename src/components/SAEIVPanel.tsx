@@ -1,0 +1,1122 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  MapPin,
+  Megaphone,
+  OctagonAlert,
+  Radio,
+  ShieldAlert,
+  TrafficCone,
+  Users,
+} from 'lucide-react';
+import { formatServiceClock } from '../sim/t9LineData';
+import { SimulationSnapshot } from '../sim/types';
+
+type SaeivTab = 'MAP' | 'ANNOUNCEMENTS' | 'PCC';
+
+interface SAEIVPanelProps {
+  snapshot: SimulationSnapshot;
+  focusPccTrigger?: number;
+  onPlayAnnouncement: (presetId: string) => void;
+  onResolveIncident: (optionId: string) => void;
+  onCallPcc: () => void;
+  onRequestPriority: () => void;
+  onReportCrowd: () => void;
+  onAckPccHold: () => void;
+  onDismissPccPaceNotice?: () => void;
+}
+
+const ANNOUNCEMENT_PRESETS: { id: string; title: string; subtitle: string }[] = [
+  {
+    id: 'LET_ALIGHT',
+    title: 'Montée / Descente',
+    subtitle: 'Laissez descendre',
+  },
+  {
+    id: 'REGULATION_WAIT',
+    title: 'Régulation trafic',
+    subtitle: 'Nous patientons…',
+  },
+  {
+    id: 'DOORS_CLOSING',
+    title: 'Fermeture portes',
+    subtitle: 'Dégagez les seuils',
+  },
+  {
+    id: 'DISRUPTION_SLOW',
+    title: 'Perturbation ligne',
+    subtitle: 'Marche ralentie',
+  },
+  {
+    id: 'PCC_STOP_HOLD',
+    title: 'Arrêt ordre PCC',
+    subtitle: 'Restez à bord',
+  },
+  {
+    id: 'TERMINUS_ALIGHT',
+    title: 'Terminus rame',
+    subtitle: 'Descente voyageurs',
+  },
+];
+
+function formatDelayCompact(delaySeconds: number): {
+  label: string;
+  value: string;
+  tone: 'early' | 'late' | 'ontime';
+} {
+  const mins = Math.round(delaySeconds / 60);
+  if (mins <= -1) {
+    return { label: 'AVANCE', value: `+${Math.abs(mins)} min`, tone: 'early' };
+  }
+  if (mins >= 1) {
+    return { label: 'RETARD', value: `-${mins} min`, tone: 'late' };
+  }
+  return { label: 'À L’HEURE', value: '0 min', tone: 'ontime' };
+}
+
+export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
+  snapshot,
+  focusPccTrigger = 0,
+  onPlayAnnouncement,
+  onResolveIncident,
+  onCallPcc,
+  onRequestPriority,
+  onReportCrowd,
+  onAckPccHold,
+  onDismissPccPaceNotice,
+}) => {
+  const [activeTab, setActiveTab] = useState<SaeivTab>('MAP');
+  const [incidentExpanded, setIncidentExpanded] = useState(false);
+  const [lastPlayedId, setLastPlayedId] = useState<string | null>(null);
+  const lastPaceNoticeIdRef = useRef<number | null>(null);
+  const autoOpenedByPaceRef = useRef(false);
+
+  const {
+    stations,
+    nextStationIndex,
+    tram,
+    atPlatformStation,
+    aheadTramDistanceM,
+    activeIncident,
+    activeRadioIncident,
+    radioHoldRemainingSec,
+    evacuatedEmptyRun,
+    pccRegulation,
+    visibleIncidents,
+    telemetry,
+    startMinuteOfDay,
+    headwayMinutes,
+    delaySeconds,
+    lineDisruption,
+    saeivPaceNotice,
+    pendingPlayerPaceMode,
+    pendingPlayerPaceApplyAtSimSec,
+  } = snapshot;
+
+  // Ouvre automatiquement l'écran SAEIV pleine largeur dès qu'un incident radio survient
+  const activeIncidentId = activeRadioIncident?.id ?? null;
+  useEffect(() => {
+    if (activeIncidentId !== null) {
+      setIncidentExpanded(true);
+      setActiveTab('PCC');
+    } else {
+      setIncidentExpanded(false);
+    }
+  }, [activeIncidentId]);
+
+  const paceNoticeId = saeivPaceNotice?.id ?? null;
+  useEffect(() => {
+    if (paceNoticeId !== null && paceNoticeId !== lastPaceNoticeIdRef.current) {
+      lastPaceNoticeIdRef.current = paceNoticeId;
+      autoOpenedByPaceRef.current = true;
+      setActiveTab('PCC');
+    } else if (paceNoticeId === null) {
+      lastPaceNoticeIdRef.current = null;
+      autoOpenedByPaceRef.current = false;
+    }
+  }, [paceNoticeId]);
+
+  useEffect(() => {
+    if (focusPccTrigger > 0) {
+      setActiveTab('PCC');
+      if (activeIncidentId !== null) {
+        setIncidentExpanded(true);
+      }
+    }
+  }, [focusPccTrigger, activeIncidentId]);
+
+  const playerTpStation = snapshot.playerShortTurnStationId
+    ? stations.find((s) => s.id === snapshot.playerShortTurnStationId)
+    : undefined;
+  const provStation = pccRegulation.provisionalTerminusId
+    ? stations.find((s) => s.id === pccRegulation.provisionalTerminusId)
+    : undefined;
+  const effectiveTermStation =
+    playerTpStation ?? (tram.activeCab === 'A' ? provStation : undefined);
+  const provOrder = effectiveTermStation?.order ?? null;
+
+  const activeDestination =
+    effectiveTermStation ??
+    (tram.activeCab === 'B'
+      ? stations[0]
+      : stations[stations.length - 1]);
+
+  // Calcul des arrêts affichés sur la carte thermomètre verticale centrée (de bas en haut)
+  const isCabB = tram.activeCab === 'B';
+  const anchorIdx = atPlatformStation
+    ? Math.max(0, stations.findIndex((s) => s.id === atPlatformStation.id))
+    : isCabB
+      ? Math.max(0, Math.min(stations.length - 1, nextStationIndex + 1))
+      : Math.max(0, Math.min(stations.length - 2, nextStationIndex - 1));
+  const anchorSt = stations[anchorIdx];
+  const nextSt = atPlatformStation
+    ? isCabB
+      ? anchorIdx - 1 >= 0
+        ? stations[anchorIdx - 1]
+        : stations[0]
+      : anchorIdx + 1 < stations.length
+        ? stations[anchorIdx + 1]
+        : stations[stations.length - 1]
+    : stations[Math.max(0, Math.min(stations.length - 1, nextStationIndex))];
+  const thirdSt = isCabB
+    ? nextSt && nextSt.order > 1
+      ? stations[Math.max(0, anchorIdx - 2)]
+      : null
+    : nextSt && nextSt.order < stations.length
+      ? stations[Math.min(stations.length - 1, anchorIdx + 2)]
+      : null;
+
+  // Progression dynamique (0 = sur le point du bas à quai, 1 = arrivé sur le point suivant)
+  let segmentProgress = 0;
+  const targetStopS = nextSt ? (isCabB ? nextSt.s - 45 : nextSt.s) : tram.s;
+  let distToNextM = nextSt ? Math.max(0, Math.round(Math.abs(targetStopS - tram.s))) : 0;
+  if (atPlatformStation) {
+    segmentProgress = 0;
+    distToNextM = 0;
+  } else if (anchorSt && nextSt && nextSt.id !== anchorSt.id) {
+    const span = Math.max(1, Math.abs(nextSt.s - anchorSt.s));
+    const anchorStopS = isCabB ? anchorSt.s - 45 : anchorSt.s;
+    const traveled = isCabB
+      ? Math.max(0, anchorStopS - tram.s)
+      : Math.max(0, tram.s - anchorStopS);
+    segmentProgress = Math.max(0, Math.min(0.98, traveled / span));
+  }
+
+  // Coordonnées Y en % (bas = 82%, milieu = 48%, haut = 16%) centrées en X = 50%
+  const anchorY = 82;
+  const nextY = thirdSt && thirdSt.id !== nextSt?.id ? 48 : 22;
+  const thirdY = 16;
+  const arrowY = anchorY - segmentProgress * (anchorY - nextY);
+  const getCurveX = (yPct: number) => {
+    const t = (100 - yPct) / 100;
+    return 50 - Math.sin(t * Math.PI) * 4.5;
+  };
+  const arrowX = getCurveX(arrowY);
+
+  const isPccStopActive =
+    pccRegulation.holdUntilNotice ||
+    pccRegulation.mode === 'TRAFFIC_INTERRUPTED' ||
+    radioHoldRemainingSec > 0;
+
+  const getRightDepartureBox = (): {
+    tone: 'red' | 'emerald' | 'amber' | 'sky' | 'neutral';
+    header: string;
+    value: string;
+    sub: string;
+  } => {
+    if (isPccStopActive) {
+      const remSec =
+        pccRegulation.mode === 'TRAFFIC_INTERRUPTED'
+          ? Math.max(0, Math.ceil(pccRegulation.interruptionRemainingSec))
+          : pccRegulation.holdUntilNotice
+            ? Math.max(0, Math.ceil(pccRegulation.holdRemainingSec))
+            : Math.max(0, Math.ceil(radioHoldRemainingSec));
+      const remLabel =
+        remSec >= 60
+          ? `${Math.floor(remSec / 60)}m${String(remSec % 60).padStart(2, '0')}`
+          : remSec > 0
+            ? `${remSec} s`
+            : 'ATTENTE';
+      return {
+        tone: 'red',
+        header: 'STOP · PCC',
+        value: remLabel,
+        sub: pccRegulation.holdUntilNotice
+          ? 'Attente nouvel ordre'
+          : pccRegulation.mode === 'TRAFFIC_INTERRUPTED'
+            ? 'Interruption trafic'
+            : 'Trafic retenu',
+      };
+    }
+
+    if (!tram.powered) {
+      return {
+        tone: 'amber',
+        header: 'HORS TENSION',
+        value: 'CAB. OFF',
+        sub: tram.doorManualFixNeeded ? 'Fermer porte man.' : 'Changez de cabine',
+      };
+    }
+
+    const inTerminusDeparture =
+      tram.terminusPhase === 'IN_TIROIR' ||
+      tram.terminusPhase === 'SHUNT_TO_DEPARTURE' ||
+      tram.terminusPhase === 'AT_DEPARTURE_PLATFORM';
+
+    if (
+      inTerminusDeparture &&
+      (tram.returnDepartureSimSec !== null ||
+        tram.departureCountdownSec !== null ||
+        tram.departureAuthorized)
+    ) {
+      const remSec =
+        tram.departureCountdownSec !== null
+          ? Math.max(0, tram.departureCountdownSec)
+          : tram.returnDepartureSimSec !== null
+            ? Math.max(0, tram.returnDepartureSimSec - telemetry.simTimeSec)
+            : 0;
+      if (tram.departureAuthorized || remSec <= 15) {
+        return {
+          tone: 'emerald',
+          header: 'DÉPART',
+          value: 'IMMINENT',
+          sub:
+            tram.doorState === 'CLOSED' && !tram.doorsLocked
+              ? 'Verrouillez portes'
+              : tram.doorState === 'CLOSED'
+                ? 'Engagez marche'
+                : 'Fermez portes (D)',
+        };
+      }
+      const depRemMin = Math.max(1, Math.round(remSec / 60));
+      return {
+        tone: 'sky',
+        header: 'DÉPART DANS',
+        value: `${depRemMin} min`,
+        sub: 'Horaire SAEIV',
+      };
+    }
+
+    if (atPlatformStation && Math.abs(tram.speedKmh) < 1.2) {
+      if (tram.doorState === 'OPEN' || tram.doorState === 'OPENING') {
+        const remSec = Math.max(
+          0,
+          Math.ceil((1 - tram.stationDwellProgress) * atPlatformStation.dwellSeconds)
+        );
+        const ready =
+          tram.stationDwellProgress >= 0.88 ||
+          (atPlatformStation.platformPassengers === 0 && tram.stationDwellProgress >= 0.55) ||
+          remSec === 0;
+        if (ready) {
+          return {
+            tone: 'emerald',
+            header: 'DÉPART PRÊT',
+            value: 'FERMER',
+            sub: 'Fermez portes (D)',
+          };
+        }
+        return {
+          tone: 'sky',
+          header: 'DÉPART DANS',
+          value: `${remSec} s`,
+          sub: `Échange ${Math.round(tram.stationDwellProgress * 100)}%`,
+        };
+      }
+      if (tram.doorState === 'CLOSED' && !tram.doorsLocked) {
+        return {
+          tone: 'amber',
+          header: 'PORTES',
+          value: 'VERROUILLER',
+          sub: 'Fermer & verrou.',
+        };
+      }
+      if (tram.doorState === 'CLOSED' && atPlatformStation.served) {
+        if (snapshot.nextIntersection?.r17 === 'HORIZONTAL') {
+          return {
+            tone: 'amber',
+            header: 'ATTENTE R17',
+            value: 'FERMÉ',
+            sub: 'Signal sortie',
+          };
+        }
+        return {
+          tone: 'emerald',
+          header: 'DÉPART',
+          value: 'AUTORISÉ',
+          sub: 'Voie libre',
+        };
+      }
+      return {
+        tone: 'sky',
+        header: 'À QUAI',
+        value: 'PORTES',
+        sub: tram.doorOpenMode === 'MANUAL' ? 'Autorisez portes' : 'Ouvrez portes (D)',
+      };
+    }
+
+    return {
+      tone: 'neutral',
+      header: 'PROCHAIN',
+      value: distToNextM < 1000 ? `${distToNextM} m` : `${(distToNextM / 1000).toFixed(1)} km`,
+      sub: nextSt ? nextSt.name : 'Terminus',
+    };
+  };
+
+  const depBox = getRightDepartureBox();
+  const delayInfo = formatDelayCompact(delaySeconds);
+  const hasPccAlert =
+    Boolean(activeRadioIncident) ||
+    Boolean(saeivPaceNotice) ||
+    Boolean(pendingPlayerPaceMode) ||
+    isPccStopActive ||
+    evacuatedEmptyRun ||
+    Boolean(effectiveTermStation) ||
+    snapshot.playerSkipNextStop ||
+    pccRegulation.mode === 'PROVISIONAL_TERMINUS';
+
+  // En mode menu (Annonces / PCC) ou incident actif affiché, on masque temporairement la bande droite
+  // afin que les alertes, consignes et choix multiples occupent 100 % de la largeur du SAEIV.
+  const isFullWidthView = activeTab !== 'MAP' || (Boolean(activeRadioIncident) && incidentExpanded);
+
+  const triggerPreset = (id: string) => {
+    onPlayAnnouncement(id);
+    setLastPlayedId(id);
+    window.setTimeout(() => {
+      setLastPlayedId((prev) => (prev === id ? null : prev));
+    }, 1500);
+  };
+
+  const renderStopRow = (
+    st: NonNullable<typeof anchorSt>,
+    yPct: number,
+    variant: 'THIRD' | 'NEXT' | 'ANCHOR'
+  ) => {
+    const isNext = variant === 'NEXT';
+    const isAnchor = variant === 'ANCHOR';
+    const isBeyondTp =
+      provOrder !== null && (isCabB ? st.order < provOrder : st.order > provOrder);
+    const isManualSkip =
+      snapshot.playerSkipNextStop &&
+      snapshot.playerSkipTargetStationName === st.name;
+    const isSkipped = isBeyondTp || isManualSkip;
+    const isProvTerm = provOrder !== null && st.order === provOrder;
+    const isHlpPass =
+      evacuatedEmptyRun &&
+      tram.activeCab === 'A' &&
+      provOrder !== null &&
+      st.order > (anchorSt?.order ?? 0) &&
+      st.order < provOrder &&
+      !st.served;
+    const cxPct = getCurveX(yPct);
+
+    return (
+      <div
+        key={`${variant}-${st.id}`}
+        className="pointer-events-none absolute inset-x-0 flex -translate-y-1/2 items-center"
+        style={{ top: `${yPct}%` }}
+      >
+        {/* Colonne gauche : [Nom de l'arrêt] collé à droite contre la ligne centrée */}
+        <div
+          className="flex justify-end pr-2.5"
+          style={{ width: `${cxPct}%` }}
+        >
+          <div
+            className={`max-w-full rounded px-1.5 py-0.5 text-right ${
+              isNext
+                ? 'border border-sky-500/60 bg-[#12263C] shadow'
+                : isAnchor && atPlatformStation
+                  ? 'border border-rose-400/60 bg-rose-950/70'
+                  : 'border border-slate-700/70 bg-[#131F2E]/90'
+            }`}
+          >
+            <div
+              className={`truncate font-display leading-tight ${
+                isSkipped
+                  ? 'text-[10px] text-slate-500 line-through'
+                  : isNext
+                    ? 'text-[11px] font-bold text-white'
+                    : isAnchor && atPlatformStation
+                      ? 'text-[10px] font-bold text-white'
+                      : 'text-[10px] font-semibold text-slate-200'
+              }`}
+            >
+              {st.name}
+            </div>
+            {isProvTerm && (
+              <div className="text-[8px] font-extrabold text-amber-300">
+                {evacuatedEmptyRun ? 'DEMI-TOUR AIGUILLAGE' : 'TERM. PROV.'}
+              </div>
+            )}
+            {isManualSkip && (
+              <div className="text-[8px] font-extrabold text-amber-300">
+                SAUT ARRÊT (PCC)
+              </div>
+            )}
+            {isHlpPass && (
+              <div className="text-[8px] font-extrabold text-amber-300/90">
+                SANS ARRÊT (HLP)
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Colonne droite : [Horaire] + distance collés à gauche contre la ligne centrée */}
+        <div
+          className="flex items-center gap-1.5 pl-2.5"
+          style={{ width: `${100 - cxPct}%` }}
+        >
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold ${
+              isNext
+                ? 'border border-slate-700 bg-slate-900 text-sky-200'
+                : 'bg-slate-900/90 text-slate-300'
+            }`}
+          >
+            {formatServiceClock(startMinuteOfDay, st.scheduledArrivalSec, false)}
+          </span>
+          {isNext && (
+            <span className="truncate font-mono-tabular text-[9px] font-semibold text-sky-300">
+              {distToNextM < 1000 ? `${distToNextM}m` : `${(distToNextM / 1000).toFixed(1)}km`}
+            </span>
+          )}
+          {isAnchor && atPlatformStation && (
+            <span className="shrink-0 rounded bg-rose-500/25 px-1 text-[8px] font-extrabold text-rose-200">
+              À QUAI
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className={`flex h-[170px] sm:h-[182px] min-w-[310px] flex-1 overflow-hidden rounded-xl border border-slate-700/90 bg-[#0B121B] transition-opacity ${
+        tram.powered ? 'opacity-100' : 'opacity-75'
+      }`}
+    >
+      {/* COLONNE PRINCIPALE : En-tête + Écran central (Pleine largeur si Alerte/Annonces/PCC) + 3 Boutons du bas */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* En-tête SAEIV compact */}
+        <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#101B28] px-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className="shrink-0 rounded px-1.5 py-0.5 font-display text-[9px] font-bold text-white"
+              style={{ backgroundColor: snapshot.lineColorHex ?? '#0066CC' }}
+            >
+              SAEIV · {snapshot.lineShortCode ?? 'T9'} · {tram.activeCab}
+            </span>
+            <span className="truncate text-[10px] font-semibold text-slate-200">
+              {evacuatedEmptyRun
+                ? `▸ HLP DEMI-TOUR : ${activeDestination?.name ?? ''}`
+                : effectiveTermStation
+                  ? `▸ TP : ${activeDestination?.name ?? ''}`
+                  : `▸ ${activeDestination?.name ?? `Ligne ${snapshot.lineShortCode ?? 'T9'}`}`}
+            </span>
+            {snapshot.playerSkipNextStop && snapshot.playerSkipTargetStationName && (
+              <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
+                SAUT {snapshot.playerSkipTargetStationName}
+              </span>
+            )}
+            {evacuatedEmptyRun && (
+              <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
+                SANS VOYAGEURS
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 font-mono-tabular text-[10px]">
+            {isFullWidthView && (
+              <span
+                className={`rounded px-1 text-[9px] font-bold ${
+                  delayInfo.tone === 'late'
+                    ? 'bg-red-500/20 text-red-300'
+                    : delayInfo.tone === 'early'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-slate-800 text-slate-200'
+                }`}
+              >
+                {delayInfo.label} {delayInfo.value}
+              </span>
+            )}
+            <span
+              className={`flex items-center gap-0.5 ${
+                tram.passengerCount >= 280
+                  ? 'font-bold text-red-400'
+                  : tram.passengerCount >= 240
+                    ? 'font-bold text-amber-300'
+                    : 'text-slate-300'
+              }`}
+            >
+              <Users className="h-3 w-3" />
+              {tram.passengerCount}/{tram.maxPassengers}
+            </span>
+            <span className="hidden sm:inline text-slate-500">·</span>
+            <span className="hidden sm:inline text-sky-300">{headwayMinutes}m</span>
+          </div>
+        </div>
+
+        {/* Bandeau d'alerte cliquable en vue Carte si alerte ou régulation active */}
+        {!isFullWidthView &&
+          (activeRadioIncident ||
+            saeivPaceNotice ||
+            isPccStopActive ||
+            evacuatedEmptyRun ||
+            activeIncident) && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('PCC');
+              if (activeRadioIncident) setIncidentExpanded(true);
+            }}
+            className={`flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-2 py-0.5 text-left text-[10px] font-bold transition ${
+              activeRadioIncident || isPccStopActive
+                ? 'bg-red-950/75 text-red-100 hover:bg-red-900/80'
+                : saeivPaceNotice?.targetMode === 'CATCHUP'
+                  ? 'bg-sky-950/75 text-sky-100 hover:bg-sky-900/80'
+                  : 'bg-amber-950/65 text-amber-200 hover:bg-amber-900/70'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <AlertTriangle className="h-3 w-3 shrink-0 text-amber-300" />
+              <span className="truncate">
+                {activeRadioIncident
+                  ? `ALERTE RADIO : ${activeRadioIncident.title} — Appuyez pour répondre`
+                  : saeivPaceNotice
+                    ? `${saeivPaceNotice.title}${
+                        saeivPaceNotice.applyAtSimSec !== null
+                          ? ` (${Math.max(1, Math.ceil(saeivPaceNotice.applyAtSimSec - telemetry.simTimeSec))} s)`
+                          : ''
+                      }`
+                    : evacuatedEmptyRun && provStation
+                      ? `Service partiel : rejoignez l’aiguillage de ${provStation.name} (demi-tour)`
+                      : activeIncident ??
+                        pccRegulation.holdReason ??
+                        pccRegulation.reason ??
+                        'Alerte régulation PCC'}
+              </span>
+            </div>
+            <span className="shrink-0 rounded bg-black/35 px-1.5 py-0.5 text-[9px] uppercase text-white">
+              Ouvrir
+            </span>
+          </button>
+        )}
+
+        {/* ÉCRAN CENTRAL DYNAMIQUE */}
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#091018]">
+          {activeTab === 'MAP' && !(activeRadioIncident && incidentExpanded) && (
+            <div className="relative h-full w-full select-none">
+              {/* Ligne thermomètre centrée (x ≈ 50%) avec points et flèche montante dynamique */}
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                {/* Tracé complet centré */}
+                <path
+                  d={`M ${getCurveX(92)} 92 Q 43 50 ${getCurveX(8)} 8`}
+                  fill="none"
+                  stroke="#1E3A5F"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+                {/* Tracé parcouru jusqu'à la flèche */}
+                <line
+                  x1={getCurveX(anchorY)}
+                  y1={anchorY}
+                  x2={arrowX}
+                  y2={arrowY}
+                  stroke="#DC2626"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+
+                {thirdSt && thirdSt.id !== nextSt?.id && (
+                  <circle
+                    cx={getCurveX(thirdY)}
+                    cy={thirdY}
+                    r="2.1"
+                    fill="#091018"
+                    stroke={
+                      provOrder !== null &&
+                      (isCabB ? thirdSt.order < provOrder : thirdSt.order > provOrder)
+                        ? '#475569'
+                        : thirdSt.order === stations.length
+                          ? '#10B981'
+                          : '#38BDF8'
+                    }
+                    strokeWidth="1.2"
+                  />
+                )}
+
+                {nextSt && nextSt.id !== anchorSt?.id && (
+                  <circle
+                    cx={getCurveX(nextY)}
+                    cy={nextY}
+                    r="2.3"
+                    fill="#091018"
+                    stroke={
+                      provOrder !== null && nextSt.order === provOrder
+                        ? '#F59E0B'
+                        : '#38BDF8'
+                    }
+                    strokeWidth="1.3"
+                  />
+                )}
+
+                {anchorSt && (
+                  <circle
+                    cx={getCurveX(anchorY)}
+                    cy={anchorY}
+                    r="2.3"
+                    fill={atPlatformStation ? '#EF4444' : '#091018'}
+                    stroke={atPlatformStation ? '#FCA5A5' : '#94A3B8'}
+                    strokeWidth="1.2"
+                  />
+                )}
+
+                {/* Flèche rouge dynamique montante centrée sur la ligne */}
+                <g transform={`translate(${arrowX}, ${arrowY})`}>
+                  <path
+                    d="M -2.6 3.5 L 0 -3.2 L 2.6 3.5"
+                    fill="none"
+                    stroke="#FB7185"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              </svg>
+
+              {/* Lignes arrêts centrées sur la courbe */}
+              {thirdSt && thirdSt.id !== nextSt?.id && renderStopRow(thirdSt, thirdY, 'THIRD')}
+              {nextSt && nextSt.id !== anchorSt?.id && renderStopRow(nextSt, nextY, 'NEXT')}
+              {anchorSt && renderStopRow(anchorSt, anchorY, 'ANCHOR')}
+
+              {(tram.terminusPhase === 'IN_TIROIR' ||
+                tram.terminusPhase === 'SHUNT_TO_DEPARTURE' ||
+                tram.terminusPhase === 'AT_DEPARTURE_PLATFORM') &&
+                (tram.returnDepartureSimSec !== null || tram.departureCountdownSec !== null) && (
+                <div className="pointer-events-none absolute left-1.5 top-1.5 z-10 flex max-w-[46%] flex-col rounded-md border border-sky-500/50 bg-[#0F1B2B]/92 px-1.5 py-1 shadow">
+                  <div className="text-[8px] font-extrabold tracking-wide text-sky-300">
+                    REPRISE TERMINUS · SAEIV
+                  </div>
+                  <div className="font-mono-tabular text-[10px] font-extrabold text-white">
+                    {formatServiceClock(
+                      startMinuteOfDay,
+                      tram.returnDepartureSimSec ??
+                        telemetry.simTimeSec + (tram.departureCountdownSec ?? 0),
+                      false
+                    )}
+                  </div>
+                  <div className="font-mono-tabular text-[8px] font-bold text-slate-200">
+                    {(() => {
+                      const rem =
+                        tram.departureCountdownSec !== null
+                          ? Math.max(0, tram.departureCountdownSec)
+                          : tram.returnDepartureSimSec !== null
+                            ? Math.max(0, tram.returnDepartureSimSec - telemetry.simTimeSec)
+                            : 0;
+                      if (tram.departureAuthorized || rem <= 15) {
+                        return 'DÉPART IMMINENT';
+                      }
+                      return `Départ dans ${Math.max(1, Math.round(rem / 60))} min`;
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {aheadTramDistanceM !== null && aheadTramDistanceM < 320 && (
+                <div className="pointer-events-none absolute bottom-1 left-2 rounded bg-slate-900/85 px-1.5 py-0.5 font-mono-tabular text-[9px] text-amber-300">
+                  Rame devant : {aheadTramDistanceM} m
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'ANNOUNCEMENTS' && (
+            <div className="saeiv-scroll grid h-full grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain p-1.5 sm:grid-cols-3">
+              {ANNOUNCEMENT_PRESETS.map((preset) => {
+                const justPlayed = lastPlayedId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => triggerPreset(preset.id)}
+                    className={`flex min-h-[42px] flex-col justify-center rounded-lg border px-2.5 py-1.5 text-left transition active:scale-95 ${
+                      justPlayed
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                        : 'border-slate-700/80 bg-[#121D2B] text-slate-100 hover:border-sky-400/60 hover:bg-[#172638]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold">
+                        {preset.title}
+                      </span>
+                      {justPlayed && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      )}
+                    </div>
+                    <span className="truncate text-[9px] text-slate-400">
+                      {preset.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {(activeTab === 'PCC' || (activeRadioIncident && incidentExpanded)) && (
+            <div className="saeiv-scroll flex h-full w-full flex-col gap-1.5 overflow-y-auto overscroll-contain p-2">
+              {/* Incident radio à choix multiples pleine largeur SAEIV */}
+              {activeRadioIncident && (
+                <div className="rounded-lg border border-amber-400/75 bg-[#121A26] p-2 shadow-lg">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                      <span className="truncate font-display text-[11px] font-extrabold text-amber-200">
+                        {activeRadioIncident.title}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono-tabular text-[11px] font-bold text-sky-300">
+                      {Math.max(
+                        0,
+                        Math.ceil(activeRadioIncident.expiresAtSimSec - telemetry.simTimeSec)
+                      )}{' '}
+                      s
+                    </span>
+                  </div>
+
+                  <p className="mt-1 text-[10px] leading-snug text-slate-200">
+                    {activeRadioIncident.radioPrompt}
+                  </p>
+
+                  <div className="mt-1.5 flex flex-col gap-1">
+                    {activeRadioIncident.options.map((opt, idx) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onResolveIncident(opt.id)}
+                        className="flex min-h-[34px] w-full items-center justify-between gap-2 rounded-md border border-slate-700 bg-[#182332] px-2.5 py-1 text-left transition hover:border-sky-400 hover:bg-[#1E2C3E] active:scale-[0.99]"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[10px] font-bold text-white">
+                            {idx + 1}. {opt.label}
+                          </div>
+                          <div className="truncate text-[9px] text-slate-400">
+                            {opt.summary}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono-tabular text-[10px] font-bold text-amber-300">
+                          {opt.delayImpactLabel}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Message d'information PCC (30 km/h, rattrapage ou retour normal) — sans choix, fermeture simple */}
+              {saeivPaceNotice && (() => {
+                const remApplySec =
+                  saeivPaceNotice.applyAtSimSec !== null
+                    ? Math.max(0, Math.ceil(saeivPaceNotice.applyAtSimSec - telemetry.simTimeSec))
+                    : 0;
+                const toneClasses =
+                  saeivPaceNotice.targetMode === 'SLOW'
+                    ? 'border-amber-400/75 bg-amber-950/65 text-amber-100'
+                    : saeivPaceNotice.targetMode === 'CATCHUP'
+                      ? 'border-sky-400/75 bg-sky-950/65 text-sky-100'
+                      : 'border-emerald-400/75 bg-emerald-950/60 text-emerald-100';
+                return (
+                  <div className={`rounded-lg border px-2.5 py-2 text-[10px] shadow ${toneClasses}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-[11px] font-extrabold">
+                        {saeivPaceNotice.title}
+                      </span>
+                      <span className="shrink-0 rounded bg-black/40 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-white">
+                        {saeivPaceNotice.applyAtSimSec !== null && remApplySec > 0
+                          ? `Application dans ${remApplySec} s`
+                          : 'Consigne active'}
+                      </span>
+                    </div>
+                    <p className="mt-1 leading-snug opacity-95">{saeivPaceNotice.message}</p>
+                    <div className="mt-1.5 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDismissPccPaceNotice?.();
+                          if (!activeRadioIncident && autoOpenedByPaceRef.current) {
+                            autoOpenedByPaceRef.current = false;
+                            setActiveTab('MAP');
+                          }
+                        }}
+                        className="rounded border border-white/30 bg-black/35 px-3 py-1 text-[10px] font-bold text-white transition hover:bg-black/55"
+                      >
+                        Fermer
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {!saeivPaceNotice && pendingPlayerPaceMode && pendingPlayerPaceApplyAtSimSec !== null && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-400/55 bg-sky-950/50 px-2.5 py-1.5 text-[10px] text-sky-100">
+                  <span className="font-bold">
+                    Consigne {pendingPlayerPaceMode === 'SLOW' ? '30 km/h' : 'Rattraper'} en préparation
+                  </span>
+                  <span className="font-mono-tabular font-bold text-sky-200">
+                    {Math.max(1, Math.ceil(pendingPlayerPaceApplyAtSimSec - telemetry.simTimeSec))} s
+                  </span>
+                </div>
+              )}
+
+              {/* Alerte perturbation automatique ligne T9 */}
+              {lineDisruption?.active && (
+                <div
+                  className={`rounded-lg border px-2.5 py-1.5 text-[10px] ${
+                    lineDisruption.severity === 'CRITICAL'
+                      ? 'border-rose-400/70 bg-rose-950/55 text-rose-100'
+                      : 'border-amber-400/70 bg-amber-950/55 text-amber-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 font-bold text-amber-200">
+                    <span className="flex items-center gap-1">
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      PERTURBATION LIGNE {snapshot.lineShortCode ?? 'T9'} ({snapshot.lineId === 'T14' ? 'INFOGARE' : 'SIEL'})
+                    </span>
+                    <span className="font-mono-tabular text-[9px]">
+                      Trou max {Math.max(1, Math.round(lineDisruption.maxGapSec / 60))} min
+                    </span>
+                  </div>
+                  <div className="mt-0.5 leading-snug opacity-95">
+                    {lineDisruption.message}
+                  </div>
+                </div>
+              )}
+
+              {/* Alerte service partiel après évacuation bagage oublié */}
+              {evacuatedEmptyRun && provStation && (
+                <div className="rounded-lg border border-amber-400/65 bg-amber-950/50 px-2.5 py-1.5 text-[10px] text-amber-100">
+                  <div className="font-bold text-amber-200">
+                    SERVICE PARTIEL VIGIPIRATE · RAME ÉVACUÉE (HLP)
+                  </div>
+                  <div className="mt-0.5 leading-snug text-amber-100/90">
+                    Rejoignez la communication (aiguillage) de{' '}
+                    <strong>{provStation.name}</strong> pour changer de voie, passer en Cabine B
+                    et repartir en sens inverse.
+                  </div>
+                </div>
+              )}
+
+              {/* Ordre STOP PCC actif */}
+              {isPccStopActive && (() => {
+                const isTrafficInterrupted = pccRegulation.mode === 'TRAFFIC_INTERRUPTED';
+                const remSec = isTrafficInterrupted
+                  ? Math.max(0, Math.ceil(pccRegulation.interruptionRemainingSec))
+                  : pccRegulation.holdUntilNotice
+                    ? Math.max(0, Math.ceil(pccRegulation.holdRemainingSec))
+                    : Math.max(0, Math.ceil(radioHoldRemainingSec));
+                const remFormatted =
+                  remSec >= 60
+                    ? `${Math.floor(remSec / 60)}m ${String(remSec % 60).padStart(2, '0')}s`
+                    : `${remSec} s`;
+
+                return (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-red-400/70 bg-red-950/60 px-2.5 py-1.5">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-extrabold text-red-200">
+                        {isTrafficInterrupted
+                          ? `INTERRUPTION TRAFIC · RESTE ${remFormatted}`
+                          : 'ORDRE STOP PCC · ATTENTE JUSQU’À NOUVEL ORDRE'}
+                      </div>
+                      <div className="text-[9px] leading-snug text-red-200/90">
+                        {isTrafficInterrupted
+                          ? 'Immobilisez-vous devant R17 puis patientez jusqu’à reprise.'
+                          : pccRegulation.holdReason ??
+                            pccRegulation.reason ??
+                            'Maintenez la rame immobilisée en attente d’autorisation de reprise.'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onAckPccHold}
+                      className="shrink-0 rounded-md border border-red-300/70 bg-red-700/80 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-red-600"
+                    >
+                      {isTrafficInterrupted ? 'Attendre reprise' : 'Confirmer'}
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {/* Interventions visibles en cours sur le terrain */}
+              {visibleIncidents.length > 0 && !activeRadioIncident && (
+                <div className="rounded-lg border border-sky-500/45 bg-sky-950/35 px-2.5 py-1.5 text-[10px] text-sky-100">
+                  <div className="font-bold text-sky-300">
+                    INTERVENTION SUR SITE ({visibleIncidents.length})
+                  </div>
+                  <div className="mt-0.5 flex flex-col gap-0.5">
+                    {visibleIncidents.slice(0, 2).map((sc) => (
+                      <div key={sc.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-white">{sc.label}</span>
+                        <span className="shrink-0 font-mono-tabular text-[9px] text-sky-200">
+                          {sc.remainingSec < 900
+                            ? `${Math.max(1, Math.ceil(sc.remainingSec))} s`
+                            : 'En cours'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Actions rapides conducteur <-> PCC */}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onCallPcc}
+                  className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#121D2B] px-2 py-1 text-left text-[10px] font-semibold text-slate-100 hover:border-sky-400/60"
+                >
+                  <Radio className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span className="truncate">Appel PCC</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRequestPriority}
+                  className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#121D2B] px-2 py-1 text-left text-[10px] font-semibold text-slate-100 hover:border-sky-400/60"
+                >
+                  <TrafficCone className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span className="truncate">Priorité feu</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onReportCrowd}
+                  className="flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#121D2B] px-2 py-1 text-left text-[10px] font-semibold text-slate-100 hover:border-sky-400/60"
+                >
+                  <Users className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  <span className="truncate">Affluence</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 3 CADRES EN BAS DU SAEIV */}
+        <div className="grid shrink-0 grid-cols-3 gap-1.5 border-t border-slate-800 bg-[#080E16] p-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('MAP');
+              setIncidentExpanded(false);
+            }}
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1.5 text-[10px] font-bold transition ${
+              !isFullWidthView
+                ? 'border-orange-500 bg-orange-500/15 text-orange-200'
+                : 'border-orange-500/40 bg-[#101824] text-slate-300 hover:border-orange-400'
+            }`}
+          >
+            <MapPin className="h-3 w-3 shrink-0" />
+            <span>Carte</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIncidentExpanded(false);
+              setActiveTab((prev) => (prev === 'ANNOUNCEMENTS' ? 'MAP' : 'ANNOUNCEMENTS'));
+            }}
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1.5 text-[10px] font-bold transition ${
+              activeTab === 'ANNOUNCEMENTS'
+                ? 'border-orange-500 bg-orange-500/15 text-orange-200'
+                : 'border-orange-500/40 bg-[#101824] text-slate-300 hover:border-orange-400'
+            }`}
+          >
+            <Megaphone className="h-3 w-3 shrink-0" />
+            <span>Annonces</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeTab === 'PCC') {
+                setActiveTab('MAP');
+                setIncidentExpanded(false);
+              } else {
+                setActiveTab('PCC');
+                if (activeRadioIncident) setIncidentExpanded(true);
+              }
+            }}
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1.5 text-[10px] font-bold transition ${
+              hasPccAlert
+                ? 'border-red-400 bg-red-500/20 text-red-200'
+                : activeTab === 'PCC'
+                  ? 'border-orange-500 bg-orange-500/15 text-orange-200'
+                  : 'border-orange-500/40 bg-[#101824] text-slate-300 hover:border-orange-400'
+            }`}
+          >
+            {isPccStopActive ? (
+              <OctagonAlert className="h-3 w-3 shrink-0 text-red-300" />
+            ) : (
+              <Radio className="h-3 w-3 shrink-0" />
+            )}
+            <span className="truncate">
+              {activeRadioIncident ? 'Alerte PCC !' : 'PCC · Régul.'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* BANDE VERTICALE À DROITE DU SAEIV : masquée en mode alerte/menu pleine largeur pour lisibilité maximale */}
+      {!isFullWidthView && (
+        <div className="flex w-[106px] sm:w-[118px] shrink-0 flex-col justify-between gap-1 border-l border-slate-800 bg-[#080E16] p-1.5">
+          {/* 1. Bloc Départ dans [temps] ou STOP PCC */}
+          <div
+            className={`flex flex-col justify-center rounded-lg border px-1.5 py-1.5 text-center ${
+              depBox.tone === 'red'
+                ? 'border-red-500/80 bg-red-950/75 text-red-100'
+                : depBox.tone === 'emerald'
+                  ? 'border-emerald-500/60 bg-emerald-950/55 text-emerald-100'
+                  : depBox.tone === 'amber'
+                    ? 'border-amber-500/60 bg-amber-950/55 text-amber-100'
+                    : depBox.tone === 'sky'
+                      ? 'border-sky-500/60 bg-sky-950/55 text-sky-100'
+                      : 'border-slate-800 bg-[#0F1724] text-slate-200'
+            }`}
+          >
+            <span className="text-[9px] font-extrabold tracking-wider opacity-85">
+              {depBox.header}
+            </span>
+            <span className="mt-0.5 font-mono-tabular text-sm font-extrabold leading-none">
+              {depBox.value}
+            </span>
+            <span className="mt-0.5 truncate text-[9px] opacity-85">{depBox.sub}</span>
+          </div>
+
+          {/* 2. Bloc Retard / Avance */}
+          <div
+            className={`flex flex-col justify-center rounded-lg border px-1.5 py-1 text-center ${
+              delayInfo.tone === 'late'
+                ? 'border-red-500/45 bg-red-950/45 text-red-300'
+                : delayInfo.tone === 'early'
+                  ? 'border-emerald-500/45 bg-emerald-950/45 text-emerald-300'
+                  : 'border-slate-800 bg-[#0F1724] text-slate-100'
+            }`}
+          >
+            <span className="text-[9px] font-bold tracking-wider">{delayInfo.label}</span>
+            <span className="font-mono-tabular text-xs font-extrabold">{delayInfo.value}</span>
+          </div>
+
+          {/* 3. Horloge service */}
+          <div className="flex items-center justify-between gap-1 rounded border border-slate-800/80 bg-[#0D1520] px-1.5 py-1 font-mono-tabular text-[10px] text-slate-300">
+            <Clock className="h-3 w-3 shrink-0 text-sky-400" />
+            <span className="font-bold">
+              {formatServiceClock(startMinuteOfDay, telemetry.simTimeSec, true)}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});

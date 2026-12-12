@@ -1,0 +1,6 @@
+{
+  "name": "Tramway T9 Simulateur",
+  "description": "Simulateur réaliste de tramway T9 Île-de-France (22 stations) avec vue cabine 2D et tracé aérien, physique Citadis 405, signalisation R17/SAC, SAEIV, annonces vocales et météo dynamique.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

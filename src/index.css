@@ -1,0 +1,109 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit-touch {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Scrollbar discrète et défilement tactile fluide pour les listes SAEIV */
+.saeiv-scroll {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.saeiv-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.saeiv-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+.saeiv-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.cockpit-footer-scroll {
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+@keyframes gaugePulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+.gauge-alert-pulse {
+  animation: gaugePulse 0.9s ease-in-out infinite;
+}
+
+.gauge-bar-sheen {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: gaugeSheen 1.4s linear infinite;
+}
+
+@keyframes gaugeSheen {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.siel-led-screen {
+  background-color: #090705;
+  background-image: radial-gradient(rgba(255, 190, 70, 0.08) 1px, transparent 0);
+  background-size: 3px 3px;
+}
+
+.siel-led-amber {
+  color: #fbbf24;
+  text-shadow: 0 0 6px rgba(245, 158, 11, 0.72);
+}
+
+.siel-led-red {
+  color: #fb7185;
+  text-shadow: 0 0 6px rgba(244, 63, 94, 0.68);
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#0B1117"/>
+  <rect x="36" y="36" width="440" height="440" rx="72" fill="#132238" stroke="#1E3A5F" stroke-width="4"/>
+  <!-- T9 IDFM Blue Header Stripe -->
+  <rect x="128" y="88" width="256" height="46" rx="14" fill="#0066CC"/>
+  <text x="256" y="120" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, sans-serif" font-weight="800" font-size="28" letter-spacing="2">T9</text>
+  <!-- Citadis 405 Front Body -->
+  <path d="M136 146C136 130 148 118 164 118H348C364 118 376 130 376 146V354C376 376 358 394 336 394H176C154 394 136 376 136 354V146Z" fill="#E2E8F0"/>
+  <!-- Cab Windshield -->
+  <path d="M156 154C156 144 164 136 174 136H338C348 136 356 144 356 154V274C356 286 346 296 334 296H178C166 296 156 286 156 274V154Z" fill="#0F172A"/>
+  <!-- R17 Vertical Bar Reflection -->
+  <rect x="249" y="180" width="14" height="72" rx="4" fill="#FFFFFF"/>
+  <circle cx="204" cy="216" r="10" fill="#F59E0B"/>
+  <!-- Lower Bumper & Headlights -->
+  <rect x="136" y="312" width="240" height="16" fill="#0066CC"/>
+  <circle cx="176" cy="356" r="14" fill="#FEF08A"/>
+  <circle cx="336" cy="356" r="14" fill="#FEF08A"/>
+  <rect x="218" y="350" width="76" height="12" rx="6" fill="#334155"/>
+  <!-- Rails -->
+  <path d="M170 404L118 470" stroke="#94A3B8" stroke-width="10" stroke-linecap="round"/>
+  <path d="M342 404L394 470" stroke="#94A3B8" stroke-width="10" stroke-linecap="round"/>
+</svg>
