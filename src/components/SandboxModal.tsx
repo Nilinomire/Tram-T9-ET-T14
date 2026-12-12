@@ -123,7 +123,7 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
             </div>
             <div>
               <h2 className="font-display text-base font-bold text-white">
-                Bac à Sable T9 · Temps illimité
+                Bac à Sable {snapshot.lineShortCode ?? 'T9'} · Temps illimité
               </h2>
               <p className="text-[11px] text-slate-400">
                 Contrôle libre de l’heure, météo, trafic IA et position sur la ligne (rôle & fréquence dans IA Régulation)

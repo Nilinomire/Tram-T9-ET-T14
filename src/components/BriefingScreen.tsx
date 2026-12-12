@@ -234,7 +234,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
               Bac à Sable · {lineCfg.fullName}
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-              Simulateur libre à temps illimité : conduisez votre {lineCfg.rollingStockName}, levez-vous à tout moment pour marcher sur les quais, asseyez-vous dans les rames IA, consultez les panneaux SIEL en direct et réglez heure, météo ou trafic à la volée.
+              Simulateur libre à temps illimité : conduisez votre {lineCfg.rollingStockName}, levez-vous à tout moment pour marcher sur les quais, asseyez-vous dans les rames IA, consultez les écrans voyageurs des gares et réglez heure, météo ou trafic à la volée.
             </p>
           </div>
 
@@ -257,9 +257,17 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                     }}
                     className={`flex min-h-[64px] flex-col items-start justify-center rounded-xl border p-3.5 text-left transition ${
                       isSel
-                        ? l === 'T14' ? 'border-[#00A092] bg-[#00A092]/25 text-white' : 'border-[#0066CC] bg-[#0066CC]/25 text-white'
+                        ? 'text-white'
                         : 'border-slate-800 bg-[#111923] text-slate-300 hover:border-slate-700'
                     }`}
+                    style={
+                      isSel
+                        ? {
+                            borderColor: cfg.colorHex,
+                            backgroundColor: `${cfg.colorHex}40`,
+                          }
+                        : undefined
+                    }
                   >
                     <div className="flex items-center gap-2">
                       <span
@@ -326,7 +334,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                 htmlFor="departure-station-select"
                 className="text-xs font-semibold tracking-wide text-slate-300"
               >
-                Arrêt de départ ({direction === 'SOUTHBOUND' ? 'vers Orly T4' : "vers Place d'Italie"})
+                Arrêt de départ (vers {direction === 'SOUTHBOUND' ? lineCfg.southboundDestName : lineCfg.northboundDestName})
               </label>
               <span className="font-mono-tabular text-xs text-sky-300">
                 {remainingStationsCount} stations · {remainingDistanceKm} km
@@ -420,14 +428,20 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                     }`}
                   >
                     <span className="font-mono-tabular text-xs font-bold">{p.label}</span>
-                    <span className="text-[9px] text-slate-400">{p.tag}</span>
+                    <span className="text-[9px] text-slate-400">
+                      {lineId === 'T14'
+                        ? `Intervalle ~${getHeadwayMinutesAtHourForLine(lineId, p.minuteOfDay / 60)} min`
+                        : p.tag}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
             <div className="text-[10px] text-slate-400">
-              Fréquences T9 : 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min)
+              {lineId === 'T14'
+                ? 'Fréquence T14 : environ 30 min en journée, renforcée aux heures de pointe.'
+                : 'Fréquences T9 : 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min)'}
             </div>
           </div>
 
@@ -480,7 +494,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                   },
                   {
                     id: 'REALISTIC',
-                    label: 'Réaliste T9',
+                    label: `Réaliste ${lineId}`,
                     desc: 'Trafic, travaux LTV 25 et appels PCC',
                   },
                   {
@@ -775,7 +789,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                     onClick={() => {
                       audioEngine.init();
                       audioEngine.speakAnnouncement(
-                        'Ligne T9, test des annonces voyageurs.',
+                        `Ligne ${lineId}, test des annonces voyageurs.`,
                         false,
                         true
                       );

@@ -104,6 +104,7 @@ const CLOUD_PUFFS: readonly [number, number, number, number][] = [
 ];
 
 export class CabViewRenderer {
+  private lastEngine: TramSimulationEngine | null = null;
   private glassDrops: RainDrop[] = [];
   private lastDropUpdateMs = 0;
   private stationBannerCache = new Map<string, HTMLCanvasElement>();
@@ -386,6 +387,7 @@ export class CabViewRenderer {
   }
 
   private getSielBoardTexture(
+    stationName: string,
     fallbackDest: string,
     arrivals: StationArrivalEntry[],
     clockLabel: string,
@@ -400,7 +402,7 @@ export class CabViewRenderer {
           `${a.destinationLabel}:${a.etaMinutes}:${a.delayed ? 1 : 0}:${a.departingImminent ? 1 : 0}:${a.atPlatform ? 1 : 0}:${a.approaching ? 1 : 0}`
       )
       .join('|');
-    const key = `${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${arrKey}`;
+    const key = `${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${arrKey}`;
     const cached = this.sielTexCache.get(key);
     if (cached) return cached;
 
@@ -416,6 +418,7 @@ export class CabViewRenderer {
           0,
           480,
           160,
+          stationName,
           fallbackDest,
           arrivals,
           clockLabel,
@@ -1259,6 +1262,7 @@ export class CabViewRenderer {
     engine: TramSimulationEngine,
     timeMs: number
   ) {
+    this.lastEngine = engine;
     this.renderSceneView(ctx, width, height, engine, timeMs);
   }
 
@@ -1455,7 +1459,6 @@ export class CabViewRenderer {
     const isT14Line = engine.lineId === 'T14';
     const t14GrassCol = this.shadeHex(T14_COLORS.grassEmbankment, tod.dayFactor);
     const t14BallastCol = this.shadeHex(T14_COLORS.ballastGrey, tod.dayFactor);
-    const t14RoadCol = this.shadeHex(T14_COLORS.countryAsphalt, tod.dayFactor);
 
     for (const stp of strips) {
       const sMid = (stp.s0 + stp.s1) * 0.5;
@@ -1469,31 +1472,7 @@ export class CabViewRenderer {
         const nL = cam.projectRaw(-24, 0, stp.s0);
         this.drawClippedQuad4(ctx, cam, fL, fR, nR, nL, t14GrassCol);
 
-        // 2. Petite route de campagne parallèle intermittente (largeur 4.2m)
-        const roadHash = Math.abs(Math.sin(sMid * 0.173) * 1000) % 1;
-        if (roadHash > 0.45) {
-          const rx = roadHash > 0.72 ? 10.5 : -10.5;
-          const rL1 = cam.projectRaw(rx - 2.1, 0.015, stp.s1);
-          const rR1 = cam.projectRaw(rx + 2.1, 0.015, stp.s1);
-          const rR0 = cam.projectRaw(rx + 2.1, 0.015, stp.s0);
-          const rL0 = cam.projectRaw(rx - 2.1, 0.015, stp.s0);
-          this.drawClippedQuad4(ctx, cam, rL1, rR1, rR0, rL0, t14RoadCol);
-
-          // Ligne blanche discontinue axiale sur la petite route
-          if (stp.dist < 80 && Math.floor(sMid / 6) % 2 === 0) {
-            this.drawClippedQuad4(
-              ctx,
-              cam,
-              cam.projectRaw(rx - 0.06, 0.02, stp.s1),
-              cam.projectRaw(rx + 0.06, 0.02, stp.s1),
-              cam.projectRaw(rx + 0.06, 0.02, stp.s0),
-              cam.projectRaw(rx - 0.06, 0.02, stp.s0),
-              dashCol
-            );
-          }
-        }
-
-        // 3. Plateforme ferroviaire en ballast concassé (Voie unique : 3.8m, ou élargie à Couilly si évitement)
+        // 2. Plateforme ferroviaire en ballast concassé (voie unique, élargie à Couilly si évitement)
         const oppCenterMid = engine.getOppTrackOffsetAt(sMid);
         const bLeft = oppCenterMid < -1 ? oppCenterMid - 2.1 : -2.1;
         const bRight = 2.1;
@@ -2405,6 +2384,7 @@ export class CabViewRenderer {
                     ctx,
                     cam,
                     sPos,
+                    seg.scenery,
                     tod.daylight,
                     weather.rainIntensity,
                     side,
@@ -2476,7 +2456,7 @@ export class CabViewRenderer {
         dist: p.rz,
         draw: () =>
           engine.lineId === 'T14'
-            ? drawT14CatenaryMast(ctx, cam, sPos, oppCenter, isMirrorView)
+            ? drawT14CatenaryMast(ctx, cam, sPos, oppCenter)
             : this.drawCatenaryMast(ctx, cam, sPos, oppCenter, gantryMode),
       });
     }
@@ -2553,27 +2533,29 @@ export class CabViewRenderer {
       const stSiel = sielVisible ? engine.getStationSielInfo(st.id) : undefined;
 
       // Chaque élément des deux quais (dalles, abri, toiture, bancs, corbeille, kiosque, SIEL, totem, 45m, voyageurs, bandeau) est trié individuellement en 3D et strictement en symétrie centrale
-      this.pushPlatformToItems(
-        items,
-        maxDrawDist,
-        ctx,
-        cam,
-        st,
-        st.s - 56,
-        st.s + 6,
-        -4.95,
-        -8.95,
-        isLeftActivePlat,
-        isDockedHere && isLeftActivePlat,
-        tram.stationDwellProgress,
-        timeMs,
-        leftRole,
-        returnBoardedDone || suppressForPartialOrHlp,
-        weather.rainIntensity,
-        reverseDest,
-        tod.dayFactor,
-        stSiel
-      );
+      if (engine.lineId !== 'T14') {
+        this.pushPlatformToItems(
+          items,
+          maxDrawDist,
+          ctx,
+          cam,
+          st,
+          st.s - 56,
+          st.s + 6,
+          -4.95,
+          -8.95,
+          isLeftActivePlat,
+          isDockedHere && isLeftActivePlat,
+          tram.stationDwellProgress,
+          timeMs,
+          leftRole,
+          returnBoardedDone || suppressForPartialOrHlp,
+          weather.rainIntensity,
+          reverseDest,
+          tod.dayFactor,
+          stSiel
+        );
+      }
       this.pushPlatformToItems(
         items,
         maxDrawDist,
@@ -4588,6 +4570,213 @@ export class CabViewRenderer {
     );
   }
 
+  private pushT14PlatformToItems(
+    items: { dist: number; draw: () => void }[],
+    maxDrawDist: number,
+    ctx: CanvasRenderingContext2D,
+    cam: Camera3D,
+    st: RouteStation,
+    sStart: number,
+    sEnd: number,
+    xTrackEdge: number,
+    xOuterEdge: number,
+    isActivePlayerPlatform: boolean,
+    timeMs: number,
+    platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE',
+    returnBoardedDone: boolean,
+    rainIntensity: number,
+    destinationLabel: string,
+    dayFactor: number,
+    sielInfo?: StationSielInfo
+  ) {
+    const dirSign = xOuterEdge > xTrackEdge ? 1 : -1;
+    const span = sEnd - sStart;
+    const middleS = (sStart + sEnd) * 0.5;
+    const platformX = (xTrackEdge + xOuterEdge) * 0.5;
+    const addItem = (s: number, x: number, y: number, draw: () => void, bias = 0) => {
+      const p = cam.projectRaw(x, y, s);
+      if (p.rz >= -42 && p.rz <= maxDrawDist + 65) {
+        items.push({ dist: p.rz + bias, draw });
+      }
+    };
+
+    addItem(middleS, platformX, 0.2, () => {
+      const slices = 8;
+      for (let i = 0; i < slices; i++) {
+        const s0 = sStart + (span * i) / slices;
+        const s1 = sStart + (span * (i + 1)) / slices;
+        this.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xTrackEdge, 0.38, s1),
+            cam.projectRaw(xOuterEdge, 0.38, s1),
+            cam.projectRaw(xOuterEdge, 0.38, s0),
+            cam.projectRaw(xTrackEdge, 0.38, s0),
+          ],
+          this.shadeHex(i % 2 === 0 ? '#C9D0D3' : '#D8DEDF', dayFactor)
+        );
+      }
+      this.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(xTrackEdge, 0.4, sEnd),
+          cam.projectRaw(xTrackEdge + dirSign * 0.42, 0.4, sEnd),
+          cam.projectRaw(xTrackEdge + dirSign * 0.42, 0.4, sStart),
+          cam.projectRaw(xTrackEdge, 0.4, sStart),
+        ],
+        '#E7B93F'
+      );
+    });
+
+    const shelterStart = sStart + span * 0.32;
+    const shelterEnd = sStart + span * 0.72;
+    const shelterInnerX = xTrackEdge + dirSign * 0.85;
+    const shelterOuterX = xOuterEdge - dirSign * 0.15;
+    addItem((shelterStart + shelterEnd) * 0.5, platformX, 2.8, () => {
+      for (const supportS of [shelterStart, (shelterStart + shelterEnd) * 0.5, shelterEnd]) {
+        for (const x of [shelterInnerX, shelterOuterX]) {
+          this.drawClippedLine(
+            ctx,
+            cam,
+            cam.projectRaw(x, 0.4, supportS),
+            cam.projectRaw(x, 2.75, supportS),
+            '#475569',
+            2.2
+          );
+        }
+      }
+      this.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(shelterInnerX - dirSign * 0.35, 2.82, shelterEnd),
+          cam.projectRaw(shelterOuterX + dirSign * 0.35, 2.82, shelterEnd),
+          cam.projectRaw(shelterOuterX + dirSign * 0.35, 2.82, shelterStart),
+          cam.projectRaw(shelterInnerX - dirSign * 0.35, 2.82, shelterStart),
+        ],
+        '#647C7C',
+        '#334155',
+        1
+      );
+    });
+
+    const benchS = (shelterStart + shelterEnd) * 0.5;
+    const benchX = shelterOuterX - dirSign * 0.35;
+    addItem(benchS, benchX, 0.65, () => {
+      this.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(benchX - 0.25, 0.82, benchS + 1.4),
+          cam.projectRaw(benchX + 0.25, 0.82, benchS + 1.4),
+          cam.projectRaw(benchX + 0.25, 0.82, benchS - 1.4),
+          cam.projectRaw(benchX - 0.25, 0.82, benchS - 1.4),
+        ],
+        '#755A42'
+      );
+    });
+
+    const boardS = sStart + span * 0.8;
+    const boardX = xOuterEdge - dirSign * 0.5;
+    addItem(boardS, boardX, 2.15, () => {
+      const arrivals = sielInfo
+        ? (sielInfo.dir1Label.toLowerCase().includes(destinationLabel.toLowerCase())
+            ? sielInfo.dir1Arrivals
+            : sielInfo.dir2Arrivals).slice(0, 2)
+        : [];
+      const boardTexture = this.getSielBoardTexture(
+        sielInfo?.stationName ?? st.name,
+        destinationLabel,
+        arrivals,
+        sielInfo?.clockLabel ?? '08H00',
+        sielInfo?.lineDisruptionMessage ?? null,
+        timeMs
+      );
+      this.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(boardX - dirSign * 0.86, 1.25, boardS),
+          cam.projectRaw(boardX + dirSign * 0.86, 1.25, boardS),
+          cam.projectRaw(boardX + dirSign * 0.86, 2.95, boardS),
+          cam.projectRaw(boardX - dirSign * 0.86, 2.95, boardS),
+        ],
+        '#0B2447',
+        '#00A88F',
+        1.5
+      );
+      this.drawTexturedQuadCross(
+        ctx,
+        cam,
+        boardTexture,
+        boardS,
+        boardX - dirSign * 0.78,
+        boardX + dirSign * 0.78,
+        1.38,
+        2.82,
+        2
+      );
+    });
+
+    const signS = isActivePlayerPlatform ? sEnd - 4 : sStart + 4;
+    const signX = (xTrackEdge + xOuterEdge) * 0.5;
+    addItem(signS, signX, 2.3, () => {
+      this.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(signX, 0.38, signS),
+        cam.projectRaw(signX, 2.45, signS),
+        '#475569',
+        2
+      );
+      this.drawTexturedQuadVertical(
+        ctx,
+        cam,
+        this.getStationBannerTexture(st.name, destinationLabel),
+        signX,
+        signS - 1.45,
+        signS + 1.45,
+        2.08,
+        2.72,
+        2
+      );
+    });
+
+    const passengerCount = this.getVisiblePlatformPassengerCount(
+      st,
+      isActivePlayerPlatform,
+      platformRole,
+      returnBoardedDone
+    );
+    for (let i = 0; i < passengerCount; i++) {
+      const t = (i + 1) / (passengerCount + 1);
+      const passengerS = sStart + 3 + t * (span - 6);
+      const passengerX = xTrackEdge + dirSign * (0.9 + (i % 3) * 0.34);
+      addItem(passengerS, passengerX, 1.1, () => {
+        const foot = cam.project(passengerX, 0.34, passengerS);
+        const head = cam.project(passengerX, 1.95, passengerS);
+        if (!foot || !head) return;
+        const height = foot.y - head.y;
+        if (height < 4) return;
+        ctx.fillStyle = ['#334155', '#7C4A35', '#315C55', '#D6B66C'][i % 4];
+        ctx.fillRect(foot.x - height * 0.12, head.y + height * 0.25, height * 0.24, height * 0.4);
+        ctx.fillStyle = '#D6A47A';
+        ctx.beginPath();
+        ctx.arc(foot.x, head.y + height * 0.13, height * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        if (rainIntensity > 0.35 && i % 2 === 0) {
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = Math.max(1, height * 0.04);
+          ctx.beginPath();
+          ctx.arc(foot.x, head.y + height * 0.07, height * 0.26, Math.PI, 0);
+          ctx.stroke();
+        }
+      });
+    }
+  }
+
   private pushPlatformToItems(
     items: { dist: number; draw: () => void }[],
     maxDrawDist: number,
@@ -4609,6 +4798,28 @@ export class CabViewRenderer {
     dayFactor = 1,
     sielInfo?: StationSielInfo
   ) {
+    if (this.lastEngine?.lineId === 'T14') {
+      this.pushT14PlatformToItems(
+        items,
+        maxDrawDist,
+        ctx,
+        cam,
+        st,
+        sStart,
+        sEnd,
+        xTrackEdge,
+        xOuterEdge,
+        isActivePlayerPlatform,
+        timeMs,
+        platformRole,
+        returnBoardedDone,
+        rainIntensity,
+        destinationLabel,
+        dayFactor,
+        sielInfo
+      );
+      return;
+    }
     const dirSign = xOuterEdge > xTrackEdge ? 1 : -1;
     const isRightPlat = dirSign > 0;
     const isNightLit = dayFactor < 0.72;
@@ -5278,6 +5489,7 @@ export class CabViewRenderer {
         )?.slice(0, 2) ?? [];
 
         const sielTex = this.getSielBoardTexture(
+          sielInfo.stationName,
           platDest,
           platArrivals,
           sielInfo.clockLabel ?? '08H00',
@@ -6568,7 +6780,7 @@ export class CabViewRenderer {
           : [...tram.doorLeftOpenings].reverse();
       const playerDestInfo = engine.getPlayerDestinationInfo();
       const destStation = playerDestInfo.station;
-      const nextStationName = stations[nextStationIndex]?.name ?? destStation?.name ?? 'Ligne T9';
+      const nextStationName = stations[nextStationIndex]?.name ?? destStation?.name ?? `Ligne ${engine.lineId}`;
       const isCabB = tram.activeCab === 'B';
       const atPlat = stations.find(
         (st) =>
@@ -6649,19 +6861,25 @@ export class CabViewRenderer {
       tram.activeCab === 'A'
         ? tram.doorRightOpenings
         : [...tram.doorLeftOpenings].reverse();
-    const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5];
+    const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map(
+      (distance) => (distance * tram.lengthM) / 45
+    );
 
     const playerDestInfo = engine.getPlayerDestinationInfo();
     const canonDest = playerDestInfo.label;
-    const destLabel = tram.powered ? `T9 ${canonDest.toUpperCase()}` : 'HORS SERVICE';
+    const destLabel = tram.powered ? `${engine.lineId} ${canonDest.toUpperCase()}` : 'HORS SERVICE';
+    const moduleCount = engine.lineId === 'T14' ? 4 : 7;
+    const moduleStride = tram.lengthM / moduleCount;
+    const liveryMain = engine.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC';
+    const liveryAccent = engine.lineId === 'T14' ? T14_COLORS.sncfCarmillon : '#00AEEF';
 
     const halfW = 1.32;
     const tramH = 3.35;
     const visExtPaxRatio = Math.min(1, tram.passengerCount / Math.max(1, tram.maxPassengers * 0.72));
 
-    for (let m = 0; m < 7; m++) {
-      const s0 = cabPos.cabBS + m * 6.45;
-      const s1 = Math.min(cabPos.cabAS, s0 + 6.18);
+    for (let m = 0; m < moduleCount; m++) {
+      const s0 = cabPos.cabBS + m * moduleStride;
+      const s1 = Math.min(cabPos.cabAS, s0 + moduleStride - 0.27);
       const midS = (s0 + s1) * 0.5;
       const midCx = getCenterX(midS);
       const pMod = cam.projectRaw(midCx, 1.5, midS);
@@ -6838,7 +7056,7 @@ export class CabViewRenderer {
                     cam.projectRaw(wx0, 1.04, sp0),
                     cam.projectRaw(wx0, 0.65, sp0),
                   ],
-                  '#0066CC'
+                  liveryMain
                 );
                 this.drawClippedQuad(
                   ctx,
@@ -6849,7 +7067,7 @@ export class CabViewRenderer {
                     cam.projectRaw(wx0, 1.05, sp0),
                     cam.projectRaw(wx0, 0.96, sp0),
                   ],
-                  '#00AEEF'
+                  liveryAccent
                 );
               }
 
@@ -7093,7 +7311,7 @@ export class CabViewRenderer {
             }
 
             // Pantographe sur les caisses M2 & M6
-            if (m === 1 || m === 5) {
+            if (m === 1 || m === moduleCount - 2) {
               const sPanto = (s0 + s1) * 0.5;
               const pCx = getCenterX(sPanto);
               const topH = tram.powered ? 5.4 : 3.82;
@@ -7129,7 +7347,7 @@ export class CabViewRenderer {
                 (tram.damagedWorldEnd === 'NEG_S' ||
                   tram.damagedWorldEnd === 'BOTH' ||
                   (!tram.damagedWorldEnd && tram.activeCab === 'B'))) ||
-                (m === 6 &&
+                (m === moduleCount - 1 &&
                   (tram.damagedWorldEnd === 'POS_S' ||
                     tram.damagedWorldEnd === 'BOTH' ||
                     (!tram.damagedWorldEnd && tram.activeCab === 'A'))))
@@ -7151,7 +7369,7 @@ export class CabViewRenderer {
       }
 
       // Soufflet d'articulation 3D en retrait, trié indépendamment derrière la caisse avant
-      if (m < 6) {
+      if (m < moduleCount - 1) {
         const gS0 = s1;
         const gS1 = Math.min(cabPos.cabAS, s1 + 0.27);
         const jMidS = (gS0 + gS1) * 0.5;
@@ -7215,8 +7433,8 @@ export class CabViewRenderer {
                 const bw = mSc * 0.95;
                 const bh = mSc * 0.28;
                 if (bw >= 28 && bh >= 8) {
-                  ctx.fillStyle = '#0066CC';
-                  ctx.strokeStyle = '#38BDF8';
+                  ctx.fillStyle = engine.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC';
+                  ctx.strokeStyle = engine.lineId === 'T14' ? T14_COLORS.lineAccent : '#38BDF8';
                   ctx.lineWidth = Math.max(1, bh * 0.07);
                   ctx.beginPath();
                   ctx.roundRect(marker.x - bw * 0.5, marker.y - bh * 0.5, bw, bh, bh * 0.22);
@@ -7332,6 +7550,15 @@ export class CabViewRenderer {
       damaged?: boolean;
     }
   ) {
+    if (this.lastEngine?.lineId === 'T14') {
+      drawT14DualisEndMask3D(ctx, cam, centerX, sPos, halfW, tramH, {
+        headlightsOn: opts.powered && opts.headlightsOn && opts.isHeadEnd,
+        taillightsOn: opts.powered && !opts.isHeadEnd,
+        destLabel: opts.destText.replace(/^T14\s*/i, ''),
+      });
+      return;
+    }
+
     const dayFactor = Math.max(0.5, 0.28 + opts.daylight * 0.72);
     // 1. Géométrie 3D clippée NEAR_Z : ne disparaît jamais même en passant tout près du nez
     this.drawClippedQuad(
@@ -7733,6 +7960,8 @@ export class CabViewRenderer {
     timeMs = 0,
     doorsUnlocked = false
   ) {
+    const lineBandColor =
+      this.lastEngine?.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC';
     // 1. Baie d'ouverture de porte : réellement transparente lorsqu'elle est ouverte (seul le seuil métallique reste)
     if (opening > 0.06) {
       this.drawClippedQuad(
@@ -7823,7 +8052,7 @@ export class CabViewRenderer {
           cam.projectRaw(dWall + side * 0.004, 1.04, a + 0.02),
           cam.projectRaw(dWall + side * 0.004, 0.65, a + 0.02),
         ],
-        '#0066CC'
+        lineBandColor
       );
       // Vitre de porte encadrée
       this.drawClippedQuad(
@@ -7926,6 +8155,10 @@ export class CabViewRenderer {
     doorOpening = 0,
     timeMs = 0
   ) {
+    const lineBandColor =
+      this.lastEngine?.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC';
+    const lineAccentColor =
+      this.lastEngine?.lineId === 'T14' ? T14_COLORS.sncfCarmillon : '#00AEEF';
     const bodyCol = this.shadeHex(
       mIdx % 2 === 0 ? '#E2E8F0' : '#CBD5E1',
       Math.max(0.5, 0.26 + daylight * 0.74)
@@ -7990,7 +8223,7 @@ export class CabViewRenderer {
           cam.projectRaw(wsp0, 1.05, sp0),
           cam.projectRaw(wsp0, 0.72, sp0),
         ],
-        '#0066CC'
+        lineBandColor
       );
       this.drawClippedQuad(
         ctx,
@@ -8001,7 +8234,7 @@ export class CabViewRenderer {
           cam.projectRaw(wsp0, 1.06, sp0),
           cam.projectRaw(wsp0, 0.99, sp0),
         ],
-        '#00AEEF'
+        lineAccentColor
       );
     }
     this.drawClippedQuad(
@@ -8112,21 +8345,25 @@ export class CabViewRenderer {
     const getCenterX = (worldS: number) => engine.getOppositeTramCenterX(opp, worldS);
     const halfW = 1.32;
     const tramH = 3.35;
-    const modStride = 6.45;
-    const modLen = 6.18;
+    const moduleCount = engine.lineId === 'T14' ? 4 : 7;
+    const tramLength = engine.getTramLengthM();
+    const modStride = tramLength / moduleCount;
+    const modLen = modStride - 0.27;
     const sHead = opp.s;
-    const sTail = opp.s + 45;
+    const sTail = opp.s + tramLength;
     const oppHash = opp.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
     const oppPaxRatio =
       opp.passengerCount !== undefined
         ? Math.min(1, opp.passengerCount / Math.max(1, (opp.maxPassengers ?? 300) * 0.72))
         : 0.28 + (oppHash % 6) * 0.11;
-    const doorCenters = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map((dc) => opp.s + dc);
+    const doorCenters = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5]
+      .map((dc) => opp.s + (dc * tramLength) / 45)
+      .filter((doorS) => doorS < sTail);
     const oppDoorOpen = this.computeAiDoorOpening(opp.doorState, opp.dwellTimer);
     const midCenter = getCenterX(opp.s + 22.5);
     const oppDoorSide: -1 | 1 = midCenter > -1.8 ? 1 : -1;
 
-    for (let m = 0; m < 7; m++) {
+    for (let m = 0; m < moduleCount; m++) {
       const s0 = opp.s + m * modStride;
       const s1 = Math.min(sTail, s0 + modLen);
       const midS = (s0 + s1) * 0.5;
@@ -8192,7 +8429,7 @@ export class CabViewRenderer {
                   cam.projectRaw(wx0, 1.05, s0),
                   cam.projectRaw(wx0, 0.72, s0),
                 ],
-                '#0066CC'
+                engine.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC'
               );
               this.drawClippedQuad(
                 ctx,
@@ -8334,7 +8571,7 @@ export class CabViewRenderer {
             }
 
             // Pantographe sur les modules 1 et 5
-            if (m === 1 || m === 5) {
+            if (m === 1 || m === moduleCount - 2) {
               const sPanto = (s0 + s1) * 0.5;
               const pCx = getCenterX(sPanto);
               this.drawClippedLine(
@@ -8366,7 +8603,7 @@ export class CabViewRenderer {
             if (
               opp.damaged &&
               ((m === 0 && (opp.damagedWorldEnd === 'NEG_S' || opp.damagedWorldEnd === 'BOTH' || !opp.damagedWorldEnd)) ||
-                (m === 6 && (opp.damagedWorldEnd === 'POS_S' || opp.damagedWorldEnd === 'BOTH')))
+                (m === moduleCount - 1 && (opp.damagedWorldEnd === 'POS_S' || opp.damagedWorldEnd === 'BOTH')))
             ) {
               this.drawDamagedModuleOverlay(
                 ctx,
@@ -8385,7 +8622,7 @@ export class CabViewRenderer {
       }
 
       // Soufflet d'articulation 3D en retrait, trié indépendamment
-      if (m < 6) {
+      if (m < moduleCount - 1) {
         const gS0 = s1;
         const gS1 = Math.min(sTail, s1 + 0.27);
         const jMidS = (gS0 + gS1) * 0.5;
@@ -8427,7 +8664,7 @@ export class CabViewRenderer {
         dist: pHead.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, headX, sHead, halfW, tramH, {
-            destText: `T9 ${opp.destinationLabel}`,
+            destText: `${engine.lineId} ${opp.destinationLabel}`,
             isHeadEnd: !isShuntingOut,
             headlightsOn: opp.headlights,
             powered: true,
@@ -8446,7 +8683,7 @@ export class CabViewRenderer {
         dist: pTail.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, tailX, sTail, halfW, tramH, {
-            destText: `T9 ${opp.destinationLabel}`,
+            destText: `${engine.lineId} ${opp.destinationLabel}`,
             isHeadEnd: isShuntingOut,
             headlightsOn: isShuntingOut && opp.headlights,
             powered: true,
@@ -8472,21 +8709,25 @@ export class CabViewRenderer {
     maxDrawDist = 9999
   ) {
     const getCenterX = (worldS: number) => engine.getAheadTramCenterX(ahead, worldS);
-    const sRear = ahead.s - 45;
+    const moduleCount = engine.lineId === 'T14' ? 4 : 7;
+    const tramLength = engine.getTramLengthM();
+    const sRear = ahead.s - tramLength;
     const sFront = ahead.s;
     const halfW = 1.32;
     const tramH = 3.35;
-    const modStride = 6.45;
-    const modLen = 6.18;
+    const modStride = tramLength / moduleCount;
+    const modLen = modStride - 0.27;
     const paxRatio = Math.min(1, ahead.passengerCount / Math.max(1, ahead.maxPassengers * 0.72));
-    const doorWorlds = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map((dc) => sRear + dc);
+    const doorWorlds = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5]
+      .map((dc) => sRear + (dc * tramLength) / 45)
+      .filter((doorS) => doorS < sFront);
     const aheadDoorOpen = this.computeAiDoorOpening(ahead.doorState, ahead.dwellTimer);
-    const midCenter = getCenterX(ahead.s - 22.5);
+    const midCenter = getCenterX(ahead.s - tramLength * 0.5);
     const nearSt = engine.stations.find((st) => Math.abs(st.s - ahead.s) < 60);
     const aheadDoorSide: -1 | 1 =
       midCenter < -1.8 ? -1 : nearSt?.platformSide === 'LEFT' ? -1 : 1;
 
-    for (let m = 0; m < 7; m++) {
+    for (let m = 0; m < moduleCount; m++) {
       const s0 = sRear + m * modStride;
       const s1 = Math.min(sFront, s0 + modLen);
       const midS = (s0 + s1) * 0.5;
@@ -8552,7 +8793,7 @@ export class CabViewRenderer {
                   cam.projectRaw(wx0, 1.05, s0),
                   cam.projectRaw(wx0, 0.72, s0),
                 ],
-                '#0066CC'
+                engine.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC'
               );
               this.drawClippedQuad(
                 ctx,
@@ -8693,7 +8934,7 @@ export class CabViewRenderer {
               }
             }
 
-            if (m === 1 || m === 5) {
+            if (m === 1 || m === moduleCount - 2) {
               const sPanto = (s0 + s1) * 0.5;
               const pCx = getCenterX(sPanto);
               this.drawClippedLine(
@@ -8725,7 +8966,7 @@ export class CabViewRenderer {
             if (
               ahead.damaged &&
               ((m === 0 && (ahead.damagedWorldEnd === 'NEG_S' || ahead.damagedWorldEnd === 'BOTH')) ||
-                (m === 6 && (ahead.damagedWorldEnd === 'POS_S' || ahead.damagedWorldEnd === 'BOTH' || !ahead.damagedWorldEnd)))
+                (m === moduleCount - 1 && (ahead.damagedWorldEnd === 'POS_S' || ahead.damagedWorldEnd === 'BOTH' || !ahead.damagedWorldEnd)))
             ) {
               this.drawDamagedModuleOverlay(
                 ctx,
@@ -8744,7 +8985,7 @@ export class CabViewRenderer {
       }
 
       // Soufflet d'articulation 3D en retrait, trié indépendamment
-      if (m < 6) {
+      if (m < moduleCount - 1) {
         const gS0 = s1;
         const gS1 = Math.min(sFront, s1 + 0.27);
         const jMidS = (gS0 + gS1) * 0.5;
@@ -8786,7 +9027,7 @@ export class CabViewRenderer {
         dist: pRear.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, rearX, sRear, halfW, tramH, {
-            destText: `T9 ${ahead.destinationLabel}`,
+            destText: `${engine.lineId} ${ahead.destinationLabel}`,
             isHeadEnd: false,
             headlightsOn: false,
             powered: true,
@@ -8805,7 +9046,7 @@ export class CabViewRenderer {
         dist: pFront.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, frontX, sFront, halfW, tramH, {
-            destText: `T9 ${ahead.destinationLabel}`,
+            destText: `${engine.lineId} ${ahead.destinationLabel}`,
             isHeadEnd: true,
             headlightsOn: true,
             powered: true,
@@ -8841,7 +9082,11 @@ export class CabViewRenderer {
     }
   ) {
     const tramLen = Math.max(10, frontS - rearS);
-    const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5];
+    const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map(
+      (distance) => (distance * tramLen) / 45
+    );
+    const moduleCount = this.lastEngine?.lineId === 'T14' ? 4 : 7;
+    const moduleStride = tramLen / moduleCount;
     const sliceCount = 26;
     const slices: { idx: number; s0: number; s1: number; dist: number }[] = [];
     for (let i = 0; i < sliceCount; i++) {
@@ -8857,8 +9102,12 @@ export class CabViewRenderer {
       const xAisle = cSeat + side * 0.68;
       const sBack = seatS - facingSign * 0.22;
       const sFront = seatS + facingSign * 0.22;
-      const seatShade = powered ? '#0055A4' : '#0B2F59';
-      const seatEdge = powered ? '#0284C7' : '#1E3A5F';
+      const seatShade = powered
+        ? this.lastEngine?.lineId === 'T14' ? '#007F73' : '#0055A4'
+        : '#0B2F59';
+      const seatEdge = powered
+        ? this.lastEngine?.lineId === 'T14' ? '#2DD4BF' : '#0284C7'
+        : '#1E3A5F';
 
       this.drawClippedLine(
         ctx,
@@ -9107,9 +9356,9 @@ export class CabViewRenderer {
 
     const saloonDecorItems: { dist: number; draw: () => void }[] = [];
 
-    // Collerettes d'articulation fines (0.27 m) aux vrais joints entre les 7 caisses
-    for (let m = 0; m < 6; m++) {
-      const jS0 = rearS + m * 6.45 + 6.18;
+    // Collerettes d'articulation aux joints entre caisses.
+    for (let m = 0; m < moduleCount - 1; m++) {
+      const jS0 = rearS + (m + 1) * moduleStride - 0.27;
       const jS1 = Math.min(frontS - 0.6, jS0 + 0.27);
       if (jS1 <= jS0) continue;
       const jMid = (jS0 + jS1) * 0.5;

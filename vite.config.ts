@@ -6,7 +6,12 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const repositoryName = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  const base =
+    process.env.GITHUB_ACTIONS === 'true' && repositoryName ? `/${repositoryName}/` : '/';
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -14,32 +19,32 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: '/',
-          name: 'Tramway T9 Simulateur',
-          short_name: 'Tram T9 Sim',
+          id: base,
+          name: 'Simulateur Tramway T9 et T14',
+          short_name: 'Tram T9/T14',
           description:
-            'Simulateur réaliste de conduite du tramway T9 Île-de-France (22 stations) avec signalisation R17, SAEIV et météo dynamique.',
+            'Simulateur de conduite des lignes de tramway T9 et T14 en Île-de-France.',
           theme_color: '#0B1117',
           background_color: '#0B1117',
           display: 'fullscreen',
           orientation: 'landscape',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${base}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${base}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${base}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

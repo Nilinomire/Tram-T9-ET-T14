@@ -1144,6 +1144,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               doorManualTarget={snapshot.doorManualTarget}
               interactAction={interactAction}
               playerRole={playerRole}
+              lineId={snapshot.lineId}
               nearbyStationSiel={nearbyStationSiel}
               behindQueueCount={behindQueueCount}
               closestBehindDistanceM={closestBehindDistanceM}

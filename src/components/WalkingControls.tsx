@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {
   InteractActionInfo,
+  LineId,
   PlayerRole,
   PlayerWalkState,
   RouteStation,
@@ -23,6 +24,7 @@ interface WalkingControlsProps {
   doorManualTarget?: SimulationSnapshot['doorManualTarget'];
   interactAction: InteractActionInfo | null;
   playerRole: PlayerRole;
+  lineId: LineId;
   nearbyStationSiel: StationSielInfo | null;
   behindQueueCount: number;
   closestBehindDistanceM: number | null;
@@ -43,6 +45,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
   doorManualTarget,
   interactAction,
   playerRole,
+  lineId,
   nearbyStationSiel,
   behindQueueCount,
   closestBehindDistanceM,
@@ -67,17 +70,19 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
     Boolean(doorManualTarget) &&
     doorManualTarget!.phase !== 'NONE' &&
     doorManualTarget!.phase !== 'DONE';
+  const isT14 = lineId === 'T14';
+  const lineAccentClass = isT14 ? 'text-teal-300' : 'text-sky-400';
 
   const ridingAi =
     walk.insideTram && walk.ridingTramId && walk.ridingTramId !== 'PLAYER';
   const locationLabel = walk.seated
     ? walk.seatKind === 'TRAM_SEAT'
-      ? 'Assis dans la rame Citadis'
+      ? `Assis dans la rame ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
       : 'Assis sur le banc de la station'
     : ridingAi
-      ? 'À bord d’une rame T9 (IA)'
+      ? `À bord d’une rame ${lineId} (IA)`
       : walk.insideTram
-        ? 'À bord de votre Citadis 405'
+        ? `À bord de votre ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
         : 'Sur le quai / le long de la ligne';
 
   const applyStickFromPointer = (clientX: number, clientY: number) => {
@@ -147,7 +152,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                     ? 'text-amber-400'
                     : playerRole === 'PASSENGER'
                       ? 'text-emerald-400'
-                      : 'text-sky-400'
+                      : lineAccentClass
                 }`}
               />
               <div>
@@ -157,7 +162,9 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                     className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                       playerRole === 'PASSENGER'
                         ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-[#0066CC]/30 text-sky-200'
+                        : isT14
+                          ? 'bg-teal-500/20 text-teal-200'
+                          : 'bg-[#0066CC]/30 text-sky-200'
                     }`}
                   >
                     {playerRole === 'PASSENGER' ? 'Voyageur libre' : 'Conducteur debout'}
@@ -165,7 +172,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                 </div>
                 <div
                   className={`font-mono-tabular text-[11px] ${
-                    doorRepairActive ? 'text-amber-300' : 'text-sky-300'
+                    doorRepairActive ? 'text-amber-300' : isT14 ? 'text-teal-300' : 'text-sky-300'
                   }`}
                 >
                   {doorRepairActive && doorManualTarget
@@ -218,7 +225,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             <button
               type="button"
               onClick={onOpenSandbox}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-400/50 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-sky-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
+              className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0 ${isT14 ? 'border-teal-400/50 text-teal-200' : 'border-sky-400/50 text-sky-200'}`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
               <span>Bac à Sable</span>
@@ -227,7 +234,8 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             <button
               type="button"
               onClick={onReturnToDrive}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-sky-300 bg-[#0066CC] px-3 py-1.5 text-xs font-bold text-white shadow-lg transition hover:bg-blue-500 active:scale-95 whitespace-nowrap shrink-0"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold text-white shadow-lg transition hover:brightness-110 active:scale-95 whitespace-nowrap shrink-0"
+              style={{ backgroundColor: isT14 ? '#00A88F' : '#0066CC', borderColor: isT14 ? '#5EEAD4' : '#93C5FD' }}
             >
               <TrainFront className="h-3.5 w-3.5" />
               <span>Reprendre le poste</span>
@@ -248,7 +256,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
           </div>
         </div>
 
-        {/* Écran SIEL T9 fidèle (caisson anthracite, matrice LED ambre, heure & perturbation défilante) */}
+        {/* Afficheur de quai adapté au matériel de chaque ligne */}
         {nearbyStationSiel && (() => {
           const blinkOn = Math.floor(performance.now() / 480) % 2 === 0;
           const onTrack2Plat = walk.x < -2.0;
@@ -261,14 +269,18 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             const rows = [arrivals[0], arrivals[1]];
             return (
               <div
-                className={`w-[272px] rounded-xl border bg-gradient-to-b from-[#23262b] via-[#17191d] to-[#111316] px-2.5 pt-1.5 pb-1.5 shadow-2xl ${
-                  isCurrentPlat ? 'border-amber-400/55 ring-1 ring-amber-400/20' : 'border-zinc-700/75'
+                className={`w-[272px] rounded-xl border px-2.5 pt-1.5 pb-1.5 shadow-2xl ${
+                  isT14 ? 'bg-[#0B2447] ' : 'bg-gradient-to-b from-[#23262b] via-[#17191d] to-[#111316] '
+                }${
+                  isCurrentPlat
+                    ? isT14 ? 'border-teal-400/55 ring-1 ring-teal-400/20' : 'border-amber-400/55 ring-1 ring-amber-400/20'
+                    : 'border-zinc-700/75'
                 }`}
+                style={isT14 ? { borderColor: isCurrentPlat ? '#00A88F' : '#355475' } : undefined}
               >
-                {/* En-tête sérigraphié DIRECTION / TEMPS D'ATTENTE */}
-                <div className="mb-1 flex items-center justify-between px-0.5 text-[9px] font-semibold tracking-[0.08em] text-zinc-200">
+                <div className={`mb-1 flex items-center justify-between px-0.5 text-[9px] font-semibold tracking-[0.08em] ${isT14 ? 'text-slate-200' : 'text-zinc-200'}`}>
                   <div className="flex items-center gap-1.5">
-                    <span>DIRECTION</span>
+                    <span>{isT14 ? 'T14 · INFOGARE' : 'DIRECTION'}</span>
                     {isCurrentPlat && (
                       <span className="rounded bg-amber-400/15 px-1 py-0.2 text-[8px] font-bold tracking-normal text-amber-300">
                         VOTRE QUAI
@@ -278,15 +290,14 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                   <span>TEMPS D&apos;ATTENTE</span>
                 </div>
 
-                {/* Dalle LED matrice ambre */}
-                <div className="siel-led-screen rounded border border-zinc-800/90 px-2 py-1.5 shadow-inner">
+                <div className={`${isT14 ? 'rounded border border-sky-200 bg-[#F1F5F9]' : 'siel-led-screen rounded border border-zinc-800/90'} px-2 py-1.5 shadow-inner`}>
                   <div className="flex flex-col gap-0.5 font-mono-tabular text-[13px] font-bold leading-tight tracking-wide">
                     {rows.map((arr, idx) => {
                       if (!arr) {
                         return (
                           <div
                             key={idx}
-                            className="siel-led-amber flex items-center justify-between gap-2 opacity-60"
+                            className={`${isT14 ? 'text-slate-500' : 'siel-led-amber'} flex items-center justify-between gap-2 opacity-60`}
                           >
                             <span className="truncate">{destinationLabel}</span>
                             <span>--</span>
@@ -313,12 +324,14 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                           key={idx}
                           className="flex items-center justify-between gap-2"
                         >
-                          <span className="siel-led-amber truncate">
+                          <span className={`${isT14 ? 'text-[#0B2447]' : 'siel-led-amber'} truncate`}>
                             {arr.destinationLabel || destinationLabel}
                           </span>
                           <span
                             className={`shrink-0 text-right ${
-                              arr.delayed ? 'siel-led-red text-[11px]' : 'siel-led-amber'
+                              arr.delayed
+                                ? isT14 ? 'text-red-600 text-[11px]' : 'siel-led-red text-[11px]'
+                                : isT14 ? 'text-[#007F73]' : 'siel-led-amber'
                             } ${arr.departingImminent || arr.atPlatform ? 'text-[11px]' : ''}`}
                           >
                             {waitText}
@@ -329,7 +342,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                   </div>
 
                   {/* 3e ligne LED : message statique sur l'aperçu HUD (le défilement reste actif sur le vrai écran de station) */}
-                  <div className="mt-1 border-t border-amber-500/15 pt-1 font-mono-tabular text-[11px] font-bold tracking-wider">
+                  <div className={`mt-1 border-t pt-1 font-mono-tabular text-[11px] font-bold tracking-wider ${isT14 ? 'border-slate-300' : 'border-amber-500/15'}`}>
                     {nearbyStationSiel.lineDisruptionMessage ? (
                       <div className="flex items-center justify-between gap-2">
                         {nearbyStationSiel.lineDisruptionMessage.startsWith('Fin de perturbation') ? (
@@ -337,16 +350,16 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                             ✓ Fin de perturbation : trafic rétabli
                           </span>
                         ) : (
-                          <span className="siel-led-amber min-w-0 flex-1 truncate text-[10px]">
-                            ⚠ Trafic perturbé sur la ligne T9
+                          <span className={`${isT14 ? 'text-amber-700' : 'siel-led-amber'} min-w-0 flex-1 truncate text-[10px]`}>
+                            ⚠ Trafic perturbé sur la ligne {lineId}
                           </span>
                         )}
-                        <span className="siel-led-amber shrink-0 border-l border-amber-500/25 pl-1.5">
+                        <span className={`${isT14 ? 'border-slate-300 text-slate-700' : 'border-amber-500/25 siel-led-amber'} shrink-0 border-l pl-1.5`}>
                           {nearbyStationSiel.clockLabel}
                         </span>
                       </div>
                     ) : (
-                      <div className="siel-led-amber text-center">
+                      <div className={`${isT14 ? 'text-slate-700' : 'siel-led-amber'} text-center`}>
                         {nearbyStationSiel.clockLabel}
                       </div>
                     )}
@@ -360,7 +373,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                   </span>
                   <span className="flex shrink-0 items-center gap-1 font-semibold tracking-tight text-zinc-300">
                     <span>îledeFrance</span>
-                    <span className="text-sky-400">mobilités</span>
+                    <span className={isT14 ? 'text-teal-300' : 'text-sky-400'}>mobilités</span>
                   </span>
                 </div>
               </div>
@@ -416,7 +429,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             style={{
               transform: 'translate3d(0px, 0px, 0)',
             }}
-            className="pointer-events-none flex h-16 w-16 items-center justify-center rounded-full border border-sky-300/75 bg-[#0066CC] shadow-md will-change-transform"
+            className={`pointer-events-none flex h-16 w-16 items-center justify-center rounded-full border shadow-md will-change-transform ${isT14 ? 'border-teal-200/75 bg-[#00A88F]' : 'border-sky-300/75 bg-[#0066CC]'}`}
           >
             <span className="text-[11px] font-bold text-white">DÉPL.</span>
           </div>

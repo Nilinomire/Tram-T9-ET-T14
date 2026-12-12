@@ -3,6 +3,7 @@ import {
   IntersectionState,
   RailStructureLandmark,
   RouteStation,
+  SceneryTheme,
   StationArrivalEntry,
 } from '../sim/types';
 
@@ -26,9 +27,37 @@ export interface Camera3DLike {
   camS: number;
   camX: number;
   camY: number;
-  project: (x: number, y: number, s: number) => { x: number; y: number; scale: number; rz: number } | null;
-  projectRaw: (x: number, y: number, s: number) => { x: number; y: number; rz: number };
+  yaw: number;
+  cosYaw: number;
+  sinYaw: number;
+  cosPitch: number;
+  sinPitch: number;
+  focal: number;
+  centerX: number;
+  centerY: number;
+  horizonY: number;
+  curveLookup: (dz: number) => number;
+  project: (x: number, y: number, s: number) => {
+    x: number;
+    y: number;
+    scale: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    wy: number;
+  } | null;
+  projectRaw: (x: number, y: number, s: number) => {
+    x: number;
+    y: number;
+    scale: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    wy: number;
+  };
 }
+
+type CameraPoint = ReturnType<Camera3DLike['projectRaw']>;
 
 // Couleurs officielles IDFM & SNCF Transilien pour T14
 export const T14_COLORS = {
@@ -117,7 +146,7 @@ export function drawT14InfogareBoard(
   const tableH = h - headerH - h * 0.22;
   const rowH = tableH / 2;
 
-  // Lignes d'affichage (missions SNCF réelles T14 : IENA vers Esbly, FAGE vers Crécy)
+  // Affichage de gare T14 : destination, voie et heure d'arrivée.
   for (let r = 0; r < 2; r++) {
     const arr = arrivals[r];
     const ry = tableY + r * rowH;
@@ -128,8 +157,7 @@ export function drawT14InfogareBoard(
     ctx.fillRect(bx + 2, ry, w - 4, rowH - 1);
 
     const dest = arr?.destinationLabel || fallbackDest;
-    const isToEsbly = dest.toLowerCase().includes('esbly');
-    const missionCode = isToEsbly ? 'IENA' : 'FAGE';
+    const missionCode = 'T14';
     const voieLabel = stationName.includes('Couilly') ? (r === 0 ? 'V.1' : 'V.2') : 'V.1';
 
     // Mission Code (ex: IENA / FAGE)
@@ -385,19 +413,21 @@ export function drawT14ScenerySlice(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   sPos: number,
+  theme: SceneryTheme,
   daylight: number,
   rainIntensity: number,
   side: -1 | 1,
-  drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: Array<{ x: number; y: number; rz: number }>, fill: string) => void,
-  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: { x: number; y: number; rz: number }, p1: { x: number; y: number; rz: number }, stroke: string, width: number) => void
+  drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: CameraPoint[], fill: string) => void,
+  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: CameraPoint, p1: CameraPoint, stroke: string, width: number) => void
 ) {
-  const hash = Math.abs(Math.sin(sPos * 0.317) * 10000) % 1;
+  const hash = Math.abs(Math.sin((sPos + side * 17) * 0.317) * 10000) % 1;
   const dayFactor = 0.28 + daylight * 0.72;
 
   // 1. Petite route de campagne (D-road) qui longe ou croise les voies de temps en temps
-  const hasCountryRoad = side > 0 ? hash > 0.45 : hash < 0.35;
+  const roadHash = Math.abs(Math.sin((sPos + side * 41) * 0.173) * 1000) % 1;
+  const hasCountryRoad = roadHash > 0.88;
   if (hasCountryRoad) {
-    const roadX = side * (8.5 + hash * 2.5);
+    const roadX = side * (8.5 + roadHash * 2.5);
     const roadW = 4.2; // ~4 mètres de largeur (petite route à 2 voies)
     const s0 = sPos;
     const s1 = sPos + 18;
@@ -446,7 +476,7 @@ export function drawT14ScenerySlice(
   }
 
   // 3. Arbres champêtres de la vallée du Morin (chênes, saules, peupliers)
-  if (hash > 0.28) {
+  if (hash > 0.48) {
     const treeX = side * (7.2 + hash * 6.5);
     const treeH = 7.5 + hash * 5.0;
     const base = cam.project(treeX, 0.1, sPos);
@@ -481,7 +511,8 @@ export function drawT14ScenerySlice(
 
   // 4. Maisons briardes traditionnelles (pierre meulière, toit en tuiles terre cuite à 45°, lucarnes)
   // Apparaissent à distance moyenne (14m à 26m) pour recréer les bourgs de Montry, Couilly, Villiers et Crécy
-  const hasBriardHouse = hash > 0.52 && hash < 0.92;
+  const isVillage = theme === 'ESBLY_GARE_P' || theme === 'BRIE_VILLAGE' || theme === 'CRECY_HISTORIQUE';
+  const hasBriardHouse = isVillage && hash > 0.78 && hash < 0.94;
   if (hasBriardHouse) {
     const houseDist = 16.0 + (hash * 8);
     const houseX = side * houseDist;
@@ -647,8 +678,8 @@ export function drawT14Structure3D(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   st: RailStructureLandmark,
-  drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: Array<{ x: number; y: number; rz: number }>, fill: string) => void,
-  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: { x: number; y: number; rz: number }, p1: { x: number; y: number; rz: number }, stroke: string, width: number) => void
+  drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: CameraPoint[], fill: string) => void,
+  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: CameraPoint, p1: CameraPoint, stroke: string, width: number) => void
 ) {
   const { kind, startS, endS } = st;
 

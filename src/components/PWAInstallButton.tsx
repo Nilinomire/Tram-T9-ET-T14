@@ -38,7 +38,7 @@ export const PWAInstallButton: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-md rounded-xl border border-slate-700 bg-[#141E28] p-6 shadow-2xl">
             <h3 className="font-display text-lg font-bold text-white">
-              Installer Tramway T9 en application mobile
+              Installer le simulateur tramway en application mobile
             </h3>
             {isIOS ? (
               <p className="mt-3 text-sm leading-relaxed text-slate-300">

@@ -724,10 +724,12 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   <span className="inline-block h-2.5 w-3.5 rounded-sm bg-indigo-400" />
                   Voie 2 ({stations[0]?.name.split(' ')[0]})
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-teal-400" />
-                  Tram T3a (Bd Masséna)
-                </span>
+                {snapshot.lineId !== 'T14' && (
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-3.5 rounded-sm bg-teal-400" />
+                    Tram T3a (Bd Masséna)
+                  </span>
+                )}
                 <span className="flex items-center gap-1.5">
                   <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-amber-200/70" />
                   Votre position (quai / à bord)
@@ -740,7 +742,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 viewBox={`0 0 ${SVG_W} ${SVG_H}`}
                 className="h-[190px] w-[1420px] min-w-full select-none"
                 role="img"
-                aria-label="Carte synoptique temps réel de la ligne T9"
+                aria-label={`Carte synoptique temps réel de la ligne ${snapshot.lineShortCode ?? 'T9'}`}
               >
                 {/* Arrière-plan Tiroirs Parallèles (Y) & Signalisation Anti-Collision */}
                 <rect
@@ -772,7 +774,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 </text>
 
                 {/* Croisement T3a orthogonal à Bd Masséna */}
-                {t3aCrossingS !== null && (() => {
+                {snapshot.lineId !== 'T14' && t3aCrossingS !== null && (() => {
                   const cx = sToSvgX(t3aCrossingS);
                   return (
                     <g>
@@ -1794,6 +1796,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
             {/* Colonne droite (5 cols) : Enclenchement T3a + Décisions IA en temps réel */}
             <div className="space-y-3 lg:col-span-5">
               {/* Panneau Croisement T3a Bd Masséna */}
+              {snapshot.lineId !== 'T14' && (
               <section className="rounded-xl border border-slate-800 bg-[#111924] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1839,6 +1842,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   )}
                 </div>
               </section>
+              )}
 
               {/* Journal des décisions IA Régulation */}
               <section className="rounded-xl border border-slate-800 bg-[#111924] p-3">

@@ -85,9 +85,9 @@ export const LINE_REGISTRY: Record<LineId, LineConfig> = {
   T14: {
     id: 'T14',
     shortCode: 'T14',
-    fullName: 'Tramway T14 · Esbly – Crécy',
+    fullName: 'Tram-train T14 · Esbly – Crécy-la-Chapelle',
     routeLabel: 'Esbly ↔ Crécy-la-Chapelle',
-    colorHex: '#00A092',
+    colorHex: '#00A88F',
     accentHex: '#2DD4BF',
     rollingStockName: 'Alstom Citadis Dualis U 53600 (42 m · 4 caisses)',
     rollingStockShort: 'Citadis Dualis · 42 m',

@@ -52,7 +52,7 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
               {isPause ? 'Service en pause' : 'Fin de service — Bilan de conduite'}
             </h2>
             <p className="text-xs text-slate-400">
-              Ligne T9 · Alstom Citadis 405
+              Ligne {snapshot.lineShortCode ?? 'T9'} · {snapshot.rollingStockName}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -64,8 +64,9 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
                 Rang {driverGrade}
               </span>
             )}
-            <span className="rounded bg-[#0066CC] px-2.5 py-1 font-display text-sm font-bold text-white">
-              T9
+            <span             className="rounded px-2.5 py-1 font-display text-sm font-bold text-white"
+            style={{ backgroundColor: snapshot.lineColorHex ?? '#0066CC' }}>
+              {snapshot.lineShortCode ?? 'T9'}
             </span>
           </div>
         </div>
@@ -139,7 +140,8 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
             <button
               type="button"
               onClick={onResume}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0066CC] px-4 py-2 text-sm font-bold text-white hover:bg-blue-500"
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold text-white hover:brightness-110"
+              style={{ backgroundColor: snapshot.lineColorHex ?? '#0066CC' }}
             >
               <Play className="h-4 w-4 fill-current" />
               Reprendre
