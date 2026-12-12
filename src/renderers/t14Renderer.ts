@@ -420,113 +420,156 @@ export function drawT14ScenerySlice(
   drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: CameraPoint[], fill: string) => void,
   drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: CameraPoint, p1: CameraPoint, stroke: string, width: number) => void
 ) {
-  const hash = Math.abs(Math.sin((sPos + side * 17) * 0.317) * 10000) % 1;
+  const hash = Math.abs(Math.sin((sPos * 0.317 + side * 17.3)) * 10000) % 1;
+  const hash2 = Math.abs(Math.sin((sPos * 0.719 + side * 31.1)) * 10000) % 1;
   const dayFactor = 0.28 + daylight * 0.72;
+  const sNext = sPos + 24;
+  const isVillage =
+    theme === 'ESBLY_GARE_P' || theme === 'BRIE_VILLAGE' || theme === 'CRECY_HISTORIQUE';
 
-  // 1. Petite route de campagne (D-road) qui longe ou croise les voies de temps en temps
-  const roadHash = Math.abs(Math.sin((sPos + side * 41) * 0.173) * 1000) % 1;
-  const hasCountryRoad = roadHash > 0.88;
-  if (hasCountryRoad) {
-    const roadX = side * (8.5 + roadHash * 2.5);
-    const roadW = 4.2; // ~4 mètres de largeur (petite route à 2 voies)
-    const s0 = sPos;
-    const s1 = sPos + 18;
+  const shade = (r: number, g: number, b: number) =>
+    `rgb(${Math.round(r * dayFactor)}, ${Math.round(g * dayFactor)}, ${Math.round(b * dayFactor)})`;
 
-    // Chaussée goudronnée campagnarde
+  // 1. Parcelles agricoles / prairies de la Brie à l'arrière-plan (x = ±24..±46m)
+  if (!isVillage && hash2 > 0.35) {
+    const fieldX0 = side * 23.5;
+    const fieldX1 = side * 46;
+    const xMin = Math.min(fieldX0, fieldX1);
+    const xMax = Math.max(fieldX0, fieldX1);
+    const fieldCol =
+      hash2 > 0.72
+        ? shade(142, 134, 72) // Blé / chaume doré
+        : hash2 > 0.52
+          ? shade(56, 108, 48) // Pâture vert tendre
+          : shade(72, 92, 54); // Culture bocagère
     drawClippedQuad(
       ctx,
       cam,
       [
-        cam.projectRaw(roadX - roadW * 0.5, 0.02, s1),
-        cam.projectRaw(roadX + roadW * 0.5, 0.02, s1),
-        cam.projectRaw(roadX + roadW * 0.5, 0.02, s0),
-        cam.projectRaw(roadX - roadW * 0.5, 0.02, s0),
+        cam.projectRaw(xMin, 0.008, sNext),
+        cam.projectRaw(xMax, 0.008, sNext),
+        cam.projectRaw(xMax, 0.008, sPos),
+        cam.projectRaw(xMin, 0.008, sPos),
       ],
-      daylight < 0.6 ? '#1E293B' : '#334155'
+      fieldCol
     );
+  }
 
-    // Ligne centrale blanche discontinue de la petite route
-    if (Math.floor(sPos / 5) % 2 === 0) {
+  // 2. Clôture champêtre continue (en campagne) ou muret briard (en bourg) à x = ±4.9m
+  const fenceX = side * 4.9;
+  if (isVillage) {
+    // Muret bas en pierre meulière le long des jardins
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(fenceX, 0.02, sNext),
+        cam.projectRaw(fenceX, 0.92, sNext),
+        cam.projectRaw(fenceX, 0.92, sPos),
+        cam.projectRaw(fenceX, 0.02, sPos),
+      ],
+      shade(172, 158, 138)
+    );
+    drawClippedLine(
+      ctx,
+      cam,
+      cam.projectRaw(fenceX, 0.94, sPos),
+      cam.projectRaw(fenceX, 0.94, sNext),
+      shade(128, 114, 96),
+      1.6
+    );
+  } else {
+    // Clôture bois 2 lisses + piquets tous les 6m
+    for (const railH of [0.55, 0.95]) {
       drawClippedLine(
         ctx,
         cam,
-        cam.projectRaw(roadX, 0.025, s0),
-        cam.projectRaw(roadX, 0.025, s1),
-        'rgba(248, 250, 252, 0.6)',
-        1.2
+        cam.projectRaw(fenceX, railH, sPos),
+        cam.projectRaw(fenceX, railH, sNext),
+        shade(104, 68, 36),
+        1.5
       );
     }
-  }
-
-  // 2. Clôtures champêtres en bois et murets de pierre briarde longeant le talus
-  const fenceX = side * 4.8;
-  const fenceH = 1.1;
-  if (hash > 0.2) {
-    // Piquets de clôture en bois
-    const pBase = cam.project(fenceX, 0.1, sPos);
-    const pTop = cam.project(fenceX, fenceH, sPos);
-    if (pBase && pTop && pBase.scale > 0.5) {
-      ctx.strokeStyle = '#573312';
-      ctx.lineWidth = Math.max(1, pBase.scale * 0.12);
-      ctx.beginPath();
-      ctx.moveTo(pBase.x, pBase.y);
-      ctx.lineTo(pTop.x, pTop.y);
-      ctx.stroke();
+    for (let off = 0; off < 24; off += 6) {
+      const pBase = cam.project(fenceX, 0.02, sPos + off);
+      const pTop = cam.project(fenceX, 1.08, sPos + off);
+      if (pBase && pTop && pBase.scale > 0.45) {
+        ctx.strokeStyle = shade(88, 54, 24);
+        ctx.lineWidth = Math.max(1, pBase.scale * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pTop.x, pTop.y);
+        ctx.stroke();
+      }
     }
   }
 
-  // 3. Arbres champêtres de la vallée du Morin (chênes, saules, peupliers)
-  if (hash > 0.48) {
-    const treeX = side * (7.2 + hash * 6.5);
-    const treeH = 7.5 + hash * 5.0;
-    const base = cam.project(treeX, 0.1, sPos);
-    const top = cam.project(treeX, treeH, sPos);
-
-    if (base && top && base.scale > 0.4) {
-      const crownW = base.scale * (2.8 + hash * 1.5);
-      const crownH = Math.abs(base.y - top.y) * 0.65;
-
-      // Tronc
-      ctx.strokeStyle = '#3D2817';
-      ctx.lineWidth = Math.max(1.2, base.scale * 0.28);
-      ctx.beginPath();
-      ctx.moveTo(base.x, base.y);
-      ctx.lineTo(top.x, top.y + crownH * 0.4);
-      ctx.stroke();
-
-      // Feuillage dense champêtre
-      const greenBase = hash < 0.5 ? '#1C4B27' : '#2D5E34';
-      ctx.fillStyle = greenBase;
-      ctx.beginPath();
-      ctx.ellipse(top.x, top.y + crownH * 0.35, crownW * 0.9, crownH * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Houppe supérieure éclairée
-      ctx.fillStyle = hash < 0.5 ? '#3B7A45' : '#4E9259';
-      ctx.beginPath();
-      ctx.ellipse(top.x - crownW * 0.15, top.y + crownH * 0.2, crownW * 0.55, crownH * 0.35, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // 4. Maisons briardes traditionnelles (pierre meulière, toit en tuiles terre cuite à 45°, lucarnes)
-  // Apparaissent à distance moyenne (14m à 26m) pour recréer les bourgs de Montry, Couilly, Villiers et Crécy
-  const isVillage = theme === 'ESBLY_GARE_P' || theme === 'BRIE_VILLAGE' || theme === 'CRECY_HISTORIQUE';
-  const hasBriardHouse = isVillage && hash > 0.78 && hash < 0.94;
+  // 3. Maisons briardes traditionnelles 3D (façade + pignon + toit tuiles + cheminée)
+  const hasBriardHouse = isVillage && hash > 0.62;
   if (hasBriardHouse) {
-    const houseDist = 16.0 + (hash * 8);
-    const houseX = side * houseDist;
-    const houseW = 8.5;
-    const wallH = 4.8;
-    const roofPeakH = 8.2;
-    const houseLen = 10.0;
-    const s0 = sPos + 2;
-    const s1 = s0 + houseLen;
+    const houseX = side * (16.5 + hash2 * 4.5);
+    const houseDepth = 7.5;
+    const wallH = 4.6 + (hash - 0.62) * 3.0;
+    const roofPeakH = wallH + 3.1;
+    const s0 = sPos + 4;
+    const s1 = sPos + 16.5;
 
-    const stoneColor = hash > 0.7 ? T14_COLORS.briardStone : '#E5D5C5';
-    const roofColor = hash > 0.7 ? T14_COLORS.tileRoofRed : T14_COLORS.tileRoofTerracotta;
+    const stoneCol = hash > 0.8 ? shade(212, 196, 178) : shade(224, 210, 192);
+    const gableCol = shade(182, 166, 148);
+    const roofCol =
+      hash2 > 0.5 ? shade(158, 56, 26) : shade(122, 62, 42);
+    const roofPeakX = houseX + side * (houseDepth * 0.5);
+    const eaveX = houseX - side * 0.45;
 
-    // Façade principale en pierre briarde
+    // Pignon visible côté approche (s0)
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(houseX, 0, s0),
+        cam.projectRaw(houseX + side * houseDepth, 0, s0),
+        cam.projectRaw(houseX + side * houseDepth, wallH, s0),
+        cam.projectRaw(houseX, wallH, s0),
+      ],
+      gableCol
+    );
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(houseX, wallH, s0),
+        cam.projectRaw(houseX + side * houseDepth, wallH, s0),
+        cam.projectRaw(roofPeakX, roofPeakH, s0),
+        cam.projectRaw(roofPeakX, roofPeakH, s0),
+      ],
+      gableCol
+    );
+
+    // Pignon opposé (pour vue Cab B)
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(houseX, 0, s1),
+        cam.projectRaw(houseX + side * houseDepth, 0, s1),
+        cam.projectRaw(houseX + side * houseDepth, wallH, s1),
+        cam.projectRaw(houseX, wallH, s1),
+      ],
+      gableCol
+    );
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(houseX, wallH, s1),
+        cam.projectRaw(houseX + side * houseDepth, wallH, s1),
+        cam.projectRaw(roofPeakX, roofPeakH, s1),
+        cam.projectRaw(roofPeakX, roofPeakH, s1),
+      ],
+      gableCol
+    );
+
+    // Façade principale face à la voie
     drawClippedQuad(
       ctx,
       cam,
@@ -536,142 +579,287 @@ export function drawT14ScenerySlice(
         cam.projectRaw(houseX, wallH, s0),
         cam.projectRaw(houseX, 0, s0),
       ],
-      stoneColor
+      stoneCol
     );
 
-    // Toit à 45° en tuiles terre cuite (pente vers la voie)
-    const roofEaveX = houseX - side * 0.6;
-    const roofRidgeX = houseX + side * 4.5;
+    // Versant de toiture en tuiles terre cuite
     drawClippedQuad(
       ctx,
       cam,
       [
-        cam.projectRaw(roofEaveX, wallH - 0.1, s1),
-        cam.projectRaw(roofRidgeX, roofPeakH, s1),
-        cam.projectRaw(roofRidgeX, roofPeakH, s0),
-        cam.projectRaw(roofEaveX, wallH - 0.1, s0),
+        cam.projectRaw(eaveX, wallH - 0.15, s1 + 0.35),
+        cam.projectRaw(roofPeakX, roofPeakH, s1 + 0.35),
+        cam.projectRaw(roofPeakX, roofPeakH, s0 - 0.35),
+        cam.projectRaw(eaveX, wallH - 0.15, s0 - 0.35),
       ],
-      roofColor
+      roofCol
     );
 
-    // Fenêtres avec volets battants en bois
-    const winProj = cam.project(houseX - side * 0.1, 2.2, s0 + 3.2);
-    if (winProj && winProj.scale > 1.2) {
-      const ww = winProj.scale * 0.5;
-      const wh = winProj.scale * 0.7;
-      ctx.fillStyle = daylight < 0.6 ? '#FEF08A' : '#1E293B';
-      ctx.fillRect(winProj.x - ww * 0.5, winProj.y - wh * 0.5, ww, wh);
+    // Souche de cheminée
+    const chimS = (s0 + s1) * 0.5;
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(roofPeakX - side * 0.45, roofPeakH - 0.3, chimS + 0.5),
+        cam.projectRaw(roofPeakX + side * 0.45, roofPeakH - 0.3, chimS + 0.5),
+        cam.projectRaw(roofPeakX + side * 0.45, roofPeakH + 1.1, chimS + 0.5),
+        cam.projectRaw(roofPeakX - side * 0.45, roofPeakH + 1.1, chimS + 0.5),
+      ],
+      shade(128, 72, 54)
+    );
 
-      // Volets bleus ou verts pastel briards
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(winProj.x - ww * 0.9, winProj.y - wh * 0.5, ww * 0.35, wh);
-      ctx.fillRect(winProj.x + ww * 0.55, winProj.y - wh * 0.5, ww * 0.35, wh);
+    // Fenêtres & volets briards sur la façade
+    for (const ws of [s0 + 3.2, s0 + 8.6]) {
+      const winProj = cam.project(houseX - side * 0.06, 2.2, ws);
+      if (winProj && winProj.scale > 1.1) {
+        const ww = winProj.scale * 0.65;
+        const wh = winProj.scale * 0.85;
+        ctx.fillStyle = daylight < 0.65 ? '#FDE68A' : '#1E293B';
+        ctx.fillRect(winProj.x - ww * 0.5, winProj.y - wh * 0.5, ww, wh);
+        ctx.fillStyle = shade(82, 114, 134);
+        ctx.fillRect(winProj.x - ww * 0.88, winProj.y - wh * 0.5, ww * 0.34, wh);
+        ctx.fillRect(winProj.x + ww * 0.54, winProj.y - wh * 0.5, ww * 0.34, wh);
+      }
+    }
+  }
+
+  // 4. Haies bocagères basses & arbres de la vallée du Grand Morin (bande distincte 7.4..13m)
+  const treeSlot = !hasBriardHouse || hash < 0.86;
+  if (treeSlot && hash > 0.32) {
+    const treeX = side * (7.8 + hash2 * 5.2);
+    const isPoplar = hash2 > 0.66 && !isVillage;
+    const treeH = isPoplar ? 11.5 + hash * 4.5 : 7.0 + hash * 4.2;
+    const base = cam.project(treeX, 0.05, sPos + 10);
+    const top = cam.project(treeX, treeH, sPos + 10);
+
+    if (base && top && base.scale > 0.38) {
+      const hPx = Math.abs(base.y - top.y);
+      const crownW = isPoplar ? base.scale * 1.6 : base.scale * (2.6 + hash * 1.4);
+      const crownH = isPoplar ? hPx * 0.78 : hPx * 0.62;
+      const wetDim = 1 - rainIntensity * 0.14;
+
+      // Tronc
+      ctx.strokeStyle = shade(66, 44, 24);
+      ctx.lineWidth = Math.max(1.2, base.scale * 0.24);
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(top.x, top.y + crownH * 0.45);
+      ctx.stroke();
+
+      // Feuillage ombré + cime
+      ctx.fillStyle =
+        hash < 0.55
+          ? shade(Math.round(30 * wetDim), Math.round(78 * wetDim), Math.round(42 * wetDim))
+          : shade(Math.round(44 * wetDim), Math.round(96 * wetDim), Math.round(52 * wetDim));
+      ctx.beginPath();
+      ctx.ellipse(top.x, top.y + crownH * 0.38, crownW * 0.9, crownH * 0.54, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle =
+        hash < 0.55
+          ? shade(Math.round(58 * wetDim), Math.round(122 * wetDim), Math.round(66 * wetDim))
+          : shade(Math.round(74 * wetDim), Math.round(138 * wetDim), Math.round(78 * wetDim));
+      ctx.beginPath();
+      ctx.ellipse(
+        top.x - crownW * 0.14,
+        top.y + crownH * 0.22,
+        crownW * 0.58,
+        crownH * 0.36,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
     }
   }
 }
 
 /**
- * Dessine un passage à niveau automatique PN (Passage à Niveau n° 1 à 7 du T14).
- * - Demi-barrières peintes en bandes diagonales rouge/blanc oscillantes (baissées quand le tram approche)
- * - Mât avec Croix de Saint-André
- * - Feux clignotants rouges R24
- * - Dalle de traversée routière en enrobé avec contre-rails
+ * Dessine un passage à niveau automatique SAL-2 (PN n° 1 à 7 du T14) :
+ * - Deux demi-barrières parallèles à la voie ferrée (x = -4.5m côté gauche / x = +4.5m côté droit)
+ *   qui pivotent le long de l'axe de la chaussée sans jamais empiéter sur le gabarit tram
+ * - Croix de Saint-André rouge et blanche
+ * - Double feu rouge R24 clignotant en alternance + boîtier sonnerie
+ * - Contrepoids et lisse rayée rouge/blanc à abaissement progressif
  */
 export function drawT14LevelCrossing3D(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   ix: IntersectionState,
-  timeMs: number
+  timeMs: number,
+  onlySide?: 'NEG_S' | 'POS_S'
 ) {
   const s = ix.s;
-  const barrierCloseFrac = ix.barrierCloseFrac ?? 0;
-  const isClosingOrClosed = barrierCloseFrac > 0.05;
-  const blinkRed = Math.floor(timeMs / 320) % 2 === 0;
+  const barrierCloseFrac = Math.max(0, Math.min(1, ix.barrierCloseFrac ?? 0));
+  const isActive = barrierCloseFrac > 0.03;
+  const blinkAlt = Math.floor(timeMs / 340) % 2 === 0;
 
-  // Deux barrières de chaque côté de la voie unique (G et D)
-  const barrierSides: (-1 | 1)[] = [-1, 1];
+  // Deux ensembles SAL-2 diagonalement opposés :
+  // - x = -4.5, s = ix.s - 4.7 : barre la voie routière gauche (lane 0 : s = ix.s - 2.3) vers +s
+  // - x = +4.5, s = ix.s + 4.7 : barre la voie routière droite (lane 1 : s = ix.s + 2.3) vers -s
+  const units: { id: 'NEG_S' | 'POS_S'; postX: number; postS: number; swingDirS: 1 | -1 }[] = [
+    { id: 'NEG_S', postX: -4.55, postS: s - 4.75, swingDirS: 1 },
+    { id: 'POS_S', postX: 4.55, postS: s + 4.75, swingDirS: -1 },
+  ];
+  const filtered = onlySide ? units.filter((u) => u.id === onlySide) : units;
 
-  for (const bSide of barrierSides) {
-    const postX = bSide * 3.4;
-    const postBase = cam.project(postX, 0.05, s);
-    const postTop = cam.project(postX, 2.4, s);
+  // Trier du plus loin au plus proche de la caméra pour éviter tout recouvrement
+  filtered.sort((a, b) => {
+    const za = cam.projectRaw(a.postX, 0, a.postS).rz;
+    const zb = cam.projectRaw(b.postX, 0, b.postS).rz;
+    return zb - za;
+  });
 
-    if (!postBase || !postTop) continue;
+  for (const { postX, postS, swingDirS } of filtered) {
+    const postBase = cam.project(postX, 0.04, postS);
+    const postTop = cam.project(postX, 3.05, postS);
+    if (!postBase || !postTop || postBase.scale < 0.7) continue;
 
-    // 1. Poteau métallique du PN
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = Math.max(2, postBase.scale * 0.18);
+    const sc = postBase.scale;
+
+    // 1. Socle béton & mécanisme motorisé SAL-2 au pied du mât
+    const pedTop = cam.project(postX, 1.15, postS);
+    if (pedTop) {
+      const pw = Math.max(4, sc * 0.42);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(postBase.x - pw * 0.5, pedTop.y, pw, postBase.y - pedTop.y);
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(postBase.x - pw * 0.5, pedTop.y, pw, postBase.y - pedTop.y);
+    }
+
+    // 2. Mât vertical principal + sonnerie cylindrique
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = Math.max(2, sc * 0.14);
     ctx.beginPath();
     ctx.moveTo(postBase.x, postBase.y);
     ctx.lineTo(postTop.x, postTop.y);
     ctx.stroke();
 
-    // 2. Croix de Saint-André (X rouge et blanc au sommet)
-    const crossSize = Math.max(6, postBase.scale * 0.4);
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(1.8, postBase.scale * 0.08);
-    ctx.beginPath();
-    ctx.moveTo(postTop.x - crossSize, postTop.y - crossSize);
-    ctx.lineTo(postTop.x + crossSize, postTop.y + crossSize);
-    ctx.moveTo(postTop.x - crossSize, postTop.y + crossSize);
-    ctx.lineTo(postTop.x + crossSize, postTop.y - crossSize);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = Math.max(1.0, postBase.scale * 0.04);
-    ctx.stroke();
-
-    // 3. Feu rouge clignotant R24
-    const lightY = postTop.y + crossSize * 0.8;
-    const lightR = Math.max(2.5, postBase.scale * 0.16);
-    ctx.fillStyle = isClosingOrClosed && blinkRed ? '#EF4444' : '#450A0A';
-    ctx.beginPath();
-    ctx.arc(postTop.x, lightY, lightR, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (isClosingOrClosed && blinkRed) {
-      ctx.strokeStyle = '#FCA5A5';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+    const bellP = cam.project(postX, 2.88, postS);
+    if (bellP && sc > 2.2) {
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(bellP.x, bellP.y, Math.max(2, sc * 0.14), 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // 4. Lisse de demi-barrière mobile (descend de 90° verticale à 0° horizontale)
-    const pivotY = 1.05;
-    const barLenM = 3.6;
-    // Angle en radians : 0 = horizontale baissée barrant la route, PI/2 = verticale levée
-    const barAngleRad = (1 - barrierCloseFrac) * (Math.PI * 0.48);
-    const tipX = postX + Math.sin(barAngleRad) * (bSide * -1) * barLenM * 0.2;
-    const tipY = pivotY + Math.sin(barAngleRad) * barLenM;
-    const tipH = pivotY - Math.cos(barAngleRad) * barLenM * 0.1;
-
-    const pivotProj = cam.project(postX, pivotY, s);
-    const tipProj = cam.project(
-      postX - bSide * Math.cos(barAngleRad) * barLenM,
-      pivotY + Math.sin(barAngleRad) * barLenM,
-      s
-    );
-
-    if (pivotProj && tipProj) {
-      // Barrière rayée rouge et blanc
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = Math.max(2.2, postBase.scale * 0.14);
+    // 3. Croix de Saint-André blanche à pointes rouges (y = 2.45m)
+    const crossP = cam.project(postX, 2.48, postS);
+    if (crossP) {
+      const cw = Math.max(4.5, crossP.scale * 0.36);
+      const ch = cw * 0.72;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#F8FAFC';
+      ctx.lineWidth = Math.max(2.4, crossP.scale * 0.11);
       ctx.beginPath();
-      ctx.moveTo(pivotProj.x, pivotProj.y);
-      ctx.lineTo(tipProj.x, tipProj.y);
+      ctx.moveTo(crossP.x - cw, crossP.y - ch);
+      ctx.lineTo(crossP.x + cw, crossP.y + ch);
+      ctx.moveTo(crossP.x - cw, crossP.y + ch);
+      ctx.lineTo(crossP.x + cw, crossP.y - ch);
       ctx.stroke();
 
       ctx.strokeStyle = '#DC2626';
-      ctx.setLineDash([Math.max(4, postBase.scale * 0.3), Math.max(4, postBase.scale * 0.3)]);
+      ctx.lineWidth = Math.max(1.2, crossP.scale * 0.055);
+      ctx.beginPath();
+      ctx.moveTo(crossP.x - cw, crossP.y - ch);
+      ctx.lineTo(crossP.x - cw * 0.55, crossP.y - ch * 0.55);
+      ctx.moveTo(crossP.x + cw, crossP.y - ch);
+      ctx.lineTo(crossP.x + cw * 0.55, crossP.y - ch * 0.55);
+      ctx.moveTo(crossP.x - cw, crossP.y + ch);
+      ctx.lineTo(crossP.x - cw * 0.55, crossP.y + ch * 0.55);
+      ctx.moveTo(crossP.x + cw, crossP.y + ch);
+      ctx.lineTo(crossP.x + cw * 0.55, crossP.y + ch * 0.55);
       ctx.stroke();
-      ctx.setLineDash([]);
+    }
+
+    // 4. Double feu rouge clignotant R24 (y = 1.88m)
+    const lightC = cam.project(postX, 1.88, postS);
+    if (lightC) {
+      const ls = lightC.scale;
+      const boxW = Math.max(6, ls * 0.62);
+      const boxH = Math.max(3.5, ls * 0.3);
+      ctx.fillStyle = '#090D12';
+      ctx.beginPath();
+      ctx.roundRect(lightC.x - boxW * 0.5, lightC.y - boxH * 0.5, boxW, boxH, Math.max(2, boxH * 0.4));
+      ctx.fill();
+      ctx.strokeStyle = '#F8FAFC';
+      ctx.lineWidth = Math.max(0.8, ls * 0.03);
+      ctx.stroke();
+
+      const lr = Math.max(1.6, ls * 0.11);
+      const lxOff = boxW * 0.24;
+      const leftOn = isActive && blinkAlt;
+      const rightOn = isActive && !blinkAlt;
+
+      ctx.fillStyle = leftOn ? '#EF4444' : '#450A0A';
+      ctx.beginPath();
+      ctx.arc(lightC.x - lxOff, lightC.y, lr, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = rightOn ? '#EF4444' : '#450A0A';
+      ctx.beginPath();
+      ctx.arc(lightC.x + lxOff, lightC.y, lr, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (isActive) {
+        const activeX = blinkAlt ? lightC.x - lxOff : lightC.x + lxOff;
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+        ctx.beginPath();
+        ctx.arc(activeX, lightC.y, lr * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 5. Lisse de demi-barrière oscillante le long de l'axe S (parallèle à la voie à x = ±4.55m)
+    const pivotY = 1.05;
+    const armLenM = 4.65;
+    const counterLenM = 1.15;
+    // barAngleRad = PI*0.48 (levée) -> 0 (horizontale baissée à travers la chaussée)
+    const barAngleRad = (1 - barrierCloseFrac) * (Math.PI * 0.48);
+    const cosA = Math.cos(barAngleRad);
+    const sinA = Math.sin(barAngleRad);
+
+    const pivotProj = cam.project(postX, pivotY, postS);
+    const counterProj = cam.project(
+      postX,
+      pivotY - sinA * counterLenM,
+      postS - swingDirS * cosA * counterLenM
+    );
+
+    if (pivotProj && counterProj) {
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = Math.max(2.6, sc * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(counterProj.x, counterProj.y);
+      ctx.lineTo(pivotProj.x, pivotProj.y);
+      ctx.stroke();
+    }
+
+    // Lisse segmentée rouge et blanc en 6 tronçons 3D perspective
+    const segments = 6;
+    for (let segIdx = 0; segIdx < segments; segIdx++) {
+      const d0 = (segIdx / segments) * armLenM;
+      const d1 = ((segIdx + 1) / segments) * armLenM;
+      const pA = cam.project(postX, pivotY + sinA * d0, postS + swingDirS * cosA * d0);
+      const pB = cam.project(postX, pivotY + sinA * d1, postS + swingDirS * cosA * d1);
+      if (!pA || !pB) continue;
+      ctx.strokeStyle = segIdx % 2 === 0 ? '#DC2626' : '#F8FAFC';
+      ctx.lineWidth = Math.max(2.2, ((pA.scale + pB.scale) * 0.5) * 0.13);
+      ctx.lineCap = 'butt';
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
     }
   }
 }
 
 /**
  * Rendu des grands ouvrages d'art spécifiques au T14 :
- * - Pont métallique sur le Canal de Meaux à Chalifert (startS: 960, endS: 1085)
- * - Viaduc autoroutier A4 (startS: 5370, endS: 5422)
+ * - Pont métallique ouvert sur le Canal de Meaux à Chalifert (startS: 960, endS: 1085)
+ * - Viaducs D5D & A4
  * - Pont franchissant le Grand Morin (startS: 5930, endS: 6045)
  */
 export function drawT14Structure3D(
@@ -684,107 +872,152 @@ export function drawT14Structure3D(
   const { kind, startS, endS } = st;
 
   if (kind === 'CANAL_BRIDGE' || kind === 'MORIN_RIVER_BRIDGE') {
-    // 1. Eau du canal ou de la rivière sous le pont ferroviaire (y = -2.8m)
-    const waterColor = kind === 'CANAL_BRIDGE' ? '#1E3A5F' : '#0F766E';
-    drawClippedQuad(
-      ctx,
-      cam,
-      [
-        cam.projectRaw(-18, -2.8, endS),
-        cam.projectRaw(18, -2.8, endS),
-        cam.projectRaw(18, -2.8, startS),
-        cam.projectRaw(-18, -2.8, startS),
-      ],
-      waterColor
-    );
+    const steelMain = kind === 'CANAL_BRIDGE' ? '#334155' : '#28536B';
+    const steelHighlight = kind === 'CANAL_BRIDGE' ? '#64748B' : '#4E829C';
+    const trussH = 2.45; // Poutre treillis latérale ouverte (ne croise jamais la LAC à 5.4m)
 
-    // 2. Tablier métallique en poutres treillis vertes ou grises SNCF
-    const trussColor = kind === 'CANAL_BRIDGE' ? '#334155' : '#28536B';
-    const trussH = 3.6;
-
-    // Treillis latéral gauche et droit
-    for (const side of [-1, 1] as const) {
-      const tx = side * 2.6;
+    // Culées en pierre aux deux extrémités du pont (y = -2.8..0.04)
+    for (const abutS of [startS, endS]) {
       drawClippedQuad(
         ctx,
         cam,
         [
-          cam.projectRaw(tx, -0.6, endS),
-          cam.projectRaw(tx, trussH, endS),
-          cam.projectRaw(tx, trussH, startS),
-          cam.projectRaw(tx, -0.6, startS),
+          cam.projectRaw(-3.4, -2.8, abutS),
+          cam.projectRaw(3.4, -2.8, abutS),
+          cam.projectRaw(3.4, 0.04, abutS),
+          cam.projectRaw(-3.4, 0.04, abutS),
         ],
-        trussColor
+        '#64748B'
+      );
+    }
+
+    // Poutres treillis ouvertes à gauche & à droite (membrures + montants + diagonales sans mur opaque)
+    const spanLen = endS - startS;
+    const bayCount = Math.max(4, Math.round(spanLen / 9));
+    const bayStep = spanLen / bayCount;
+
+    for (const side of [-1, 1] as const) {
+      const tx = side * 2.55;
+
+      // Longeron inférieur métallique sous le niveau du ballast
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(tx, -0.55, endS),
+          cam.projectRaw(tx, 0.14, endS),
+          cam.projectRaw(tx, 0.14, startS),
+          cam.projectRaw(tx, -0.55, startS),
+        ],
+        steelMain
       );
 
-      // Barres diagonales du treillis
-      const spanLen = endS - startS;
-      const bayCount = Math.max(3, Math.round(spanLen / 12));
-      const bayStep = spanLen / bayCount;
+      // Membrure supérieure & barres treillis ajourées
       for (let b = 0; b < bayCount; b++) {
         const bs0 = startS + b * bayStep;
         const bs1 = bs0 + bayStep;
+
+        // Lisse supérieure
         drawClippedLine(
           ctx,
           cam,
-          cam.projectRaw(tx, 0, bs0),
+          cam.projectRaw(tx, trussH, bs0),
           cam.projectRaw(tx, trussH, bs1),
-          '#64748B',
-          2
+          steelMain,
+          4
+        );
+        // Montants verticaux
+        drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(tx, 0.05, bs0),
+          cam.projectRaw(tx, trussH, bs0),
+          steelMain,
+          3
+        );
+        // Croix de treillis
+        drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(tx, 0.05, bs0),
+          cam.projectRaw(tx, trussH, bs1),
+          steelHighlight,
+          2.2
         );
         drawClippedLine(
           ctx,
           cam,
           cam.projectRaw(tx, trussH, bs0),
-          cam.projectRaw(tx, 0, bs1),
-          '#64748B',
-          2
+          cam.projectRaw(tx, 0.05, bs1),
+          steelHighlight,
+          2.2
         );
       }
+      drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(tx, 0.05, endS),
+        cam.projectRaw(tx, trussH, endS),
+        steelMain,
+        3
+      );
     }
   } else if (kind === 'A4_VIADUCT' || kind === 'D5D_VIADUCT') {
-    // Viaduc autoroutier ou routier passant au-dessus des voies du T14 (hauteur libre y = 5.8m à 7.4m)
-    const deckY = 6.2;
-    const deckThickness = 1.4;
-    const viaductColor = '#475569';
+    const deckY = 6.1;
+    const deckThickness = 1.45;
+    const parapetH = 0.75;
 
-    // Tablier béton traversant la voie
+    // Sous-face & tablier béton au-dessus des voies (hauteur libre 6.1m)
     drawClippedQuad(
       ctx,
       cam,
       [
-        cam.projectRaw(-24, deckY + deckThickness, endS),
-        cam.projectRaw(24, deckY + deckThickness, endS),
-        cam.projectRaw(24, deckY + deckThickness, startS),
-        cam.projectRaw(-24, deckY + deckThickness, startS),
+        cam.projectRaw(-26, deckY, endS),
+        cam.projectRaw(26, deckY, endS),
+        cam.projectRaw(26, deckY, startS),
+        cam.projectRaw(-26, deckY, startS),
       ],
-      viaductColor
+      '#334155'
     );
 
-    // Face avant du viaduc
-    drawClippedQuad(
-      ctx,
-      cam,
-      [
-        cam.projectRaw(-24, deckY, startS),
-        cam.projectRaw(24, deckY, startS),
-        cam.projectRaw(24, deckY + deckThickness, startS),
-        cam.projectRaw(-24, deckY + deckThickness, startS),
-      ],
-      '#64748B'
-    );
-
-    // Piliers béton de chaque côté
-    for (const pSide of [-1, 1] as const) {
-      const px = pSide * 4.6;
+    // Poutre frontale & parapet (côté Cab A et côté Cab B)
+    for (const faceS of [startS, endS]) {
       drawClippedQuad(
         ctx,
         cam,
         [
-          cam.projectRaw(px - 0.7, 0, (startS + endS) * 0.5 + 1.2),
-          cam.projectRaw(px + 0.7, 0, (startS + endS) * 0.5 + 1.2),
-          cam.projectRaw(px + 0.7, deckY, (startS + endS) * 0.5 + 1.2),
-          cam.projectRaw(px - 0.7, deckY, (startS + endS) * 0.5 + 1.2),
+          cam.projectRaw(-26, deckY, faceS),
+          cam.projectRaw(26, deckY, faceS),
+          cam.projectRaw(26, deckY + deckThickness, faceS),
+          cam.projectRaw(-26, deckY + deckThickness, faceS),
+        ],
+        '#64748B'
+      );
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(-26, deckY + deckThickness, faceS),
+          cam.projectRaw(26, deckY + deckThickness, faceS),
+          cam.projectRaw(26, deckY + deckThickness + parapetH, faceS),
+          cam.projectRaw(-26, deckY + deckThickness + parapetH, faceS),
+        ],
+        '#94A3B8'
+      );
+    }
+
+    // Piliers béton latéraux hors gabarit voie unique
+    const midS = (startS + endS) * 0.5;
+    for (const pSide of [-1, 1] as const) {
+      const px = pSide * 5.2;
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(px - 0.75, 0, midS + 1.2),
+          cam.projectRaw(px + 0.75, 0, midS + 1.2),
+          cam.projectRaw(px + 0.75, deckY, midS + 1.2),
+          cam.projectRaw(px - 0.75, deckY, midS + 1.2),
         ],
         '#94A3B8'
       );

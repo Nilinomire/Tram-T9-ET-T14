@@ -97,7 +97,7 @@ export const LINE_REGISTRY: Record<LineId, LineConfig> = {
     hasDepotAndTiroirs: false,
     totalLengthM: T14_TOTAL_LINE_LENGTH_M,
     lengthLabel: '9,9 km · 5 gares',
-    topologyLabel: 'Voie unique · Évitement à Couilly · PN',
+    topologyLabel: 'Voie unique intégrale · 7 Passages à niveau (PN)',
     defaultHeadwayMin: 30,
     stations: T14_STATIONS,
     southboundLabel: 'Vers Crécy-la-Chapelle',

@@ -51,14 +51,14 @@ export const T14_STATIONS: StationDef[] = [
     name: 'Couilly - Saint-Germain - Quincy',
     city: 'Couilly-Pont-aux-Dames',
     distanceM: 4300,
-    connections: ['Évitement'],
+    connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'BRIE_VILLAGE',
     dwellSeconds: 14,
     crowdLevel: 'MEDIUM',
     platformPassengers: 5,
     paxPer30Sec: 0.55,
-    announcementNote: 'Gare de croisement de la vallée du Grand Morin.',
+    announcementNote: 'Halte de la vallée du Grand Morin.',
   },
   {
     id: 'villiers-montbarbin',
@@ -165,19 +165,12 @@ const RAW_T14_LEVEL_CROSSINGS: RawT14SignalDef[] = [
   { id: 't14-pn7', name: 'PN n°7 · Avenue de Crécy', kind: 'INTERSECTION', distanceM: 8960, widthM: 10, loopRangeM: 180, isLevelCrossing: true },
 ];
 
-const RAW_T14_BLOCK_SIGNALS: RawT14SignalDef[] = [
-  { id: 't14-blk-1', name: 'Canton Canal de Chalifert', kind: 'SPACING_SWITCH', distanceM: 1210, widthM: 2, loopRangeM: 160 },
-  { id: 't14-blk-couilly-n', name: 'Aiguille Nord · Évitement Couilly', kind: 'SPACING_SWITCH', distanceM: 4145, widthM: 2, loopRangeM: 110, hasSwitchIndicator: true },
-  { id: 't14-blk-couilly-s', name: 'Aiguille Sud · Évitement Couilly', kind: 'SPACING_SWITCH', distanceM: 4455, widthM: 2, loopRangeM: 110, hasSwitchIndicator: true },
-  { id: 't14-blk-2', name: 'Canton Grand Morin · A4', kind: 'SPACING_SWITCH', distanceM: 6320, widthM: 2, loopRangeM: 160 },
-  { id: 't14-blk-3', name: 'Approche Crécy-la-Chapelle', kind: 'SPACING_SWITCH', distanceM: 9580, widthM: 2, loopRangeM: 120 },
-];
 
 const RAW_T14_SPEED_ZONES: SpeedZone[] = [
   { startS: -55, endS: 170, limitKmh: 30, label: 'Gare d’Esbly · Voie en impasse' },
   { startS: 170, endS: 1320, limitKmh: 50, label: 'Courbe Esbly & Pont Canal de Chalifert' },
   { startS: 1320, endS: 3980, limitKmh: 70, label: 'Montry - Condé · Vallée du Grand Morin' },
-  { startS: 3980, endS: 4620, limitKmh: 40, label: 'Évitement Couilly - St-Germain - Quincy' },
+  { startS: 3980, endS: 4620, limitKmh: 50, label: 'Traversée de Couilly - St-Germain - Quincy' },
   { startS: 4620, endS: 6820, limitKmh: 80, label: 'Grand Morin · Viaduc A4' },
   { startS: 6820, endS: 7260, limitKmh: 70, label: 'Halte Villiers - Montbarbin' },
   { startS: 7260, endS: 9420, limitKmh: 80, label: 'Plaine briarde vers Crécy' },
@@ -296,23 +289,17 @@ export function buildT14RouteData(
     }
   }
 
-  const rawSignals: RawT14SignalDef[] = [
-    ...RAW_T14_LEVEL_CROSSINGS,
-    ...RAW_T14_BLOCK_SIGNALS,
-  ];
-
-  const baseSignals: IntersectionState[] = rawSignals.map((sig, idx) => {
+  const intersections: IntersectionState[] = RAW_T14_LEVEL_CROSSINGS.map((sig, idx) => {
     const s = mapS(sig.distanceM);
     return {
       id: sig.id,
       name: sig.name,
-      kind: sig.kind,
+      kind: 'INTERSECTION' as const,
       s,
       widthM: sig.widthM,
       loopRangeM: sig.loopRangeM,
-      minRoadGreenLeft: sig.isLevelCrossing ? 1.4 : 0.4,
-      hasSwitchIndicator: sig.hasSwitchIndicator,
-      isLevelCrossing: Boolean(sig.isLevelCrossing),
+      minRoadGreenLeft: 1.4,
+      isLevelCrossing: true,
       barrierCloseFrac: 0,
       phase: 'ROAD_GREEN' as const,
       phaseTimer: 8 + (idx % 4) * 2,
@@ -323,71 +310,12 @@ export function buildT14RouteData(
       sacBlinkPhase: 0,
       loopTriggered: false,
       clearanceTimeLeft: 0,
-      vehicles: sig.isLevelCrossing ? makeLevelCrossingVehicles(idx) : [],
+      vehicles: makeLevelCrossingVehicles(idx),
       pedestriansOffset: 0,
       spawnCooldown: 3.5 + (idx % 3) * 2,
       violationLogged: false,
     };
-  });
-
-  // Signaux ferroviaires d'entrée/sortie de gare (cantonnement voie unique + évitement Couilly)
-  const stationSignals: IntersectionState[] = [];
-  stations.forEach((st, idx) => {
-    if (idx > 0) {
-      stationSignals.push({
-        id: `t14-in-${st.id}`,
-        name: `Entrée ${st.name}`,
-        kind: 'STATION_ENTRY',
-        stationId: st.id,
-        s: st.s - 68,
-        widthM: 2,
-        loopRangeM: 120,
-        minRoadGreenLeft: 0.3,
-        phase: 'ROAD_GREEN',
-        phaseTimer: 10,
-        tramActiveElapsed: 0,
-        r17: 'HORIZONTAL',
-        sacDiamond: false,
-        sacExclamation: false,
-        sacBlinkPhase: 0,
-        loopTriggered: false,
-        clearanceTimeLeft: 0,
-        vehicles: [],
-        pedestriansOffset: 0,
-        spawnCooldown: 0,
-        violationLogged: false,
-      });
-    }
-    if (idx < stations.length - 1) {
-      stationSignals.push({
-        id: `t14-out-${st.id}`,
-        name: `Départ ${st.name}`,
-        kind: 'STATION_EXIT',
-        stationId: st.id,
-        s: st.s + 24,
-        widthM: 2,
-        loopRangeM: 32,
-        minRoadGreenLeft: 0.8,
-        phase: 'ROAD_GREEN',
-        phaseTimer: 12,
-        tramActiveElapsed: 0,
-        r17: 'HORIZONTAL',
-        sacDiamond: false,
-        sacExclamation: false,
-        sacBlinkPhase: 0,
-        loopTriggered: false,
-        clearanceTimeLeft: 0,
-        vehicles: [],
-        pedestriansOffset: 0,
-        spawnCooldown: 0,
-        violationLogged: false,
-      });
-    }
-  });
-
-  const intersections: IntersectionState[] = [...baseSignals, ...stationSignals].sort(
-    (a, b) => a.s - b.s
-  );
+  }).sort((a, b) => a.s - b.s);
 
   const signs: TrackSign[] = [];
   stations.forEach((st, idx) => {
@@ -397,23 +325,44 @@ export function buildT14RouteData(
         s: st.s,
         kind: 'STOP_45M',
         label: '42m',
+        lateralX: 1.85,
+        faceDir: -1,
+      });
+    }
+    if (idx < stations.length - 1) {
+      signs.push({
+        id: `t14-stop-${st.id}-rev`,
+        s: st.s - 42,
+        kind: 'STOP_45M',
+        label: '42m',
+        lateralX: 1.65,
+        faceDir: 1,
       });
     }
   });
+
+  // Panneaux S (Sifflet ferroviaire SNCF) placés avant chaque passage à niveau dans les 2 sens de circulation
   intersections.forEach((sig) => {
-    if (sig.isLevelCrossing && sig.s > 80) {
+    if (sig.s > 130) {
+      // Sens aller (Cab A, vers +s) : implanté 120m avant le PN à droite (x = +2.2m), face dirigée vers -s (-1)
       signs.push({
-        id: `t14-sifflet-${sig.id}`,
-        s: sig.s - 95,
+        id: `t14-sifflet-${sig.id}-sb`,
+        s: sig.s - 120,
         kind: 'GONG',
         label: 'S',
+        lateralX: 2.2,
+        faceDir: -1,
       });
-    } else if (sig.hasSwitchIndicator && sig.s > 75) {
+    }
+    if (sig.s < T14_TOTAL_LINE_LENGTH_M - 130) {
+      // Sens retour (Cab B, vers -s) : implanté 120m avant le PN à droite dans le sens retour (x = -2.2m), face dirigée vers +s (+1)
       signs.push({
-        id: `t14-aig-${sig.id}`,
-        s: sig.s - 55,
-        kind: 'SWITCH_AHEAD',
-        label: 'AIG',
+        id: `t14-sifflet-${sig.id}-nb`,
+        s: sig.s + 120,
+        kind: 'GONG',
+        label: 'S',
+        lateralX: -2.2,
+        faceDir: 1,
       });
     }
   });
@@ -467,30 +416,14 @@ export function buildT14RouteData(
 }
 
 /**
- * Voie unique sur presque toute la ligne (0 m d'offset),
- * avec évitement double voie uniquement autour de Couilly - Saint-Germain - Quincy (-3.6 m).
+ * Voie unique intégrale de bout en bout (0 m d'offset partout).
+ * Un seul tramway sur la ligne, aucun 2e tramway fantôme.
  */
 export function getT14OppositeTrackOffsetAt(
-  stations: RouteStation[],
-  s: number
+  _stations: RouteStation[],
+  _s: number
 ): number {
-  const couilly = stations.find((st) => st.id === 'couilly-saint-germain-quincy');
-  if (!couilly) return 0;
-  const cS = couilly.s;
-  const entryStart = cS - 125;
-  const entryEnd = cS - 65;
-  const exitStart = cS + 25;
-  const exitEnd = cS + 85;
-  if (s <= entryStart || s >= exitEnd) return 0;
-  if (s >= entryEnd && s <= exitStart) return -3.6;
-  if (s < entryEnd) {
-    const t = (s - entryStart) / (entryEnd - entryStart);
-    const smooth = t * t * (3 - 2 * t);
-    return -3.6 * smooth;
-  }
-  const t = (exitEnd - s) / (exitEnd - exitStart);
-  const smooth = t * t * (3 - 2 * t);
-  return -3.6 * smooth;
+  return 0;
 }
 
 /**

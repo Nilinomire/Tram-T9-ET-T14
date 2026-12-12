@@ -112,16 +112,29 @@ export class OverheadMapRenderer {
           ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
         }
 
-        // Road traffic light bars at stop lines
-        const roadColor =
-          ix.phase === 'ROAD_GREEN'
-            ? '#10B981'
-            : ix.phase === 'ROAD_AMBER'
-              ? '#F59E0B'
-              : '#EF4444';
-        ctx.fillStyle = roadColor;
-        ctx.fillRect(ixCenter - 8 * pixelsPerMeter, iy - roadH * 0.5, 1.5, roadH * 0.5);
-        ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy, 1.5, roadH * 0.5);
+        // Road traffic light bars OR SAL-2 PN barriers at stop lines
+        if (ix.isLevelCrossing) {
+          const closeFrac = ix.barrierCloseFrac ?? 0;
+          ctx.strokeStyle = closeFrac > 0.1 ? '#EF4444' : '#64748B';
+          ctx.lineWidth = 2.6;
+          // Left PN barrier (-4.55m across lane 0) & Right PN barrier (+4.55m across lane 1)
+          ctx.beginPath();
+          ctx.moveTo(ixCenter - 4.55 * pixelsPerMeter, iy + 4.7 * pixelsPerMeter);
+          ctx.lineTo(ixCenter - 4.55 * pixelsPerMeter, iy + (4.7 - 4.8 * closeFrac) * pixelsPerMeter);
+          ctx.moveTo(ixCenter + 4.55 * pixelsPerMeter, iy - 4.7 * pixelsPerMeter);
+          ctx.lineTo(ixCenter + 4.55 * pixelsPerMeter, iy - (4.7 - 4.8 * closeFrac) * pixelsPerMeter);
+          ctx.stroke();
+        } else {
+          const roadColor =
+            ix.phase === 'ROAD_GREEN'
+              ? '#10B981'
+              : ix.phase === 'ROAD_AMBER'
+                ? '#F59E0B'
+                : '#EF4444';
+          ctx.fillStyle = roadColor;
+          ctx.fillRect(ixCenter - 8 * pixelsPerMeter, iy - roadH * 0.5, 1.5, roadH * 0.5);
+          ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy, 1.5, roadH * 0.5);
+        }
 
         // Draw vehicles
         for (const v of ix.vehicles) {
@@ -158,7 +171,8 @@ export class OverheadMapRenderer {
       }
 
       // R17 & SAC Mini Indicator beside track (Haut = Horizontale, Milieu = Disque, Bas = Verticale)
-      const sigX = ixCenter + 5.6 * pixelsPerMeter;
+      const isSingle = engine.lineId === 'T14';
+      const sigX = ixCenter + (isSingle ? 2.6 : 5.6) * pixelsPerMeter;
       const sigY = iy + roadH * 0.5 + 8;
       ctx.fillStyle = '#090D12';
       ctx.strokeStyle = '#64748B';
@@ -166,22 +180,26 @@ export class OverheadMapRenderer {
       ctx.fillRect(sigX - 7, sigY - 12, 14, 24);
       ctx.strokeRect(sigX - 7, sigY - 12, 14, 24);
 
-      ctx.fillStyle = ix.r17 === 'HORIZONTAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      const dispR17 = tram.activeCab === 'B' ? (ix.r17Rev ?? ix.r17) : ix.r17;
+      const dispDiamond = tram.activeCab === 'B' ? (ix.sacDiamondRev ?? ix.sacDiamond) : ix.sacDiamond;
+      const dispExcl = tram.activeCab === 'B' ? (ix.sacExclamationRev ?? ix.sacExclamation) : ix.sacExclamation;
+
+      ctx.fillStyle = dispR17 === 'HORIZONTAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
       ctx.fillRect(sigX - 4.5, sigY - 9.5, 9, 2.5);
 
       ctx.beginPath();
       ctx.arc(sigX, sigY, 2.6, 0, Math.PI * 2);
-      ctx.fillStyle = ix.r17 === 'DISC' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fillStyle = dispR17 === 'DISC' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
       ctx.fill();
 
-      ctx.fillStyle = ix.r17 === 'VERTICAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fillStyle = dispR17 === 'VERTICAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
       ctx.fillRect(sigX - 1.25, sigY + 4, 2.5, 6);
 
-      if (ix.sacDiamond) {
+      if (dispDiamond) {
         ctx.fillStyle = '#38BDF8';
         ctx.fillRect(sigX - 12, sigY - 2, 4, 4);
       }
-      if (ix.sacExclamation) {
+      if (dispExcl) {
         ctx.fillStyle = '#F59E0B';
         ctx.font = '700 10px "JetBrains Mono", monospace';
         ctx.fillText('!', sigX + 9, sigY + 4);
@@ -372,15 +390,45 @@ export class OverheadMapRenderer {
     }
     }
 
-    // 4. Dual Station Platforms & Stopping Zone Marker
+    if (engine.lineId === 'T14') {
+      // Single-track terminus buffer stops at Esbly (-60) and Crécy-la-Chapelle (9924)
+      for (const bufS of [-60, 9924]) {
+        if (bufS >= sMin && bufS <= sMax) {
+          const bx = trackXAt(bufS);
+          const by = yAt(bufS);
+          ctx.fillStyle = '#DC2626';
+          ctx.strokeStyle = '#FACC15';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(bx - 1.4 * pixelsPerMeter, by - 3, 2.8 * pixelsPerMeter, 6);
+          ctx.strokeRect(bx - 1.4 * pixelsPerMeter, by - 3, 2.8 * pixelsPerMeter, 6);
+        }
+      }
+    }
+
+    // 4. Dual Station Platforms (or single +x 42m platform on T14) & Stopping Zone Marker
+    const isT14Map = engine.lineId === 'T14';
+    const platLenMap = isT14Map ? 44 : 46;
     for (const st of stations) {
       if (st.s < sMin - 15 || st.s > sMax + 55) continue;
       const yFront = yAt(st.s);
-      const yTail = yAt(st.s - 46);
-      const midS = st.s - 23;
+      const yTail = yAt(st.s - platLenMap);
+      const midS = st.s - platLenMap * 0.5;
       const centerTrackX = trackXAt(midS);
 
-      if (st.platformSide === 'RIGHT') {
+      if (isT14Map) {
+        // Single right-hand (+x) platform serving both Cab A and Cab B on T14
+        const xR = centerTrackX + 2.9 * pixelsPerMeter;
+        const platW = 2.8 * pixelsPerMeter;
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(xR - platW * 0.5, yFront, platW, yTail - yFront);
+        ctx.fillStyle = '#00A88F';
+        ctx.fillRect(xR - platW * 0.5, yFront, 2.5, yTail - yFront);
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '600 10px "Outfit", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(st.name, xR + platW * 0.65, (yFront + yTail) * 0.5);
+      } else if (st.platformSide === 'RIGHT') {
         // Player's right platform (+1.45 .. +4.4)
         const xR = centerTrackX + 2.9 * pixelsPerMeter;
         const platW = 2.8 * pixelsPerMeter;
@@ -417,13 +465,15 @@ export class OverheadMapRenderer {
         ctx.fillText(st.name, centerTrackX + 2.2 * pixelsPerMeter, (yFront + yTail) * 0.5);
       }
 
-      // Stopping target bracket at st.s
-      const aligned = Math.abs(tram.s - st.s) <= 4.5;
+      // Stopping target bracket at st.s (or st.s - lengthM when in Cab B)
+      const targetS = tram.activeCab === 'B' ? st.s - tram.lengthM : st.s;
+      const yStop = yAt(targetS);
+      const aligned = Math.abs(tram.s - targetS) <= 4.5;
       ctx.strokeStyle = aligned ? '#10B981' : '#38BDF8';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(trackXAt(st.s) - 2.2 * pixelsPerMeter, yFront);
-      ctx.lineTo(trackXAt(st.s) + 2.2 * pixelsPerMeter, yFront);
+      ctx.moveTo(trackXAt(targetS) - 2.2 * pixelsPerMeter, yStop);
+      ctx.lineTo(trackXAt(targetS) + 2.2 * pixelsPerMeter, yStop);
       ctx.stroke();
     }
 

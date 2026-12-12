@@ -1460,6 +1460,74 @@ class TramAudioEngine {
     });
   }
 
+  /**
+   * Trompe 2-tons SNCF / Tram-Train Alstom Citadis Dualis (accord Mi4 + Sol#4 ~330 / 415 Hz)
+   */
+  public playSncfHorn(volumeScale = 1.0) {
+    this.init();
+    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const sc = Math.max(0.02, Math.min(1, volumeScale));
+    const now = this.ctx.currentTime;
+    const freqs = [329.63, 415.3];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const sub = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      sub.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      sub.frequency.setValueAtTime(f * 0.5, now);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(idx === 0 ? 780 : 980, now);
+      filter.Q.value = 1.15;
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.2 * sc, now + 0.035);
+      gain.gain.setValueAtTime(0.18 * sc, now + 0.42);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+
+      osc.connect(filter);
+      sub.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      sub.start(now);
+      osc.stop(now + 0.65);
+      sub.stop(now + 0.65);
+    });
+  }
+
+  /**
+   * Sonnerie de passage à niveau SAL-2 (cloche métallique rythmée)
+   */
+  public playLevelCrossingBell(volumeScale = 1.0) {
+    this.init();
+    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.025) return;
+    const sc = Math.max(0.02, Math.min(1, volumeScale));
+    const now = this.ctx.currentTime;
+    [0, 0.28].forEach((offset) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + offset;
+      [940, 1410, 2180].forEach((f, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, t);
+        const amp = (idx === 0 ? 0.14 : idx === 1 ? 0.08 : 0.04) * sc;
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(amp, t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.26);
+      });
+    });
+  }
+
   public playDoorChime(closing: boolean, volumeScale = 1.0) {
     this.init();
     if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;

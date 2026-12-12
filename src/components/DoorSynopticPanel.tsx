@@ -19,6 +19,7 @@ interface DoorSynopticPanelProps {
   platformSideHint?: DoorSide | null;
   blockedDoorIndex?: number | null;
   blockedDoorSide?: DoorSide | null;
+  isDualis?: boolean;
 }
 
 type LeafVisualStatus = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING' | 'BLOCKED' | 'ISOLATED';
@@ -49,9 +50,11 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   platformSideHint,
   blockedDoorIndex = null,
   blockedDoorSide = null,
+  isDualis,
 }) => {
   // Citadis Dualis (4 modules / 4 pairs of doors) or Citadis 405 (7 modules / 6 pairs of doors)
   const is4Doors = doorLeftOpenings.length === 4;
+  const useDualisStyle = isDualis ?? is4Doors;
   const doorXs = is4Doors ? [52, 98, 144, 190] : [48, 74, 102, 130, 158, 184];
   const doorCount = is4Doors ? 4 : 6;
   const hasBlocked = blockedDoorIndex !== null && blockedDoorSide !== null;
@@ -147,7 +150,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
       leafStroke = '#FDE68A';
     }
 
-    const doorNum = 6 - idx; // Front door = 1, rear door = 6
+    const doorNum = doorCount - idx; // Front door = 1, rear door = 4 (Dualis) or 6 (Citadis 405)
 
     return (
       <g key={`${isLeftSide ? 'L' : 'R'}-${idx}`}>
@@ -245,13 +248,24 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   };
 
   return (
-    <div className="flex w-[280px] sm:w-[292px] flex-col justify-between rounded-xl border border-slate-800 bg-[#0D151E] px-3 py-2">
+    <div
+      className={`flex w-[280px] sm:w-[292px] flex-col justify-between rounded-xl border px-3 py-2 ${
+        useDualisStyle
+          ? 'border-[#00A88F]/35 bg-[#0A1724]'
+          : 'border-slate-800 bg-[#0D151E]'
+      }`}
+    >
       {/* Top Status Strip */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1">
           <span className="text-[11px] font-semibold text-slate-400">
             PORTES
           </span>
+          {useDualisStyle && (
+            <span className="rounded bg-[#00A88F]/20 px-1 py-0.5 font-mono-tabular text-[9px] font-bold text-teal-300">
+              DUALIS
+            </span>
+          )}
           <span
             className={`rounded px-1 py-0.5 font-mono-tabular text-[9px] font-bold ${
               doorOpenMode === 'MANUAL'
@@ -411,7 +425,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           <text
             x="240"
             y="40"
-            fill="#38BDF8"
+            fill={useDualisStyle ? '#2DD4BF' : '#38BDF8'}
             fontSize="8"
             fontWeight="700"
             fontFamily="JetBrains Mono, monospace"

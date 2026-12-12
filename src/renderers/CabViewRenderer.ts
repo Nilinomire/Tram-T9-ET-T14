@@ -1341,13 +1341,22 @@ export class CabViewRenderer {
       ctx.fillRect(-260, groundTopY, width + 520, height + 260 - groundTopY);
     }
 
+    const isT14Line = engine.lineId === 'T14';
     // 3. Corridor Road/Esplanade/Platform Base in bidirectional longitudinal slices around camS
     const minRenderS = Math.max(
-      engine.direction === 'NORTHBOUND' ? originS - 540 : originS - 185,
+      isT14Line
+        ? originS - 68
+        : engine.direction === 'NORTHBOUND'
+          ? originS - 540
+          : originS - 185,
       cam.camS - maxDrawDist
     );
     const maxRenderS = Math.min(
-      engine.direction === 'SOUTHBOUND' ? routeLengthM + 500 : routeLengthM + 135,
+      isT14Line
+        ? physicalEndS + 32
+        : engine.direction === 'SOUTHBOUND'
+          ? routeLengthM + 500
+          : routeLengthM + 135,
       cam.camS + maxDrawDist
     );
 
@@ -1377,31 +1386,33 @@ export class CabViewRenderer {
     if (sAnchors.length === 0 || sAnchors[0] > minRenderS) sAnchors.unshift(minRenderS);
     if (sAnchors[sAnchors.length - 1] < maxRenderS) sAnchors.push(maxRenderS);
 
-    // Ailes transversales des carrefours avant les bandes de chaussée / plateforme (évite tout recouvrement des quais et du gazon)
+    // Ailes transversales des carrefours urbains T9 avant les bandes de chaussée / plateforme
     const crossRoadCol = this.shadeHex(
       weather.active === 'STORM' ? '#1F262E' : '#28303A',
       (weather.rainIntensity > 0.3 ? 0.8 : 1) * tod.dayFactor
     );
-    for (const ix of intersections) {
-      if (ix.kind !== 'INTERSECTION') continue;
-      if (Math.abs(ix.s - cam.camS) > maxDrawDist) continue;
-      const sNear = ix.s - ix.widthM * 0.5;
-      const sFar = ix.s + ix.widthM * 0.5;
-      for (const [x0, x1] of [
-        [-34, -5.6],
-        [2.0, 34],
-      ] as const) {
-        this.drawClippedQuad(
-          ctx,
-          cam,
-          [
-            cam.projectRaw(x0, 0.012, sFar),
-            cam.projectRaw(x1, 0.012, sFar),
-            cam.projectRaw(x1, 0.012, sNear),
-            cam.projectRaw(x0, 0.012, sNear),
-          ],
-          crossRoadCol
-        );
+    if (!isT14Line) {
+      for (const ix of intersections) {
+        if (ix.kind !== 'INTERSECTION') continue;
+        if (Math.abs(ix.s - cam.camS) > maxDrawDist) continue;
+        const sNear = ix.s - ix.widthM * 0.5;
+        const sFar = ix.s + ix.widthM * 0.5;
+        for (const [x0, x1] of [
+          [-34, -5.6],
+          [2.0, 34],
+        ] as const) {
+          this.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(x0, 0.012, sFar),
+              cam.projectRaw(x1, 0.012, sFar),
+              cam.projectRaw(x1, 0.012, sNear),
+              cam.projectRaw(x0, 0.012, sNear),
+            ],
+            crossRoadCol
+          );
+        }
       }
     }
 
@@ -1456,31 +1467,86 @@ export class CabViewRenderer {
     const surfacePats = !isMirrorView ? this.getSurfacePatterns(ctx) : null;
     const hasRainSheen = weather.rainIntensity > 0.28;
 
-    const isT14Line = engine.lineId === 'T14';
     const t14GrassCol = this.shadeHex(T14_COLORS.grassEmbankment, tod.dayFactor);
     const t14BallastCol = this.shadeHex(T14_COLORS.ballastGrey, tod.dayFactor);
+    const t14ShoulderCol = this.shadeHex('#334155', tod.dayFactor);
 
     for (const stp of strips) {
       const sMid = (stp.s0 + stp.s1) * 0.5;
 
       if (isT14Line) {
         // --- RENDU SPÉCIFIQUE LIGNE T14 (Voie unique ferroviaire & paysages ruraux briards) ---
-        // 1. Fond naturel : talus engazonnés, prairies et vergers de la Brie (-24m .. +24m)
-        const fL = cam.projectRaw(-24, 0, stp.s1);
-        const fR = cam.projectRaw(24, 0, stp.s1);
-        const nR = cam.projectRaw(24, 0, stp.s0);
-        const nL = cam.projectRaw(-24, 0, stp.s0);
-        this.drawClippedQuad4(ctx, cam, fL, fR, nR, nL, t14GrassCol);
-
-        // 2. Plateforme ferroviaire en ballast concassé (voie unique, élargie à Couilly si évitement)
-        const oppCenterMid = engine.getOppTrackOffsetAt(sMid);
-        const bLeft = oppCenterMid < -1 ? oppCenterMid - 2.1 : -2.1;
-        const bRight = 2.1;
-        const b0 = cam.projectRaw(bLeft, 0.028, stp.s1);
-        const b1 = cam.projectRaw(bRight, 0.028, stp.s1);
-        const b2 = cam.projectRaw(bRight, 0.028, stp.s0);
-        const b3 = cam.projectRaw(bLeft, 0.028, stp.s0);
-        this.drawClippedQuad4(ctx, cam, b0, b1, b2, b3, t14BallastCol);
+        const waterBridge = engine.structures?.find(
+          (st) =>
+            (st.kind === 'CANAL_BRIDGE' || st.kind === 'MORIN_RIVER_BRIDGE') &&
+            sMid >= st.startS &&
+            sMid <= st.endS
+        );
+        if (waterBridge) {
+          // 1a. Plan d'eau du Canal de Chalifert ou du Grand Morin sous le tablier (aucun gazon opaque au-dessus)
+          const waterCol = this.shadeHex(
+            waterBridge.kind === 'CANAL_BRIDGE' ? '#1E3A5F' : '#0F766E',
+            tod.dayFactor
+          );
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-46, -2.8, stp.s1),
+            cam.projectRaw(46, -2.8, stp.s1),
+            cam.projectRaw(46, -2.8, stp.s0),
+            cam.projectRaw(-46, -2.8, stp.s0),
+            waterCol
+          );
+          // Tablier métallique étroit supportant la voie unique (-2.4m .. +2.4m)
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-2.45, 0.02, stp.s1),
+            cam.projectRaw(2.45, 0.02, stp.s1),
+            cam.projectRaw(2.45, 0.02, stp.s0),
+            cam.projectRaw(-2.45, 0.02, stp.s0),
+            t14ShoulderCol
+          );
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-2.05, 0.028, stp.s1),
+            cam.projectRaw(2.05, 0.028, stp.s1),
+            cam.projectRaw(2.05, 0.028, stp.s0),
+            cam.projectRaw(-2.05, 0.028, stp.s0),
+            t14BallastCol
+          );
+        } else {
+          // 1b. Talus & prairies briardes étendues (-46m .. +46m) sans bande grise urbaine
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-46, 0, stp.s1),
+            cam.projectRaw(46, 0, stp.s1),
+            cam.projectRaw(46, 0, stp.s0),
+            cam.projectRaw(-46, 0, stp.s0),
+            t14GrassCol
+          );
+          // 2. Plateforme ferroviaire en ballast concassé voie unique (-2.15m .. +2.15m)
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-2.35, 0.014, stp.s1),
+            cam.projectRaw(2.35, 0.014, stp.s1),
+            cam.projectRaw(2.35, 0.014, stp.s0),
+            cam.projectRaw(-2.35, 0.014, stp.s0),
+            t14ShoulderCol
+          );
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-2.1, 0.028, stp.s1),
+            cam.projectRaw(2.1, 0.028, stp.s1),
+            cam.projectRaw(2.1, 0.028, stp.s0),
+            cam.projectRaw(-2.1, 0.028, stp.s0),
+            t14BallastCol
+          );
+        }
         continue;
       }
       const seg = getSceneryAt(segments, sMid);
@@ -1788,51 +1854,53 @@ export class CabViewRenderer {
       }
     }
 
-    // Lignes batchées de chaussée & chanfrein granit trottoir (3 stroke() au lieu de ~300)
-    if (!isMirrorView) {
-      ctx.strokeStyle = curbRimCol;
-      ctx.lineWidth = 1.4;
+    // Lignes batchées de chaussée & chanfrein granit trottoir (T9 uniquement)
+    if (!isT14Line) {
+      if (!isMirrorView) {
+        ctx.strokeStyle = curbRimCol;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let i = 0; i < strips.length; i++) {
+          const stp = strips[i];
+          if (stp.dist < 60) {
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-14.55, 0.144, stp.s1), cam.projectRaw(-14.55, 0.144, stp.s0));
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(14.55, 0.144, stp.s1), cam.projectRaw(14.55, 0.144, stp.s0));
+          }
+        }
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.56)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (let i = 0; i < strips.length; i++) {
         const stp = strips[i];
-        if (stp.dist < 60) {
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-14.55, 0.144, stp.s1), cam.projectRaw(-14.55, 0.144, stp.s0));
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(14.55, 0.144, stp.s1), cam.projectRaw(14.55, 0.144, stp.s0));
+        const sMid = (stp.s0 + stp.s1) * 0.5;
+        if (sMid > physicalEndS + 5 || sMid < originS - 5) continue;
+        if (porteChoisyStation && Math.abs(sMid - porteChoisyStation.s) < 115) continue;
+        if (Math.floor(sMid / 6) % 2 === 0) {
+          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-11.65, 0.02, stp.s1), cam.projectRaw(-11.65, 0.02, stp.s0));
+          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(9.7, 0.02, stp.s1), cam.projectRaw(9.7, 0.02, stp.s0));
         }
       }
       ctx.stroke();
-    }
 
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.56)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 0; i < strips.length; i++) {
-      const stp = strips[i];
-      const sMid = (stp.s0 + stp.s1) * 0.5;
-      if (sMid > physicalEndS + 5 || sMid < originS - 5) continue;
-      if (porteChoisyStation && Math.abs(sMid - porteChoisyStation.s) < 115) continue;
-      if (Math.floor(sMid / 6) % 2 === 0) {
-        this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-11.65, 0.02, stp.s1), cam.projectRaw(-11.65, 0.02, stp.s0));
-        this.appendClippedLineToPath(ctx, cam, cam.projectRaw(9.7, 0.02, stp.s1), cam.projectRaw(9.7, 0.02, stp.s0));
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.26)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (let i = 0; i < strips.length; i++) {
+        const stp = strips[i];
+        if (stp.dist >= 140) continue;
+        const sMid = (stp.s0 + stp.s1) * 0.5;
+        if (sMid > physicalEndS + 5 || sMid < originS - 5) continue;
+        if (porteChoisyStation && Math.abs(sMid - porteChoisyStation.s) < 115) continue;
+        this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-14.2, 0.018, stp.s1), cam.projectRaw(-14.2, 0.018, stp.s0));
+        this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-9.15, 0.018, stp.s1), cam.projectRaw(-9.15, 0.018, stp.s0));
+        this.appendClippedLineToPath(ctx, cam, cam.projectRaw(5.55, 0.018, stp.s1), cam.projectRaw(5.55, 0.018, stp.s0));
+        this.appendClippedLineToPath(ctx, cam, cam.projectRaw(14.2, 0.018, stp.s1), cam.projectRaw(14.2, 0.018, stp.s0));
       }
+      ctx.stroke();
     }
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.26)';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    for (let i = 0; i < strips.length; i++) {
-      const stp = strips[i];
-      if (stp.dist >= 140) continue;
-      const sMid = (stp.s0 + stp.s1) * 0.5;
-      if (sMid > physicalEndS + 5 || sMid < originS - 5) continue;
-      if (porteChoisyStation && Math.abs(sMid - porteChoisyStation.s) < 115) continue;
-      this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-14.2, 0.018, stp.s1), cam.projectRaw(-14.2, 0.018, stp.s0));
-      this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-9.15, 0.018, stp.s1), cam.projectRaw(-9.15, 0.018, stp.s0));
-      this.appendClippedLineToPath(ctx, cam, cam.projectRaw(5.55, 0.018, stp.s1), cam.projectRaw(5.55, 0.018, stp.s0));
-      this.appendClippedLineToPath(ctx, cam, cam.projectRaw(14.2, 0.018, stp.s1), cam.projectRaw(14.2, 0.018, stp.s0));
-    }
-    ctx.stroke();
 
     // 4. Surfaces d'intersection & passages piétons (au-dessus du gazon, sous les rails y=0.055)
     for (const ix of intersections) {
@@ -1841,20 +1909,28 @@ export class CabViewRenderer {
       this.drawIntersectionSurface(ctx, ix, cam);
     }
 
-    // 5. Traverses & Rails métalliques batchés (Voie 1, Voie 2, Aiguillages, Tiroirs & Raccordement Dépôt Orly)
+    // 5. Traverses & Rails métalliques batchés
     const sleeperSpan = isMirrorView ? 95 : 140;
-    const sleeperStep = isMirrorView ? 2.4 : 1.8;
-    const straightOriginStart = engine.direction === 'NORTHBOUND' ? originS - 224 : originS - 212;
-    const straightTermEnd = engine.direction === 'SOUTHBOUND' ? routeLengthM + 172 : routeLengthM + 160;
+    const sleeperStep = isT14Line ? (isMirrorView ? 2.0 : 1.35) : isMirrorView ? 2.4 : 1.8;
+    const straightOriginStart = isT14Line
+      ? originS - 62
+      : engine.direction === 'NORTHBOUND'
+        ? originS - 224
+        : originS - 212;
+    const straightTermEnd = isT14Line
+      ? physicalEndS + 26
+      : engine.direction === 'SOUTHBOUND'
+        ? routeLengthM + 172
+        : routeLengthM + 160;
     const sleeperStart = Math.max(
-      engine.direction === 'NORTHBOUND' ? originS - 570 : straightOriginStart,
+      !isT14Line && engine.direction === 'NORTHBOUND' ? originS - 570 : straightOriginStart,
       Math.ceil((cam.camS - sleeperSpan) / sleeperStep) * sleeperStep
     );
     const sleeperEnd = Math.min(
-      engine.direction === 'SOUTHBOUND' ? routeLengthM + 520 : straightTermEnd,
+      !isT14Line && engine.direction === 'SOUTHBOUND' ? routeLengthM + 520 : straightTermEnd,
       cam.camS + sleeperSpan
     );
-    ctx.strokeStyle = '#1E293B';
+    ctx.strokeStyle = isT14Line ? '#475569' : '#1E293B';
     ctx.lineWidth = isMirrorView ? 1.8 : 2.1;
     ctx.beginPath();
     let sleeperSegIdx = 0;
@@ -1867,6 +1943,17 @@ export class CabViewRenderer {
         sleeperSegIdx++;
       }
       const seg = segLenSleeper > 0 ? segments[sleeperSegIdx] : getSceneryAt(segments, sPos);
+      if (isT14Line) {
+        if (sPos >= originS - 60 && sPos <= physicalEndS + 24) {
+          this.appendClippedLineToPath(
+            ctx,
+            cam,
+            cam.projectRaw(-1.12, 0.036, sPos),
+            cam.projectRaw(1.12, 0.036, sPos)
+          );
+        }
+        continue;
+      }
       if (seg.grassTrack && sPos >= originS - 4 && sPos <= physicalEndS + 4) continue;
       if (sPos >= originS - 64 && sPos <= straightTermEnd) {
         this.appendClippedLineToPath(
@@ -1925,7 +2012,7 @@ export class CabViewRenderer {
     }
     ctx.stroke();
 
-    // Rails principaux batchés (Voie 1 : originS - 60 .. straightTermEnd ; Voie 2 : straightOriginStart .. terminusS + 14)
+    // Rails principaux batchés (Voie 1 : originS - 60 .. straightTermEnd ; Voie 2 T9 uniquement)
     const railWetGlow = weather.rainIntensity > 0.25 ? '#E2E8F0' : '#CBD5E1';
     ctx.strokeStyle = railWetGlow;
     ctx.lineWidth = 2.4;
@@ -1941,52 +2028,56 @@ export class CabViewRenderer {
           this.appendClippedLineToPath(ctx, cam, cam.projectRaw(0.72, 0.055, t1s0), cam.projectRaw(0.72, 0.055, t1s1));
         }
       }
-      // Voie parallèle Branche 2 du tiroir aval (x = -3.6, terminusS + 86 .. +160)
-      if (s1 >= routeLengthM + 86 && s0 <= routeLengthM + 160) {
-        const b2s0 = Math.max(s0, routeLengthM + 86);
-        const b2s1 = Math.min(s1, routeLengthM + 160);
-        if (b2s1 > b2s0) {
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-3.6 - 0.72, 0.055, b2s0), cam.projectRaw(-3.6 - 0.72, 0.055, b2s1));
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-3.6 + 0.72, 0.055, b2s0), cam.projectRaw(-3.6 + 0.72, 0.055, b2s1));
+      if (!isT14Line) {
+        // Voie parallèle Branche 2 du tiroir aval (x = -3.6, terminusS + 86 .. +160)
+        if (s1 >= routeLengthM + 86 && s0 <= routeLengthM + 160) {
+          const b2s0 = Math.max(s0, routeLengthM + 86);
+          const b2s1 = Math.min(s1, routeLengthM + 160);
+          if (b2s1 > b2s0) {
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-3.6 - 0.72, 0.055, b2s0), cam.projectRaw(-3.6 - 0.72, 0.055, b2s1));
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-3.6 + 0.72, 0.055, b2s0), cam.projectRaw(-3.6 + 0.72, 0.055, b2s1));
+          }
         }
-      }
-      // Voie parallèle Branche 2 du tiroir origine (x = 0, originS - 210 .. -140)
-      if (s1 >= originS - 210 && s0 <= originS - 140) {
-        const ob2s0 = Math.max(s0, originS - 210);
-        const ob2s1 = Math.min(s1, originS - 140);
-        if (ob2s1 > ob2s0) {
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-0.72, 0.055, ob2s0), cam.projectRaw(-0.72, 0.055, ob2s1));
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(0.72, 0.055, ob2s0), cam.projectRaw(0.72, 0.055, ob2s1));
-        }
-      }
-    }
-    ctx.stroke();
-
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 2.0;
-    ctx.beginPath();
-    for (let i = 0; i < sAnchors.length - 1; i++) {
-      const s0 = sAnchors[i];
-      const s1 = sAnchors[i + 1];
-      if (s0 <= physicalEndS + 14 && s1 >= straightOriginStart) {
-        const t2s0 = Math.max(s0, straightOriginStart);
-        const t2s1 = Math.min(s1, physicalEndS + 14);
-        if (t2s1 > t2s0) {
-          const opp0 = engine.getOppTrackOffsetAt(t2s0);
-          const opp1 = engine.getOppTrackOffsetAt(t2s1);
-          if (Math.abs(opp0) > 0.5 || Math.abs(opp1) > 0.5) {
-            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(opp0 - 0.72, 0.055, t2s0), cam.projectRaw(opp1 - 0.72, 0.055, t2s1));
-            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(opp0 + 0.72, 0.055, t2s0), cam.projectRaw(opp1 + 0.72, 0.055, t2s1));
+        // Voie parallèle Branche 2 du tiroir origine (x = 0, originS - 210 .. -140)
+        if (s1 >= originS - 210 && s0 <= originS - 140) {
+          const ob2s0 = Math.max(s0, originS - 210);
+          const ob2s1 = Math.min(s1, originS - 140);
+          if (ob2s1 > ob2s0) {
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(-0.72, 0.055, ob2s0), cam.projectRaw(-0.72, 0.055, ob2s1));
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(0.72, 0.055, ob2s0), cam.projectRaw(0.72, 0.055, ob2s1));
           }
         }
       }
     }
     ctx.stroke();
 
-    // Voie de raccordement Dépôt d'Orly (après les 2 emplacements du tiroir)
+    if (!isT14Line) {
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      for (let i = 0; i < sAnchors.length - 1; i++) {
+        const s0 = sAnchors[i];
+        const s1 = sAnchors[i + 1];
+        if (s0 <= physicalEndS + 14 && s1 >= straightOriginStart) {
+          const t2s0 = Math.max(s0, straightOriginStart);
+          const t2s1 = Math.min(s1, physicalEndS + 14);
+          if (t2s1 > t2s0) {
+            const opp0 = engine.getOppTrackOffsetAt(t2s0);
+            const opp1 = engine.getOppTrackOffsetAt(t2s1);
+            if (Math.abs(opp0) > 0.5 || Math.abs(opp1) > 0.5) {
+              this.appendClippedLineToPath(ctx, cam, cam.projectRaw(opp0 - 0.72, 0.055, t2s0), cam.projectRaw(opp1 - 0.72, 0.055, t2s1));
+              this.appendClippedLineToPath(ctx, cam, cam.projectRaw(opp0 + 0.72, 0.055, t2s0), cam.projectRaw(opp1 + 0.72, 0.055, t2s1));
+            }
+          }
+        }
+      }
+      ctx.stroke();
+    }
+
+    // Voie de raccordement Dépôt d'Orly (après les 2 emplacements du tiroir, T9 uniquement)
     const depotBranchMin = engine.direction === 'SOUTHBOUND' ? routeLengthM + 168 : originS - 568;
     const depotBranchMax = engine.direction === 'SOUTHBOUND' ? routeLengthM + 518 : originS - 220;
-    if (engine.orlyDepotSignal && maxRenderS >= depotBranchMin && minRenderS <= depotBranchMax) {
+    if (!isT14Line && engine.orlyDepotSignal && maxRenderS >= depotBranchMin && minRenderS <= depotBranchMax) {
       const swStart = engine.direction === 'SOUTHBOUND' ? routeLengthM + 168 : originS - 270;
       const swEnd = engine.direction === 'SOUTHBOUND' ? routeLengthM + 218 : originS - 220;
       const depotToDepot = engine.orlyDepotSignal?.aspect === 'TO_DEPOT';
@@ -2073,113 +2164,115 @@ export class CabViewRenderer {
       }
     }
 
-    // Aiguillages Terminus (ou Terminus Provisoire) : (A) Aiguillage diagonal avant quai & (B) Crossover + Faisceau Y 2 tiroirs parallèles
-    const isProvisionalActiveTerm = Math.abs(activeTermS - physicalEndS) >= 20;
-    const excludeSelfTerm =
-      tram.s >= physicalEndS - 50 &&
-      (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
-        ? 'PLAYER'
+    // Aiguillages Terminus & Origine (T9 uniquement — voie unique intégrale sur T14)
+    const playerCabBTpSt =
+      !isT14Line && tram.activeCab === 'B' && engine.playerShortTurnStationId
+        ? stations.find((st) => st.id === engine.playerShortTurnStationId)
         : undefined;
-    if (Math.abs(activeTermS - cam.camS) < maxDrawDist + 120) {
-      const termTiroirOpen =
-        !isProvisionalActiveTerm &&
-        (tram.s >= activeTermS - 20
-          ? tram.tiroirShuntOpen
-          : engine.isTrack2TerminusDepartureClear(activeTermS, excludeSelfTerm) &&
-            !engine.isTrafficInterruptedAt(activeTermS + 5));
-      const termEntryAspect = isProvisionalActiveTerm
-        ? 'RED_HORIZONTAL'
-        : engine.getTerminusTiroirEntryAspect(activeTermS, 'PLAYER');
-      const termBranch2Active =
-        !isProvisionalActiveTerm &&
-        (termEntryAspect === 'ORANGE_DIAGONAL' ||
-          (tram.tiroirBranch === 2 && tram.s > activeTermS + 44) ||
-          engine.aheadTrams.some((a) => (a.tiroirBranch ?? 1) === 2 && a.s > activeTermS + 44) ||
-          engine.oppositeTrams.some((o) => (o.tiroirBranch ?? 1) === 2 && o.s + 45 > activeTermS + 44));
-      this.drawTerminusTurnoutRails(
-        ctx,
-        cam,
-        activeTermS,
-        engine.terminusSwitch?.aspect === 'ORANGE_DIAGONAL',
-        termTiroirOpen,
-        termBranch2Active,
-        !isProvisionalActiveTerm
-      );
-    }
-    if (isProvisionalActiveTerm && Math.abs(physicalEndS - cam.camS) < maxDrawDist + 160) {
-      const physTiroirOpen =
-        tram.s >= physicalEndS - 20
-          ? tram.tiroirShuntOpen
-          : engine.isTrack2TerminusDepartureClear(physicalEndS, excludeSelfTerm) &&
-            !engine.isTrafficInterruptedAt(physicalEndS + 5);
-      const physEntryAspect = engine.getTerminusTiroirEntryAspect(physicalEndS, 'PLAYER');
-      const physBranch2Active =
-        physEntryAspect === 'ORANGE_DIAGONAL' ||
-        (tram.tiroirBranch === 2 && tram.s > physicalEndS + 44) ||
-        engine.aheadTrams.some((a) => (a.tiroirBranch ?? 1) === 2 && a.s > physicalEndS + 44) ||
-        engine.oppositeTrams.some((o) => (o.tiroirBranch ?? 1) === 2 && o.s + 45 > physicalEndS + 44);
-      this.drawTerminusTurnoutRails(
-        ctx,
-        cam,
-        physicalEndS,
-        false,
-        physTiroirOpen,
-        physBranch2Active,
-        true
-      );
-    }
-
-    // Aiguillages Terminus Origine (Voie 2 arrivée -> Voie 1 départ + Crossover + Faisceau Y 2 tiroirs parallèles)
-    if (Math.abs(originS - cam.camS) < maxDrawDist + 185) {
-      const excludeSelfOrigin =
-        tram.s <= originS + 75 &&
+    if (!isT14Line) {
+      const isProvisionalActiveTerm = Math.abs(activeTermS - physicalEndS) >= 20;
+      const excludeSelfTerm =
+        tram.s >= physicalEndS - 50 &&
         (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
           ? 'PLAYER'
           : undefined;
-      const originShuntOpen =
-        (engine.isTrack1OriginDepartureClear(excludeSelfOrigin) &&
-          !engine.isTrafficInterruptedAt(-55)) ||
-        engine.aheadTrams.some(
-          (a) => a.turnaroundPhase === 'SHUNT_TO_DEPARTURE' && a.s <= originS + 10
-        ) ||
-        (tram.activeCab === 'A' &&
-          tram.s > originS - 102 &&
-          tram.terminusPhase === 'SHUNT_TO_DEPARTURE');
-      const originEntryAspect = engine.getOriginTiroirEntryAspect('PLAYER');
-      const originBranch2Active =
-        originEntryAspect === 'ORANGE_DIAGONAL' ||
-        (tram.tiroirBranch === 2 && tram.s < originS - 98) ||
-        engine.oppositeTrams.some((o) => (o.tiroirBranch ?? 1) === 2 && o.s < originS - 98) ||
-        engine.aheadTrams.some((a) => (a.tiroirBranch ?? 1) === 2 && a.s - 45 < originS - 98);
-      this.drawOriginTurnoutRails(
-        ctx,
-        cam,
-        originS,
-        engine.originSwitch?.aspect === 'ORANGE_DIAGONAL',
-        originShuntOpen,
-        true,
-        originBranch2Active
-      );
-    }
+      if (Math.abs(activeTermS - cam.camS) < maxDrawDist + 120) {
+        const termTiroirOpen =
+          !isProvisionalActiveTerm &&
+          (tram.s >= activeTermS - 20
+            ? tram.tiroirShuntOpen
+            : engine.isTrack2TerminusDepartureClear(activeTermS, excludeSelfTerm) &&
+              !engine.isTrafficInterruptedAt(activeTermS + 5));
+        const termEntryAspect = isProvisionalActiveTerm
+          ? 'RED_HORIZONTAL'
+          : engine.getTerminusTiroirEntryAspect(activeTermS, 'PLAYER');
+        const termBranch2Active =
+          !isProvisionalActiveTerm &&
+          (termEntryAspect === 'ORANGE_DIAGONAL' ||
+            (tram.tiroirBranch === 2 && tram.s > activeTermS + 44) ||
+            engine.aheadTrams.some((a) => (a.tiroirBranch ?? 1) === 2 && a.s > activeTermS + 44) ||
+            engine.oppositeTrams.some((o) => (o.tiroirBranch ?? 1) === 2 && o.s + 45 > activeTermS + 44));
+        this.drawTerminusTurnoutRails(
+          ctx,
+          cam,
+          activeTermS,
+          engine.terminusSwitch?.aspect === 'ORANGE_DIAGONAL',
+          termTiroirOpen,
+          termBranch2Active,
+          !isProvisionalActiveTerm
+        );
+      }
+      if (isProvisionalActiveTerm && Math.abs(physicalEndS - cam.camS) < maxDrawDist + 160) {
+        const physTiroirOpen =
+          tram.s >= physicalEndS - 20
+            ? tram.tiroirShuntOpen
+            : engine.isTrack2TerminusDepartureClear(physicalEndS, excludeSelfTerm) &&
+              !engine.isTrafficInterruptedAt(physicalEndS + 5);
+        const physEntryAspect = engine.getTerminusTiroirEntryAspect(physicalEndS, 'PLAYER');
+        const physBranch2Active =
+          physEntryAspect === 'ORANGE_DIAGONAL' ||
+          (tram.tiroirBranch === 2 && tram.s > physicalEndS + 44) ||
+          engine.aheadTrams.some((a) => (a.tiroirBranch ?? 1) === 2 && a.s > physicalEndS + 44) ||
+          engine.oppositeTrams.some((o) => (o.tiroirBranch ?? 1) === 2 && o.s + 45 > physicalEndS + 44);
+        this.drawTerminusTurnoutRails(
+          ctx,
+          cam,
+          physicalEndS,
+          false,
+          physTiroirOpen,
+          physBranch2Active,
+          true
+        );
+      }
 
-    // Aiguillage diagonal individuel pour Terminus Provisoire Cabine B (Voie 2 -> Voie 1)
-    const playerCabBTpSt =
-      tram.activeCab === 'B' && engine.playerShortTurnStationId
-        ? stations.find((st) => st.id === engine.playerShortTurnStationId)
-        : undefined;
-    if (
-      playerCabBTpSt &&
-      playerCabBTpSt.order > 1 &&
-      Math.abs(playerCabBTpSt.s - cam.camS) < maxDrawDist + 185
-    ) {
-      this.drawOriginTurnoutRails(
-        ctx,
-        cam,
-        playerCabBTpSt.s,
-        engine.originSwitch?.aspect === 'ORANGE_DIAGONAL',
-        false,
-        false
-      );
+      // Aiguillages Terminus Origine (Voie 2 arrivée -> Voie 1 départ + Crossover + Faisceau Y 2 tiroirs parallèles)
+      if (Math.abs(originS - cam.camS) < maxDrawDist + 185) {
+        const excludeSelfOrigin =
+          tram.s <= originS + 75 &&
+          (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
+            ? 'PLAYER'
+            : undefined;
+        const originShuntOpen =
+          (engine.isTrack1OriginDepartureClear(excludeSelfOrigin) &&
+            !engine.isTrafficInterruptedAt(-55)) ||
+          engine.aheadTrams.some(
+            (a) => a.turnaroundPhase === 'SHUNT_TO_DEPARTURE' && a.s <= originS + 10
+          ) ||
+          (tram.activeCab === 'A' &&
+            tram.s > originS - 102 &&
+            tram.terminusPhase === 'SHUNT_TO_DEPARTURE');
+        const originEntryAspect = engine.getOriginTiroirEntryAspect('PLAYER');
+        const originBranch2Active =
+          originEntryAspect === 'ORANGE_DIAGONAL' ||
+          (tram.tiroirBranch === 2 && tram.s < originS - 98) ||
+          engine.oppositeTrams.some((o) => (o.tiroirBranch ?? 1) === 2 && o.s < originS - 98) ||
+          engine.aheadTrams.some((a) => (a.tiroirBranch ?? 1) === 2 && a.s - 45 < originS - 98);
+        this.drawOriginTurnoutRails(
+          ctx,
+          cam,
+          originS,
+          engine.originSwitch?.aspect === 'ORANGE_DIAGONAL',
+          originShuntOpen,
+          true,
+          originBranch2Active
+        );
+      }
+
+      // Aiguillage diagonal individuel pour Terminus Provisoire Cabine B (Voie 2 -> Voie 1)
+      if (
+        playerCabBTpSt &&
+        playerCabBTpSt.order > 1 &&
+        Math.abs(playerCabBTpSt.s - cam.camS) < maxDrawDist + 185
+      ) {
+        this.drawOriginTurnoutRails(
+          ctx,
+          cam,
+          playerCabBTpSt.s,
+          engine.originSwitch?.aspect === 'ORANGE_DIAGONAL',
+          false,
+          false
+        );
+      }
     }
 
     // Lignes aériennes de contact batchées (LAC à 5.4 m)
@@ -2199,73 +2292,75 @@ export class CabViewRenderer {
     }
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    for (let i = 0; i < sAnchors.length - 1; i++) {
-      const s0 = sAnchors[i];
-      const s1 = sAnchors[i + 1];
-      if (s0 <= physicalEndS + 14 && s1 >= straightOriginStart) {
-        const c2s0 = Math.max(s0, straightOriginStart);
-        const c2s1 = Math.min(s1, physicalEndS + 14);
-        if (c2s1 > c2s0) {
-          const opp0 = engine.getOppTrackOffsetAt(c2s0);
-          const opp1 = engine.getOppTrackOffsetAt(c2s1);
-          if (Math.abs(opp0) > 0.5 || Math.abs(opp1) > 0.5) {
-            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(opp0, 5.4, c2s0), cam.projectRaw(opp1, 5.4, c2s1));
-          }
-        }
-      }
-      // LAC Branche 2 tiroir aval
-      if (s1 >= routeLengthM + 52 && s0 <= routeLengthM + 160) {
-        const b2c0 = Math.max(s0, routeLengthM + 52);
-        const b2c1 = Math.min(s1, routeLengthM + 160);
-        if (b2c1 > b2c0) {
-          const bx0 = evaluateTerminusTiroirBranchX(b2c0, routeLengthM, 2);
-          const bx1 = evaluateTerminusTiroirBranchX(b2c1, routeLengthM, 2);
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(bx0, 5.4, b2c0), cam.projectRaw(bx1, 5.4, b2c1));
-        }
-      }
-      // LAC Branche 2 tiroir origine
-      if (s1 >= originS - 210 && s0 <= originS - 106) {
-        const ob2c0 = Math.max(s0, originS - 210);
-        const ob2c1 = Math.min(s1, originS - 106);
-        if (ob2c1 > ob2c0) {
-          const obx0 = evaluateOriginTiroirBranchX(ob2c0, originS, 2);
-          const obx1 = evaluateOriginTiroirBranchX(ob2c1, originS, 2);
-          this.appendClippedLineToPath(ctx, cam, cam.projectRaw(obx0, 5.4, ob2c0), cam.projectRaw(obx1, 5.4, ob2c1));
-        }
-      }
-    }
-    ctx.stroke();
-
-    // LAC aérienne de la voie de raccordement au Dépôt d'Orly
-    if (maxRenderS >= depotBranchMin && minRenderS <= depotBranchMax) {
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
-      ctx.lineWidth = 1.25;
+    if (!isT14Line) {
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       for (let i = 0; i < sAnchors.length - 1; i++) {
         const s0 = sAnchors[i];
         const s1 = sAnchors[i + 1];
-        if (s1 >= depotBranchMin && s0 <= depotBranchMax) {
-          const cs0 = Math.max(s0, depotBranchMin);
-          const cs1 = Math.min(s1, depotBranchMax);
-          if (cs1 > cs0) {
-            const cx0 = evaluateOrlyDepotBranchX(
-              cs0,
-              engine.direction === 'SOUTHBOUND' ? routeLengthM : 0,
-              engine.direction
-            );
-            const cx1 = evaluateOrlyDepotBranchX(
-              cs1,
-              engine.direction === 'SOUTHBOUND' ? routeLengthM : 0,
-              engine.direction
-            );
-            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(cx0, 5.4, cs0), cam.projectRaw(cx1, 5.4, cs1));
+        if (s0 <= physicalEndS + 14 && s1 >= straightOriginStart) {
+          const c2s0 = Math.max(s0, straightOriginStart);
+          const c2s1 = Math.min(s1, physicalEndS + 14);
+          if (c2s1 > c2s0) {
+            const opp0 = engine.getOppTrackOffsetAt(c2s0);
+            const opp1 = engine.getOppTrackOffsetAt(c2s1);
+            if (Math.abs(opp0) > 0.5 || Math.abs(opp1) > 0.5) {
+              this.appendClippedLineToPath(ctx, cam, cam.projectRaw(opp0, 5.4, c2s0), cam.projectRaw(opp1, 5.4, c2s1));
+            }
+          }
+        }
+        // LAC Branche 2 tiroir aval
+        if (s1 >= routeLengthM + 52 && s0 <= routeLengthM + 160) {
+          const b2c0 = Math.max(s0, routeLengthM + 52);
+          const b2c1 = Math.min(s1, routeLengthM + 160);
+          if (b2c1 > b2c0) {
+            const bx0 = evaluateTerminusTiroirBranchX(b2c0, routeLengthM, 2);
+            const bx1 = evaluateTerminusTiroirBranchX(b2c1, routeLengthM, 2);
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(bx0, 5.4, b2c0), cam.projectRaw(bx1, 5.4, b2c1));
+          }
+        }
+        // LAC Branche 2 tiroir origine
+        if (s1 >= originS - 210 && s0 <= originS - 106) {
+          const ob2c0 = Math.max(s0, originS - 210);
+          const ob2c1 = Math.min(s1, originS - 106);
+          if (ob2c1 > ob2c0) {
+            const obx0 = evaluateOriginTiroirBranchX(ob2c0, originS, 2);
+            const obx1 = evaluateOriginTiroirBranchX(ob2c1, originS, 2);
+            this.appendClippedLineToPath(ctx, cam, cam.projectRaw(obx0, 5.4, ob2c0), cam.projectRaw(obx1, 5.4, ob2c1));
           }
         }
       }
       ctx.stroke();
+
+      // LAC aérienne de la voie de raccordement au Dépôt d'Orly
+      if (maxRenderS >= depotBranchMin && minRenderS <= depotBranchMax) {
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        for (let i = 0; i < sAnchors.length - 1; i++) {
+          const s0 = sAnchors[i];
+          const s1 = sAnchors[i + 1];
+          if (s1 >= depotBranchMin && s0 <= depotBranchMax) {
+            const cs0 = Math.max(s0, depotBranchMin);
+            const cs1 = Math.min(s1, depotBranchMax);
+            if (cs1 > cs0) {
+              const cx0 = evaluateOrlyDepotBranchX(
+                cs0,
+                engine.direction === 'SOUTHBOUND' ? routeLengthM : 0,
+                engine.direction
+              );
+              const cx1 = evaluateOrlyDepotBranchX(
+                cs1,
+                engine.direction === 'SOUTHBOUND' ? routeLengthM : 0,
+                engine.direction
+              );
+              this.appendClippedLineToPath(ctx, cam, cam.projectRaw(cx0, 5.4, cs0), cam.projectRaw(cx1, 5.4, cs1));
+            }
+          }
+        }
+        ctx.stroke();
+      }
     }
 
     // 5b. Faisceau des phares avant de la rame à l'aube, au crépuscule ou de nuit
@@ -2373,53 +2468,78 @@ export class CabViewRenderer {
             suppressRightBuilding = true;
           }
         }
-        for (const side of [-1, 1] as const) {
-          const pSide = cam.projectRaw(side * 16.5, 0, sPos);
-          if (pSide.rz < sceneryMinRz || pSide.rz > sceneryMaxDist + 16) continue;
-          items.push({
-            dist: Math.max(0.5, pSide.rz + 8),
-            draw: () =>
-              engine.lineId === 'T14'
-                ? drawT14ScenerySlice(
-                    ctx,
-                    cam,
-                    sPos,
-                    seg.scenery,
-                    tod.daylight,
-                    weather.rainIntensity,
-                    side,
-                    (c, cm, q, fill) => this.drawClippedQuad(c, cm, q, fill),
-                    (c, cm, p0, p1, col, w) => this.drawClippedLine(c, cm, p0, p1, col, w)
-                  )
-                : this.drawScenerySlice(
-                    ctx,
-                    cam,
-                    sPos,
-                    seg.scenery,
-                    tod.daylight,
-                    weather.rainIntensity,
-                    isMirrorView,
-                    side,
-                    nearStationFurniture,
-                    side > 0 && suppressRightBuilding
-                  ),
-          });
+        const inBridgeSpan =
+          isT14Line &&
+          engine.structures?.some(
+            (st) =>
+              (st.kind === 'CANAL_BRIDGE' || st.kind === 'MORIN_RIVER_BRIDGE') &&
+              sPos >= st.startS - 16 &&
+              sPos <= st.endS + 8
+          );
+        if (!inBridgeSpan) {
+          for (const side of [-1, 1] as const) {
+            const pSide = cam.projectRaw(side * 16.5, 0, sPos);
+            if (pSide.rz < sceneryMinRz || pSide.rz > sceneryMaxDist + 16) continue;
+            items.push({
+              dist: Math.max(0.5, pSide.rz + 8),
+              draw: () =>
+                isT14Line
+                  ? drawT14ScenerySlice(
+                      ctx,
+                      cam,
+                      sPos,
+                      seg.scenery,
+                      tod.daylight,
+                      weather.rainIntensity,
+                      side,
+                      (c, cm, q, fill) => this.drawClippedQuad(c, cm, q, fill),
+                      (c, cm, p0, p1, col, w) => this.drawClippedLine(c, cm, p0, p1, col, w)
+                    )
+                  : this.drawScenerySlice(
+                      ctx,
+                      cam,
+                      sPos,
+                      seg.scenery,
+                      tod.daylight,
+                      weather.rainIntensity,
+                      isMirrorView,
+                      side,
+                      nearStationFurniture,
+                      side > 0 && suppressRightBuilding
+                    ),
+            });
+          }
         }
       }
     }
 
-    // Poteaux LAC tous les 36m (hors zones d'aiguillage terminus où portique extérieur utilisé)
+    // Poteaux LAC tous les 36m (hors zones d'aiguillage terminus sur T9)
     const firstMast = Math.max(
-      engine.direction === 'NORTHBOUND' ? originS - 555 : originS - 208,
+      isT14Line
+        ? originS - 54
+        : engine.direction === 'NORTHBOUND'
+          ? originS - 555
+          : originS - 208,
       Math.ceil(minRenderS / 36) * 36
     );
     const lastMast = Math.min(
-      engine.direction === 'SOUTHBOUND' ? routeLengthM + 505 : routeLengthM + 156,
+      isT14Line
+        ? physicalEndS + 20
+        : engine.direction === 'SOUTHBOUND'
+          ? routeLengthM + 505
+          : routeLengthM + 156,
       maxRenderS
     );
     for (let sPos = firstMast; sPos <= lastMast; sPos += 36) {
       const p = cam.projectRaw(0, 0, sPos);
       if (p.rz < 0.45 || p.rz > maxDrawDist) continue;
+      if (isT14Line) {
+        items.push({
+          dist: p.rz,
+          draw: () => drawT14CatenaryMast(ctx, cam, sPos, 0),
+        });
+        continue;
+      }
       if (
         (engine.direction === 'SOUTHBOUND' && sPos > physicalEndS + 205) ||
         (engine.direction === 'NORTHBOUND' && sPos < originS - 255)
@@ -2454,21 +2574,19 @@ export class CabViewRenderer {
             : 'DUAL';
       items.push({
         dist: p.rz,
-        draw: () =>
-          engine.lineId === 'T14'
-            ? drawT14CatenaryMast(ctx, cam, sPos, oppCenter)
-            : this.drawCatenaryMast(ctx, cam, sPos, oppCenter, gantryMode),
+        draw: () => this.drawCatenaryMast(ctx, cam, sPos, oppCenter, gantryMode),
       });
     }
 
-    // Panneaux TIV vitesse (des deux côtés : Voie 1 sens A et Voie 2 sens B)
+    // Panneaux TIV vitesse (des deux sens : Voie unique ±2.6m sur T14, Voie 1 +2.6 / Voie 2 -6.2 sur T9)
+    const revSpeedSignX = isT14Line ? -2.6 : -6.2;
     for (const zone of speedZones) {
       pushIfVisible(zone.startS, 2.6, () =>
         this.drawSpeedSign(ctx, cam, zone.startS, zone.limitKmh, 2.6, -1)
       );
       if (zone.endS < routeLengthM) {
-        pushIfVisible(zone.endS, -6.2, () =>
-          this.drawSpeedSign(ctx, cam, zone.endS, zone.limitKmh, -6.2, 1)
+        pushIfVisible(zone.endS, revSpeedSignX, () =>
+          this.drawSpeedSign(ctx, cam, zone.endS, zone.limitKmh, revSpeedSignX, 1)
         );
       }
     }
@@ -2480,21 +2598,22 @@ export class CabViewRenderer {
       pushIfVisible(sign.s, sx, () => this.drawTrackSign(ctx, cam, sign));
     }
 
-    // Quais & Scénographie des stations (grands quais réalistes T9 : 62m + rampes, 4.0m de large)
+    // Quais & Scénographie des stations
+    const tramLenM = engine.getTramLengthM();
     for (const st of stations) {
-      const distCenter = cam.projectRaw(-1.8, 0, st.s - 25).rz;
+      const distCenter = cam.projectRaw(isT14Line ? 1.8 : -1.8, 0, st.s - 25).rz;
       if (distCenter < -62 || distCenter > maxDrawDist + 85) continue;
 
       const isOrigin = st.order === 1;
       const isPhysicalEnd = st.order === stations.length;
-      const isCabBTpSt = tram.activeCab === 'B' && engine.playerShortTurnStationId === st.id;
+      const isCabBTpSt = !isT14Line && tram.activeCab === 'B' && engine.playerShortTurnStationId === st.id;
       const isTerm =
         st.id === lineTermStation.id ||
-        (engine.playerShortTurnStationId === st.id && Math.abs(tram.s - st.s) < 95);
+        (!isT14Line && engine.playerShortTurnStationId === st.id && Math.abs(tram.s - st.s) < 95);
       const isDockedHere =
         tram.doorState !== 'CLOSED' &&
-        (isTerm && tram.activeCab === 'B'
-          ? Math.abs(tram.s - (st.s - 45)) <= 11
+        (tram.activeCab === 'B'
+          ? Math.abs(tram.s - (st.s - tramLenM)) <= 11
           : Math.abs(tram.s - st.s) <= 11);
       const returnBoardedDone =
         tram.activeCab === 'B' && tram.departureAuthorized && tram.doorState === 'CLOSED';
@@ -2508,17 +2627,29 @@ export class CabViewRenderer {
               ? 'ARRIVAL_ONLY'
               : 'TERMINUS_DEPARTURE'
             : 'NORMAL';
-      const rightRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE' = isCabBTpSt
-        ? 'TERMINUS_DEPARTURE'
-        : isTerm
-          ? 'ARRIVAL_ONLY'
-          : 'NORMAL';
-      const isLeftActivePlat =
-        isCabBTpSt || (isOrigin && tram.activeCab === 'B' && tram.onDepartureTrack)
+      const rightRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE' = isT14Line
+        ? isOrigin
+          ? tram.activeCab === 'A'
+            ? 'TERMINUS_DEPARTURE'
+            : 'ARRIVAL_ONLY'
+          : isPhysicalEnd
+            ? tram.activeCab === 'B'
+              ? 'TERMINUS_DEPARTURE'
+              : 'ARRIVAL_ONLY'
+            : 'NORMAL'
+        : isCabBTpSt
+          ? 'TERMINUS_DEPARTURE'
+          : isTerm
+            ? 'ARRIVAL_ONLY'
+            : 'NORMAL';
+      const isLeftActivePlat = isT14Line
+        ? false
+        : isCabBTpSt || (isOrigin && tram.activeCab === 'B' && tram.onDepartureTrack)
           ? tram.lateralX < -1.8
           : isTerm && (tram.onDepartureTrack || tram.activeCab === 'B');
-      const isRightActivePlat =
-        isCabBTpSt || (isOrigin && tram.activeCab === 'B' && tram.onDepartureTrack)
+      const isRightActivePlat = isT14Line
+        ? true
+        : isCabBTpSt || (isOrigin && tram.activeCab === 'B' && tram.onDepartureTrack)
           ? tram.lateralX >= -1.8
           : !(isTerm && (tram.onDepartureTrack || tram.activeCab === 'B'));
 
@@ -2528,12 +2659,13 @@ export class CabViewRenderer {
       const rightSielS = st.s - 17.5;
       const sielVisible =
         Math.abs(distCenter) <= 135 &&
-        (this.isSielBoardInViewport(cam, width, height, -5.82, leftSielS, 135) ||
+        (isT14Line ||
+          this.isSielBoardInViewport(cam, width, height, -5.82, leftSielS, 135) ||
           this.isSielBoardInViewport(cam, width, height, 2.22, rightSielS, 135));
       const stSiel = sielVisible ? engine.getStationSielInfo(st.id) : undefined;
 
-      // Chaque élément des deux quais (dalles, abri, toiture, bancs, corbeille, kiosque, SIEL, totem, 45m, voyageurs, bandeau) est trié individuellement en 3D et strictement en symétrie centrale
-      if (engine.lineId !== 'T14') {
+      // Chaque élément des quais est trié individuellement en 3D
+      if (!isT14Line) {
         this.pushPlatformToItems(
           items,
           maxDrawDist,
@@ -2556,6 +2688,7 @@ export class CabViewRenderer {
           stSiel
         );
       }
+      const rightDestLabel = isT14Line && tram.activeCab === 'B' ? reverseDest : forwardDest;
       this.pushPlatformToItems(
         items,
         maxDrawDist,
@@ -2573,120 +2706,139 @@ export class CabViewRenderer {
         rightRole,
         suppressForPartialOrHlp && Math.abs(tram.s - st.s) < 260,
         weather.rainIntensity,
-        forwardDest,
+        rightDestLabel,
         tod.dayFactor,
         stSiel
       );
 
-      if (st.order === 1 || isPhysicalEnd || st.id === 'porte-de-choisy') {
+      if (!isT14Line && (st.order === 1 || isPhysicalEnd || st.id === 'porte-de-choisy')) {
         this.pushTerminusSceneryToItems(items, maxDrawDist, ctx, cam, st, isPhysicalEnd, timeMs);
       }
     }
 
-    // Signal d'aiguillage terminus (50m avant le quai d'arrivée)
-    if (engine.terminusSwitch) {
-      const ts = engine.terminusSwitch;
-      pushIfVisible(ts.s, 2.25, () =>
-        this.drawTerminusSwitchSignal(ctx, cam, ts, 2.25, -1)
-      );
-    }
-
-    // Signal d'aiguillage terminus origine (Voie 2, pour rames descendantes)
-    if (engine.originSwitch) {
-      const os = engine.originSwitch;
-      pushIfVisible(os.s, -5.85, () =>
-        this.drawTerminusSwitchSignal(ctx, cam, os, -5.85, 1)
-      );
-    }
-
-    // Signal 1 d'entrée du tiroir terminus (uniquement au terminus physique final, jamais sur un TP intermédiaire)
-    const termTiroirEntryAspect = engine.getTerminusTiroirEntryAspect(physicalEndS, 'PLAYER');
-    pushIfVisible(physicalEndS + 11, 1.65, () =>
-      this.drawTiroirEntrySignal(ctx, cam, physicalEndS + 11, termTiroirEntryAspect, 1.65, -1)
-    );
-
-    // Signal 1 d'entrée du tiroir origine (Voie 2 arrivée -> zone d'aiguillage des 2 tiroirs parallèles)
-    const originTiroirEntryAspect = engine.getOriginTiroirEntryAspect('PLAYER');
-    pushIfVisible(originS - 57, -5.25, () =>
-      this.drawTiroirEntrySignal(ctx, cam, originS - 57, originTiroirEntryAspect, -5.25, 1)
-    );
-
-    // Signaux 2 & 3 de manœuvre de sortie des 2 tiroirs parallèles (terminus aval physique)
-    const excludeSelfTermShunt =
-      tram.s >= physicalEndS - 50 &&
-      (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
-        ? 'PLAYER'
-        : undefined;
-    const termB1SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 1, excludeSelfTermShunt);
-    const termB2SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 2, excludeSelfTermShunt);
-    pushIfVisible(physicalEndS + 90, 1.55, () =>
-      this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1')
-    );
-    pushIfVisible(physicalEndS + 90, -5.15, () =>
-      this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2')
-    );
-
-    // Signaux 2 & 3 de manœuvre de sortie des 2 tiroirs parallèles (terminus origine)
-    const excludeSelfOriginShunt =
-      tram.s <= originS + 75 &&
-      (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
-        ? 'PLAYER'
-        : undefined;
-    const originB1SignalOpen = engine.isOriginTiroirBranchExitOpen(1, excludeSelfOriginShunt);
-    const originB2SignalOpen = engine.isOriginTiroirBranchExitOpen(2, excludeSelfOriginShunt);
-    pushIfVisible(originS - 144, -5.15, () =>
-      this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1')
-    );
-    pushIfVisible(originS - 144, 1.55, () =>
-      this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2')
-    );
-
-    // Heurtoirs de fin de voie au bout des tiroirs parallèles
-    if (engine.direction === 'SOUTHBOUND') {
-      pushIfVisible(originS - 210, -3.6, () =>
-        this.drawBufferStop(ctx, cam, originS - 210, -3.6, timeMs)
-      );
-    }
-    pushIfVisible(originS - 210, 0, () =>
-      this.drawBufferStop(ctx, cam, originS - 210, 0, timeMs)
-    );
-    pushIfVisible(physicalEndS + 158, -3.6, () =>
-      this.drawBufferStop(ctx, cam, physicalEndS + 158, -3.6, timeMs)
-    );
-
-    // Signal d'aiguillage vers le Dépôt d'Orly + Halle & heurtoir du Dépôt T9 d'Orly
-    if (engine.orlyDepotSignal) {
-      const ds = engine.orlyDepotSignal;
-      const depSigX = engine.direction === 'SOUTHBOUND' ? 2.05 : -5.65;
-      const depSigFace: 1 | -1 = engine.direction === 'SOUTHBOUND' ? -1 : 1;
-      pushIfVisible(ds.s, depSigX, () =>
-        this.drawOrlyDepotSignal(ctx, cam, ds, depSigX, depSigFace)
-      );
-      const depotHallAnchorS =
-        engine.direction === 'SOUTHBOUND' ? routeLengthM + 442 : originS - 492;
-      const depotHallAnchorX = engine.direction === 'SOUTHBOUND' ? 4.0 : -7.6;
-      const pHall = cam.projectRaw(depotHallAnchorX, 0, depotHallAnchorS);
-      if (pHall.rz > -140 && pHall.rz < maxDrawDist + 140) {
-        items.push({
-          dist: pHall.rz + 20,
-          draw: () => this.drawOrlyDepotYard(ctx, cam, engine, timeMs, tod.daylight),
-        });
+    if (!isT14Line) {
+      // Signal d'aiguillage terminus (50m avant le quai d'arrivée)
+      if (engine.terminusSwitch) {
+        const ts = engine.terminusSwitch;
+        pushIfVisible(ts.s, 2.25, () =>
+          this.drawTerminusSwitchSignal(ctx, cam, ts, 2.25, -1)
+        );
       }
-      pushIfVisible(ds.depotEndS, depotHallAnchorX, () =>
-        this.drawBufferStop(ctx, cam, ds.depotEndS, depotHallAnchorX, timeMs)
+
+      // Signal d'aiguillage terminus origine (Voie 2, pour rames descendantes)
+      if (engine.originSwitch) {
+        const os = engine.originSwitch;
+        pushIfVisible(os.s, -5.85, () =>
+          this.drawTerminusSwitchSignal(ctx, cam, os, -5.85, 1)
+        );
+      }
+
+      // Signal 1 d'entrée du tiroir terminus (uniquement au terminus physique final, jamais sur un TP intermédiaire)
+      const termTiroirEntryAspect = engine.getTerminusTiroirEntryAspect(physicalEndS, 'PLAYER');
+      pushIfVisible(physicalEndS + 11, 1.65, () =>
+        this.drawTiroirEntrySignal(ctx, cam, physicalEndS + 11, termTiroirEntryAspect, 1.65, -1)
+      );
+
+      // Signal 1 d'entrée du tiroir origine (Voie 2 arrivée -> zone d'aiguillage des 2 tiroirs parallèles)
+      const originTiroirEntryAspect = engine.getOriginTiroirEntryAspect('PLAYER');
+      pushIfVisible(originS - 57, -5.25, () =>
+        this.drawTiroirEntrySignal(ctx, cam, originS - 57, originTiroirEntryAspect, -5.25, 1)
+      );
+
+      // Signaux 2 & 3 de manœuvre de sortie des 2 tiroirs parallèles (terminus aval physique)
+      const excludeSelfTermShunt =
+        tram.s >= physicalEndS - 50 &&
+        (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
+          ? 'PLAYER'
+          : undefined;
+      const termB1SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 1, excludeSelfTermShunt);
+      const termB2SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 2, excludeSelfTermShunt);
+      pushIfVisible(physicalEndS + 90, 1.55, () =>
+        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1')
+      );
+      pushIfVisible(physicalEndS + 90, -5.15, () =>
+        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2')
+      );
+
+      // Signaux 2 & 3 de manœuvre de sortie des 2 tiroirs parallèles (terminus origine)
+      const excludeSelfOriginShunt =
+        tram.s <= originS + 75 &&
+        (tram.terminusPhase === 'IN_TIROIR' || tram.terminusPhase === 'SHUNT_TO_DEPARTURE')
+          ? 'PLAYER'
+          : undefined;
+      const originB1SignalOpen = engine.isOriginTiroirBranchExitOpen(1, excludeSelfOriginShunt);
+      const originB2SignalOpen = engine.isOriginTiroirBranchExitOpen(2, excludeSelfOriginShunt);
+      pushIfVisible(originS - 144, -5.15, () =>
+        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1')
+      );
+      pushIfVisible(originS - 144, 1.55, () =>
+        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2')
+      );
+
+      // Heurtoirs de fin de voie au bout des tiroirs parallèles
+      if (engine.direction === 'SOUTHBOUND') {
+        pushIfVisible(originS - 210, -3.6, () =>
+          this.drawBufferStop(ctx, cam, originS - 210, -3.6, timeMs)
+        );
+      }
+      pushIfVisible(originS - 210, 0, () =>
+        this.drawBufferStop(ctx, cam, originS - 210, 0, timeMs)
+      );
+      pushIfVisible(physicalEndS + 158, -3.6, () =>
+        this.drawBufferStop(ctx, cam, physicalEndS + 158, -3.6, timeMs)
+      );
+
+      // Signal d'aiguillage vers le Dépôt d'Orly + Halle & heurtoir du Dépôt T9 d'Orly
+      if (engine.orlyDepotSignal) {
+        const ds = engine.orlyDepotSignal;
+        const depSigX = engine.direction === 'SOUTHBOUND' ? 2.05 : -5.65;
+        const depSigFace: 1 | -1 = engine.direction === 'SOUTHBOUND' ? -1 : 1;
+        pushIfVisible(ds.s, depSigX, () =>
+          this.drawOrlyDepotSignal(ctx, cam, ds, depSigX, depSigFace)
+        );
+        const depotHallAnchorS =
+          engine.direction === 'SOUTHBOUND' ? routeLengthM + 442 : originS - 492;
+        const depotHallAnchorX = engine.direction === 'SOUTHBOUND' ? 4.0 : -7.6;
+        const pHall = cam.projectRaw(depotHallAnchorX, 0, depotHallAnchorS);
+        if (pHall.rz > -140 && pHall.rz < maxDrawDist + 140) {
+          items.push({
+            dist: pHall.rz + 20,
+            draw: () => this.drawOrlyDepotYard(ctx, cam, engine, timeMs, tod.daylight),
+          });
+        }
+        pushIfVisible(ds.depotEndS, depotHallAnchorX, () =>
+          this.drawBufferStop(ctx, cam, ds.depotEndS, depotHallAnchorX, timeMs)
+        );
+      }
+    } else {
+      // Heurtoirs physiques aux deux extrémités de la voie unique T14 (Esbly -60m et Crécy 9924m)
+      pushIfVisible(originS - 60, 0, () =>
+        this.drawBufferStop(ctx, cam, originS - 60, 0, timeMs)
+      );
+      pushIfVisible(physicalEndS + 24, 0, () =>
+        this.drawBufferStop(ctx, cam, physicalEndS + 24, 0, timeMs)
       );
     }
 
-    // Signaux R17 + SAC, Carrefours routiers & Croisement T3a Porte de Choisy (chaque acteur & feu trié à sa position réelle)
+    // Signaux R17 + SAC, Passages à niveau PN (tri 3D individuel des deux mâts), Carrefours & Croisement T3a
     for (const ix of intersections) {
       const pCenter = cam.projectRaw(0, 0, ix.s);
       if (pCenter.rz < -36 || pCenter.rz > maxDrawDist + 30) continue;
-      if (engine.lineId === 'T14' && ix.isLevelCrossing) {
-        items.push({
-          dist: pCenter.rz,
-          draw: () => drawT14LevelCrossing3D(ctx, cam, ix, timeMs),
-        });
-        continue;
+      if (isT14Line && ix.isLevelCrossing) {
+        const pNeg = cam.projectRaw(-4.55, 0, ix.s - 4.75);
+        if (pNeg.rz >= -36 && pNeg.rz <= maxDrawDist + 35) {
+          items.push({
+            dist: pNeg.rz,
+            draw: () => drawT14LevelCrossing3D(ctx, cam, ix, timeMs, 'NEG_S'),
+          });
+        }
+        const pPos = cam.projectRaw(4.55, 0, ix.s + 4.75);
+        if (pPos.rz >= -36 && pPos.rz <= maxDrawDist + 35) {
+          items.push({
+            dist: pPos.rz,
+            draw: () => drawT14LevelCrossing3D(ctx, cam, ix, timeMs, 'POS_S'),
+          });
+        }
       }
       const isEmerg = engine.emergencyVehicleIxId === ix.id;
       const isBlocking = engine.blockingCarIxId === ix.id;
@@ -4502,31 +4654,47 @@ export class CabViewRenderer {
 
     const tex =
       sign.kind === 'GONG'
-        ? this.getWorldSignTexture('SIGN:GONG', 128, 128, (c, w, h) => {
-            c.fillStyle = '#FACC15';
-            c.fillRect(0, 0, w, h);
-            c.strokeStyle = '#0F172A';
-            c.lineWidth = 10;
-            c.strokeRect(5, 5, w - 10, h - 10);
-            c.fillStyle = '#0F172A';
-            c.font = '900 76px "JetBrains Mono", monospace';
-            c.textAlign = 'center';
-            c.textBaseline = 'middle';
-            c.fillText('G', w * 0.5, h * 0.52);
-          })
-        : sign.kind === 'STOP_45M'
-          ? this.getWorldSignTexture('SIGN:45M', 160, 120, (c, w, h) => {
+        ? sign.label === 'S'
+          ? this.getWorldSignTexture('SIGN:S', 128, 128, (c, w, h) => {
               c.fillStyle = '#0F172A';
               c.fillRect(0, 0, w, h);
-              c.strokeStyle = '#38BDF8';
-              c.lineWidth = 9;
-              c.strokeRect(4, 4, w - 8, h - 8);
-              c.fillStyle = '#F8FAFC';
-              c.font = '800 54px "JetBrains Mono", monospace';
+              c.strokeStyle = '#F8FAFC';
+              c.lineWidth = 10;
+              c.strokeRect(5, 5, w - 10, h - 10);
+              c.fillStyle = '#FFFFFF';
+              c.font = '900 80px "JetBrains Mono", monospace';
               c.textAlign = 'center';
               c.textBaseline = 'middle';
-              c.fillText('45m', w * 0.5, h * 0.52);
+              c.fillText('S', w * 0.5, h * 0.54);
             })
+          : this.getWorldSignTexture('SIGN:GONG', 128, 128, (c, w, h) => {
+              c.fillStyle = '#FACC15';
+              c.fillRect(0, 0, w, h);
+              c.strokeStyle = '#0F172A';
+              c.lineWidth = 10;
+              c.strokeRect(5, 5, w - 10, h - 10);
+              c.fillStyle = '#0F172A';
+              c.font = '900 76px "JetBrains Mono", monospace';
+              c.textAlign = 'center';
+              c.textBaseline = 'middle';
+              c.fillText('G', w * 0.5, h * 0.52);
+            })
+        : sign.kind === 'STOP_45M'
+          ? (() => {
+              const stopText = sign.label ?? '45m';
+              return this.getWorldSignTexture(`SIGN:${stopText}`, 160, 120, (c, w, h) => {
+                c.fillStyle = '#0F172A';
+                c.fillRect(0, 0, w, h);
+                c.strokeStyle = '#38BDF8';
+                c.lineWidth = 9;
+                c.strokeRect(4, 4, w - 8, h - 8);
+                c.fillStyle = '#F8FAFC';
+                c.font = '800 54px "JetBrains Mono", monospace';
+                c.textAlign = 'center';
+                c.textBaseline = 'middle';
+                c.fillText(stopText, w * 0.5, h * 0.52);
+              });
+            })()
           : sign.kind === 'TIROIR_STOP'
             ? this.getWorldSignTexture('SIGN:TIROIR', 192, 108, (c, w, h) => {
                 c.fillStyle = '#0F172A';
@@ -4720,29 +4888,30 @@ export class CabViewRenderer {
       );
     });
 
-    const signS = isActivePlayerPlatform ? sEnd - 4 : sStart + 4;
     const signX = (xTrackEdge + xOuterEdge) * 0.5;
-    addItem(signS, signX, 2.3, () => {
-      this.drawClippedLine(
-        ctx,
-        cam,
-        cam.projectRaw(signX, 0.38, signS),
-        cam.projectRaw(signX, 2.45, signS),
-        '#475569',
-        2
-      );
-      this.drawTexturedQuadVertical(
-        ctx,
-        cam,
-        this.getStationBannerTexture(st.name, destinationLabel),
-        signX,
-        signS - 1.45,
-        signS + 1.45,
-        2.08,
-        2.72,
-        2
-      );
-    });
+    for (const signS of [sStart + 9, sEnd - 9]) {
+      addItem(signS, signX, 2.3, () => {
+        this.drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(signX, 0.38, signS),
+          cam.projectRaw(signX, 2.45, signS),
+          '#475569',
+          2
+        );
+        this.drawTexturedQuadVertical(
+          ctx,
+          cam,
+          this.getStationBannerTexture(st.name, destinationLabel),
+          signX,
+          signS - 1.45,
+          signS + 1.45,
+          2.08,
+          2.72,
+          2
+        );
+      });
+    }
 
     const passengerCount = this.getVisiblePlatformPassengerCount(
       st,
@@ -6784,11 +6953,11 @@ export class CabViewRenderer {
       const isCabB = tram.activeCab === 'B';
       const atPlat = stations.find(
         (st) =>
-          Math.abs((isCabB ? st.s - 45 : st.s) - tram.s) <= 10.5 &&
+          Math.abs((isCabB ? st.s - tram.lengthM : st.s) - tram.s) <= 10.5 &&
           Math.abs(tram.speedKmh) < 2.2
       );
       const nextStObj = stations[nextStationIndex];
-      const nextTargetS = nextStObj ? (isCabB ? nextStObj.s - 45 : nextStObj.s) : tram.s;
+      const nextTargetS = nextStObj ? (isCabB ? nextStObj.s - tram.lengthM : nextStObj.s) : tram.s;
       const distToNextM = Math.abs(nextTargetS - tram.s);
       const upcomingStops: string[] = [];
       if (isCabB) {
@@ -6861,9 +7030,7 @@ export class CabViewRenderer {
       tram.activeCab === 'A'
         ? tram.doorRightOpenings
         : [...tram.doorLeftOpenings].reverse();
-    const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5].map(
-      (distance) => (distance * tram.lengthM) / 45
-    );
+    const doorCentersFromCabB = engine.getDoorCentersFromCabB();
 
     const playerDestInfo = engine.getPlayerDestinationInfo();
     const canonDest = playerDestInfo.label;
@@ -7238,7 +7405,7 @@ export class CabViewRenderer {
                         ctx.font = `700 ${Math.round(bh * 0.52)}px "Outfit", sans-serif`;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'middle';
-                        ctx.fillText(`DÉGAGER P${6 - (tram.blockedDoorIndex ?? 0)}`, pFoot.x, pHead.y - bh * 0.5 - 4, bw - 6);
+                        ctx.fillText(`DÉGAGER P${tram.doorLeftOpenings.length - (tram.blockedDoorIndex ?? 0)}`, pFoot.x, pHead.y - bh * 0.5 - 4, bw - 6);
                       }
                     }
                   } else if (tram.doorManualPhase === 'KEY_ISOLATE') {
@@ -7259,7 +7426,7 @@ export class CabViewRenderer {
                         ctx.font = `800 ${Math.round(bh * 0.44)}px "Outfit", sans-serif`;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'middle';
-                        ctx.fillText(`CARRÉ PORTE P${6 - (tram.blockedDoorIndex ?? 0)}`, pKey.x, pKey.y, bw - 6);
+                        ctx.fillText(`CARRÉ PORTE P${tram.doorLeftOpenings.length - (tram.blockedDoorIndex ?? 0)}`, pKey.x, pKey.y, bw - 6);
                       }
                     }
                   }
@@ -10650,45 +10817,107 @@ export class CabViewRenderer {
         );
       }
     } else if (ix.kind === 'INTERSECTION') {
-      // Tablier routier propre uniquement sur le gabarit tramway [-5.8, +2.2] à y=0.036 (au-dessus du gazon, sous les rails y=0.055)
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(-5.8, 0.036, sFar),
-          cam.projectRaw(2.2, 0.036, sFar),
-          cam.projectRaw(2.2, 0.036, sNear),
-          cam.projectRaw(-5.8, 0.036, sNear),
-        ],
-        '#2C333D'
-      );
-      // Passages piétons latéraux et ligne de cédez-le-passage routier de part et d'autre des voies
-      for (const sBand of [sNear + 0.9, sFar - 0.9]) {
-        for (let xStripe = -13.5; xStripe <= -6.8; xStripe += 1.55) {
-          this.drawClippedQuad(
+      if (ix.isLevelCrossing) {
+        // Chaussée routière départementale continue (-48m .. +48m) sous les voitures et barrières PN
+        this.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(-48, 0.033, sFar),
+            cam.projectRaw(48, 0.033, sFar),
+            cam.projectRaw(48, 0.033, sNear),
+            cam.projectRaw(-48, 0.033, sNear),
+          ],
+          '#2E3744'
+        );
+        // Lignes axiales routières discontinues de part et d'autre du passage à niveau
+        for (const [rx0, rx1] of [
+          [-44, -36],
+          [-30, -22],
+          [-16, -8.5],
+          [8.5, 16],
+          [22, 30],
+          [36, 44],
+        ] as const) {
+          this.drawClippedLine(
             ctx,
             cam,
-            [
-              cam.projectRaw(xStripe, 0.024, sBand + 0.6),
-              cam.projectRaw(xStripe + 0.72, 0.024, sBand + 0.6),
-              cam.projectRaw(xStripe + 0.72, 0.024, sBand - 0.6),
-              cam.projectRaw(xStripe, 0.024, sBand - 0.6),
-            ],
-            'rgba(226, 232, 240, 0.45)'
+            cam.projectRaw(rx0, 0.037, ix.s),
+            cam.projectRaw(rx1, 0.037, ix.s),
+            'rgba(226, 232, 240, 0.52)',
+            1.6
           );
         }
-        for (let xStripe = 3.0; xStripe <= 13.0; xStripe += 1.55) {
-          this.drawClippedQuad(
-            ctx,
-            cam,
-            [
-              cam.projectRaw(xStripe, 0.024, sBand + 0.6),
-              cam.projectRaw(xStripe + 0.72, 0.024, sBand + 0.6),
-              cam.projectRaw(xStripe + 0.72, 0.024, sBand - 0.6),
-              cam.projectRaw(xStripe, 0.024, sBand - 0.6),
-            ],
-            'rgba(226, 232, 240, 0.45)'
-          );
+        // Platelage caoutchouc/bois entre les rails de la voie unique (-1.05m .. +1.05m)
+        this.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(-1.05, 0.039, sFar),
+            cam.projectRaw(1.05, 0.039, sFar),
+            cam.projectRaw(1.05, 0.039, sNear),
+            cam.projectRaw(-1.05, 0.039, sNear),
+          ],
+          '#1E293B'
+        );
+        // Lignes blanches d'arrêt automobilistes avant les barrières SAL-2 (à -6.8m et +6.8m)
+        this.drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(-6.8, 0.041, sNear + 0.35),
+          cam.projectRaw(-6.8, 0.041, sFar - 0.35),
+          '#FFFFFF',
+          2.6
+        );
+        this.drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(6.8, 0.041, sNear + 0.35),
+          cam.projectRaw(6.8, 0.041, sFar - 0.35),
+          '#FFFFFF',
+          2.6
+        );
+      } else {
+        // Tablier routier propre uniquement sur le gabarit tramway [-5.8, +2.2] à y=0.036 (au-dessus du gazon, sous les rails y=0.055)
+        this.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(-5.8, 0.036, sFar),
+            cam.projectRaw(2.2, 0.036, sFar),
+            cam.projectRaw(2.2, 0.036, sNear),
+            cam.projectRaw(-5.8, 0.036, sNear),
+          ],
+          '#2C333D'
+        );
+        // Passages piétons latéraux et ligne de cédez-le-passage routier de part et d'autre des voies
+        for (const sBand of [sNear + 0.9, sFar - 0.9]) {
+          for (let xStripe = -13.5; xStripe <= -6.8; xStripe += 1.55) {
+            this.drawClippedQuad(
+              ctx,
+              cam,
+              [
+                cam.projectRaw(xStripe, 0.024, sBand + 0.6),
+                cam.projectRaw(xStripe + 0.72, 0.024, sBand + 0.6),
+                cam.projectRaw(xStripe + 0.72, 0.024, sBand - 0.6),
+                cam.projectRaw(xStripe, 0.024, sBand - 0.6),
+              ],
+              'rgba(226, 232, 240, 0.45)'
+            );
+          }
+          for (let xStripe = 3.0; xStripe <= 13.0; xStripe += 1.55) {
+            this.drawClippedQuad(
+              ctx,
+              cam,
+              [
+                cam.projectRaw(xStripe, 0.024, sBand + 0.6),
+                cam.projectRaw(xStripe + 0.72, 0.024, sBand + 0.6),
+                cam.projectRaw(xStripe + 0.72, 0.024, sBand - 0.6),
+                cam.projectRaw(xStripe, 0.024, sBand - 0.6),
+              ],
+              'rgba(226, 232, 240, 0.45)'
+            );
+          }
         }
       }
     } else if (ix.kind === 'PEDESTRIAN') {
@@ -11383,13 +11612,19 @@ export class CabViewRenderer {
         });
       }
     } else {
-      pushIxItem(sSignal, -4.8, 2.0, () => drawRoadOrPedPost(-4.8, sSignal, -1));
-      pushIxItem(sSignalRev, 2.65, 2.0, () => drawRoadOrPedPost(2.65, sSignalRev, 1));
+      if (!ix.isLevelCrossing) {
+        pushIxItem(sSignal, -4.8, 2.0, () => drawRoadOrPedPost(-4.8, sSignal, -1));
+        pushIxItem(sSignalRev, 2.65, 2.0, () => drawRoadOrPedPost(2.65, sSignalRev, 1));
+      }
     }
 
-    pushIxItem(sSignalRev, -5.85, 2.5, () =>
+    const isSingle = this.lastEngine?.isSingleTrack ?? false;
+    const revMastX = isSingle ? -2.25 : -5.85;
+    const fwdMastX = 2.25;
+
+    pushIxItem(sSignalRev, revMastX, 2.5, () =>
       drawR17SacMast(
-        -5.85,
+        revMastX,
         sSignalRev,
         1,
         ix.r17Rev ?? ix.r17,
@@ -11398,8 +11633,8 @@ export class CabViewRenderer {
         '↓'
       )
     );
-    pushIxItem(sSignal, 2.25, 2.5, () =>
-      drawR17SacMast(2.25, sSignal, -1, ix.r17, ix.sacDiamond, ix.sacExclamation, '↑')
+    pushIxItem(sSignal, fwdMastX, 2.5, () =>
+      drawR17SacMast(fwdMastX, sSignal, -1, ix.r17, ix.sacDiamond, ix.sacExclamation, '↑')
     );
   }
 
@@ -12043,30 +12278,35 @@ export class CabViewRenderer {
     ctx.fillStyle = '#334155';
     ctx.fillRect(width * 0.958, height * 0.15, width * 0.024, height * 0.065);
 
-    // Discret badge cabine active en haut à gauche du pare-brise
+    // Discret badge cabine active en haut à gauche du pare-brise (stylisé Citadis Dualis sur T14)
     const isT14 = this.lastEngine?.lineId === 'T14';
     ctx.fillStyle = damaged
       ? 'rgba(127, 29, 29, 0.86)'
       : powered
         ? isT14
-          ? 'rgba(11, 36, 71, 0.82)'
+          ? 'rgba(10, 26, 46, 0.88)'
           : 'rgba(15, 23, 42, 0.65)'
         : 'rgba(127, 29, 29, 0.78)';
     ctx.beginPath();
-    ctx.roundRect(width * 0.048, 10, isT14 ? 116 : 92, 22, 5);
+    ctx.roundRect(width * 0.048, 10, isT14 ? 148 : 92, 22, 5);
     ctx.fill();
+    if (isT14) {
+      ctx.strokeStyle = damaged ? '#F87171' : '#00A88F';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
     ctx.fillStyle = damaged ? '#FECACA' : powered ? (isT14 ? '#2DD4BF' : '#93C5FD') : '#FCA5A5';
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const lineTag = isT14 ? 'T14' : 'T9';
+    const lineTag = isT14 ? 'T14 DUALIS' : 'T9';
     ctx.fillText(
       damaged
         ? `${lineTag} · CAB ${activeCab} · CHOC`
         : powered
           ? `${lineTag} · CABINE ${activeCab}`
           : `${lineTag} · CAB ${activeCab} · OFF`,
-      width * 0.048 + (isT14 ? 58 : 46),
+      width * 0.048 + (isT14 ? 74 : 46),
       21
     );
 

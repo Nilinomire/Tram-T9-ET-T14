@@ -7,6 +7,7 @@ interface ManipulatorControlProps {
   onSetCommand: (cmd: number) => void;
   onEmergencyBrake: () => void;
   onReleaseEmergency: () => void;
+  isDualis?: boolean;
 }
 
 export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(({
@@ -15,6 +16,7 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
   onSetCommand,
   onEmergencyBrake,
   onReleaseEmergency,
+  isDualis = false,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -100,11 +102,21 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
   const pctVal = Math.round(throttleCommand * 100);
 
   return (
-    <div className="cockpit-touch flex items-stretch gap-3 rounded-xl border border-slate-800 bg-[#0D151E] p-2.5">
+    <div
+      className={`cockpit-touch flex items-stretch gap-3 rounded-xl border p-2.5 ${
+        isDualis
+          ? 'border-[#00A88F]/35 bg-[#0A1724]'
+          : 'border-slate-800 bg-[#0D151E]'
+      }`}
+    >
       {/* Grand Manipulateur Traction / Freinage Fluide et Continu */}
       <div className="flex flex-col items-center gap-1">
-        <span className="text-[10px] font-bold tracking-wide text-emerald-400">
-          TRACTION +
+        <span
+          className={`text-[10px] font-bold tracking-wide ${
+            isDualis ? 'text-teal-300' : 'text-emerald-400'
+          }`}
+        >
+          {isDualis ? 'TRACTION / V' : 'TRACTION +'}
         </span>
         <div
           ref={trackRef}
@@ -112,7 +124,11 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="relative h-[138px] w-20 cursor-ns-resize touch-none rounded-xl border border-slate-700 bg-[#080D13] sm:h-[152px] sm:w-24"
+          className={`relative h-[138px] w-20 cursor-ns-resize touch-none rounded-xl border sm:h-[152px] sm:w-24 ${
+            isDualis
+              ? 'border-[#164E52] bg-[#060E14]'
+              : 'border-slate-700 bg-[#080D13]'
+          }`}
           role="slider"
           aria-label="Manipulateur fluide traction et freinage"
           aria-valuemin={-100}
@@ -120,12 +136,20 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           aria-valuenow={pctVal}
         >
           {/* Ligne centrale neutre */}
-          <div className="absolute inset-x-1.5 top-1/2 h-[2px] -translate-y-1/2 bg-slate-500/70" />
+          <div
+            className={`absolute inset-x-1.5 top-1/2 h-[2px] -translate-y-1/2 ${
+              isDualis ? 'bg-teal-400/60' : 'bg-slate-500/70'
+            }`}
+          />
 
           {/* Remplissage Traction progressif */}
           {throttleCommand > 0 && (
             <div
-              className="absolute inset-x-2.5 rounded-t-md bg-emerald-500/40 shadow-[0_0_10px_rgba(16,185,129,0.35)] transition-[top,bottom] duration-75 ease-out"
+              className={`absolute inset-x-2.5 rounded-t-md transition-[top,bottom] duration-75 ease-out ${
+                isDualis
+                  ? 'bg-[#00A88F]/45 shadow-[0_0_10px_rgba(0,168,143,0.4)]'
+                  : 'bg-emerald-500/40 shadow-[0_0_10px_rgba(16,185,129,0.35)]'
+              }`}
               style={{
                 top: `${pctFromTop}%`,
                 bottom: '50%',
@@ -157,9 +181,13 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           <div
             className={`pointer-events-none absolute left-1 right-1 flex h-8 -translate-y-1/2 items-center justify-center rounded-lg border-2 text-xs font-bold shadow-md transition-[top,background-color,border-color] duration-75 ease-out ${
               isEmergencyBrake
-                ? 'border-red-400 bg-red-600 text-white'
+                ? isDualis
+                  ? 'border-rose-300 bg-[#C8102E] text-white'
+                  : 'border-red-400 bg-red-600 text-white'
                 : throttleCommand > 0.03
-                  ? 'border-emerald-300 bg-emerald-600 text-white'
+                  ? isDualis
+                    ? 'border-teal-200 bg-[#00A88F] text-slate-950'
+                    : 'border-emerald-300 bg-emerald-600 text-white'
                   : throttleCommand < -0.03
                     ? 'border-amber-300 bg-amber-600 text-slate-950'
                     : 'border-slate-300 bg-slate-200 text-slate-950'
@@ -172,7 +200,7 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           </div>
         </div>
         <span className="text-[10px] font-bold tracking-wide text-amber-400">
-          FREIN −
+          {isDualis ? 'FREIN' : 'FREIN −'}
         </span>
       </div>
 
@@ -185,7 +213,11 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           onPointerLeave={stopRamp}
           onPointerCancel={stopRamp}
           aria-label="Augmenter la traction progressivement"
-          className="flex min-h-[48px] min-w-[56px] items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 transition active:scale-95 hover:bg-emerald-500/25"
+          className={`flex min-h-[48px] min-w-[56px] items-center justify-center rounded-xl border transition active:scale-95 ${
+            isDualis
+              ? 'border-teal-500/45 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25'
+              : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+          }`}
         >
           <ChevronUp className="h-6 w-6" />
         </button>
@@ -227,7 +259,11 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           <button
             type="button"
             onClick={onEmergencyBrake}
-            className="flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-red-400/70 bg-red-600 px-2 text-center text-xs font-bold text-white shadow-lg transition hover:bg-red-500 active:scale-95 sm:min-h-[152px]"
+            className={`flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 text-center text-xs font-bold text-white shadow-lg transition active:scale-95 sm:min-h-[152px] ${
+              isDualis
+                ? 'border-rose-300/80 bg-[#C8102E] hover:bg-rose-600'
+                : 'border-red-400/70 bg-red-600 hover:bg-red-500'
+            }`}
           >
             <OctagonAlert className="h-7 w-7" />
             <span>ARRÊT</span>

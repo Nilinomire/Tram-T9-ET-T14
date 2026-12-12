@@ -301,17 +301,19 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           const autoSide: 'LEFT' | 'RIGHT' =
             engine.tram.openSide === 'LEFT' || engine.tram.openSide === 'RIGHT'
               ? engine.tram.openSide
-              : (atSt
-              ? atSt.id === activeTerm.id && engine.tram.onDepartureTrack
-                ? engine.tram.activeCab === 'A'
-                  ? 'LEFT'
-                  : 'RIGHT'
-                : engine.tram.activeCab === 'A'
-                  ? atSt.platformSide
-                  : 'RIGHT'
-              : engine.tram.activeCab === 'A'
-                ? (nextSt?.platformSide ?? 'RIGHT')
-                : 'RIGHT');
+              : engine.isSingleTrack
+                ? (engine.tram.activeCab === 'A' ? 'RIGHT' : 'LEFT')
+                : (atSt
+                  ? atSt.id === activeTerm.id && engine.tram.onDepartureTrack
+                    ? engine.tram.activeCab === 'A'
+                      ? 'LEFT'
+                      : 'RIGHT'
+                    : engine.tram.activeCab === 'A'
+                      ? atSt.platformSide
+                      : 'RIGHT'
+                  : engine.tram.activeCab === 'A'
+                    ? (nextSt?.platformSide ?? 'RIGHT')
+                    : 'RIGHT');
           const override = mirrorSideOverrideRef.current;
           const side: 'LEFT' | 'RIGHT' = override === 'AUTO' ? autoSide : override;
           try {
@@ -564,6 +566,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     orlyDepotSignal,
     toast,
   } = snapshot;
+  const isT14 = snapshot.lineId === 'T14';
   const isWalking = tram.controlMode === 'WALKING';
   const currentSeg = getSceneryAt(engine.segments, tram.s);
   const nextStation = stations[nextStationIndex];
@@ -615,15 +618,19 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         )
       : 0;
   const expectedPlatformSide = atPlatformStation
-    ? terminusStation &&
-      atPlatformStation.id === terminusStation.id &&
-      tram.onDepartureTrack
+    ? snapshot.isSingleTrack
       ? tram.activeCab === 'A'
-        ? 'LEFT'
-        : 'RIGHT'
-      : tram.activeCab === 'A'
-        ? atPlatformStation.platformSide
-        : 'RIGHT'
+        ? 'RIGHT'
+        : 'LEFT'
+      : terminusStation &&
+          atPlatformStation.id === terminusStation.id &&
+          tram.onDepartureTrack
+        ? tram.activeCab === 'A'
+          ? 'LEFT'
+          : 'RIGHT'
+        : tram.activeCab === 'A'
+          ? atPlatformStation.platformSide
+          : 'RIGHT'
     : null;
   // Signe demandé : -1 = 1 min de retard (rouge), 0 = dans les temps (blanc), +1 = 1 min d'avance (vert)
   const rawApproxMin = Math.round(-delaySeconds / 60);
@@ -937,7 +944,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                       ? tram.openSide
                       : null) ??
                       expectedPlatformSide ??
-                      (tram.activeCab === 'A' ? (nextStation?.platformSide ?? 'RIGHT') : 'RIGHT'))
+                      (snapshot.isSingleTrack
+                        ? tram.activeCab === 'A'
+                          ? 'RIGHT'
+                          : 'LEFT'
+                        : tram.activeCab === 'A'
+                          ? (nextStation?.platformSide ?? 'RIGHT')
+                          : 'RIGHT'))
                   : mirrorSideOverride;
               return !sideCamCollapsed ? (
                 <div className="absolute bottom-2 right-2 top-2 z-20 flex w-[34%] min-w-[205px] max-w-[355px] flex-col overflow-hidden rounded-xl border border-sky-400/55 bg-[#091018]/95 shadow-2xl">
@@ -991,7 +1004,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   </div>
 
                   <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-800 bg-[#0B131D] px-2 py-1 font-mono-tabular text-[9px]">
-                    {[5, 4, 3, 2, 1, 0].map((idx) => {
+                    {Array.from(
+                      { length: tram.doorLeftOpenings.length },
+                      (_, i) => tram.doorLeftOpenings.length - 1 - i
+                    ).map((idx) => {
                       const isLeftMirror = activeMirrorSide === 'LEFT';
                       const sideOpenings = isLeftMirror
                         ? tram.doorLeftOpenings
@@ -1033,7 +1049,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                                         : 'bg-slate-800 text-slate-400'
                           }`}
                         >
-                          P{6 - idx}
+                          P{tram.doorLeftOpenings.length - idx}
                         </span>
                       );
                     })}
@@ -1099,7 +1115,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   <LogOut className="h-4 w-4" />
                   <span>
                     {tram.doorManualFixNeeded
-                      ? `Sortir fermer porte P${6 - (tram.blockedDoorIndex ?? 2)}`
+                      ? `Sortir fermer porte P${tram.doorLeftOpenings.length - (tram.blockedDoorIndex ?? 1)}`
                       : 'Se lever (L)'}
                   </span>
                 </button>
@@ -1196,7 +1212,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       {/* Bottom Ergonomic Driver Desk (masqué en mode marche extérieure/intérieure) */}
       {!isWalking && (
       <footer
-        className={`shrink-0 border-t border-slate-800 bg-[#0F1722] px-2.5 py-2 transition-opacity ${
+        className={`shrink-0 border-t px-2.5 py-2 transition-opacity ${
+          isT14
+            ? 'border-[#00A88F]/45 bg-[#081320]'
+            : 'border-slate-800 bg-[#0F1722]'
+        } ${
           tram.powered ? 'opacity-100' : 'opacity-75'
         }`}
       >
@@ -1206,6 +1226,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             <ManipulatorControl
               throttleCommand={tram.throttleCommand}
               isEmergencyBrake={tram.isEmergencyBrake}
+              isDualis={isT14}
               onSetCommand={(cmd) => {
                 engine.setThrottleCommand(cmd);
                 setSnapshot(engine.getSnapshot());
@@ -1237,6 +1258,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 trackBrakesActive={tram.trackBrakesActive}
                 regenEnergyKwh={tram.regenEnergyKwh}
                 coasting={tram.coasting}
+                isDualis={isT14}
               />
             ) : (
               <DoorSynopticPanel
@@ -1257,11 +1279,18 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 platformSideHint={expectedPlatformSide}
                 blockedDoorIndex={tram.blockedDoorIndex}
                 blockedDoorSide={tram.blockedDoorSide}
+                isDualis={isT14}
               />
             )}
 
             {/* Afficheur compact : Prochaine station (+ distance m), Destination/TIV anticipé et Ponctualité (-1 / 0 / +1 min) */}
-            <div className="flex w-[162px] shrink-0 flex-col justify-between rounded-xl border border-slate-800 bg-[#0D151E] px-2.5 py-2">
+            <div
+              className={`flex w-[162px] shrink-0 flex-col justify-between rounded-xl border px-2.5 py-2 ${
+                isT14
+                  ? 'border-[#00A88F]/35 bg-[#0A1724]'
+                  : 'border-slate-800 bg-[#0D151E]'
+              }`}
+            >
               <div>
                 <div className="flex items-center justify-between gap-1 text-[10px] font-semibold text-slate-400">
                   <span>{atPlatformStation ? 'À QUAI' : 'PROCHAIN ARRÊT'}</span>
@@ -1373,7 +1402,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
           {/* Right Thumb Zone: À quai -> Gestion complète des portes ; En ligne -> grille 5x2 */}
           {isDockedAtPlatform ? (
-            <div className="grid w-[368px] shrink-0 grid-cols-6 gap-1.5 rounded-xl border border-slate-800 bg-[#0D151E] p-2">
+            <div
+              className={`grid w-[368px] shrink-0 grid-cols-6 gap-1.5 rounded-xl border p-2 ${
+                isT14
+                  ? 'border-[#00A88F]/35 bg-[#0A1724]'
+                  : 'border-slate-800 bg-[#0D151E]'
+              }`}
+            >
               {(() => {
                 const leftHasOpen = tram.doorLeftStates.some(
                   (s) => s === 'OPEN' || s === 'OPENING'
@@ -1603,7 +1638,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               </button>
             </div>
           ) : (
-          <div className="grid shrink-0 grid-cols-5 gap-1.5 rounded-xl border border-slate-800 bg-[#0D151E] p-2">
+          <div
+            className={`grid shrink-0 grid-cols-5 gap-1.5 rounded-xl border p-2 ${
+              isT14
+                ? 'border-[#00A88F]/35 bg-[#0A1724]'
+                : 'border-slate-800 bg-[#0D151E]'
+            }`}
+          >
             {/* Doors Left */}
             {(() => {
               const leftBlocked =
@@ -1709,7 +1750,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               className="flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/75 px-2 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700 active:scale-95"
             >
               <Volume2 className="h-4 w-4 text-red-300" />
-              <span>Klaxon</span>
+              <span>{isT14 ? 'Trompe' : 'Klaxon'}</span>
             </button>
 
             {/* Sanding */}

@@ -13,6 +13,7 @@ interface SpeedometerDialProps {
   trackBrakesActive?: boolean;
   regenEnergyKwh?: number;
   coasting?: boolean;
+  isDualis?: boolean;
 }
 
 export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
@@ -28,6 +29,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
   trackBrakesActive = false,
   regenEnergyKwh = 0,
   coasting = false,
+  isDualis = false,
 }) => {
   const [displaySpeed, setDisplaySpeed] = useState(speedKmh);
   const [displayTraction, setDisplayTraction] = useState(tractionForceKn);
@@ -95,7 +97,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
     };
   }, []);
 
-  const maxSpeed = 80;
+  const maxSpeed = isDualis ? 90 : 80;
   const clamped = Math.min(maxSpeed, Math.max(0, displaySpeed));
   // Arc from -220 deg to +40 deg (260 deg span)
   const startAngle = -220;
@@ -119,17 +121,32 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
     return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArc} 1 ${p2.x} ${p2.y}`;
   };
 
-  const ticks = [0, 10, 20, 30, 40, 50, 60, 70, 80];
+  const ticks = isDualis
+    ? [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]
+    : [0, 10, 20, 30, 40, 50, 60, 70, 80];
   const effortPct = Math.min(100, (Math.abs(displayTraction) / 110) * 100);
   const roundedTraction = Math.round(displayTraction);
 
   return (
-    <div className="flex w-[280px] sm:w-[292px] items-center justify-between gap-2.5 rounded-xl border border-slate-800 bg-[#0D151E] px-3 py-2">
+    <div
+      className={`flex w-[280px] sm:w-[292px] items-center justify-between gap-2.5 rounded-xl border px-3 py-2 ${
+        isDualis
+          ? 'border-[#00A88F]/35 bg-[#0A1724]'
+          : 'border-slate-800 bg-[#0D151E]'
+      }`}
+    >
       {/* Precision SVG Speedometer */}
       <div className="relative h-[126px] w-[126px] shrink-0 sm:h-[136px] sm:w-[136px]">
         <svg viewBox="0 0 140 140" className="h-full w-full">
           {/* Outer bezel */}
-          <circle cx="70" cy="70" r="64" fill="#090F16" stroke="#1E293B" strokeWidth="2" />
+          <circle
+            cx="70"
+            cy="70"
+            r="64"
+            fill={isDualis ? '#071118' : '#090F16'}
+            stroke={isDualis ? '#114B4F' : '#1E293B'}
+            strokeWidth="2"
+          />
 
           {/* Track arc */}
           <path
@@ -140,11 +157,11 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
             strokeLinecap="round"
           />
 
-          {/* Allowed Speed Arc (Blue) */}
+          {/* Allowed Speed Arc */}
           <path
             d={describeArc(70, 70, 52, startAngle, limitAngle)}
             fill="none"
-            stroke="rgba(0, 102, 204, 0.48)"
+            stroke={isDualis ? 'rgba(0, 168, 143, 0.45)' : 'rgba(0, 102, 204, 0.48)'}
             strokeWidth="6"
             strokeLinecap="round"
           />
@@ -154,7 +171,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
             <path
               d={describeArc(70, 70, 52, startAngle, needleAngle)}
               fill="none"
-              stroke={overspeed ? '#EF4444' : '#38BDF8'}
+              stroke={overspeed ? (isDualis ? '#E11D48' : '#EF4444') : isDualis ? '#2DD4BF' : '#38BDF8'}
               strokeWidth="6"
               strokeLinecap="round"
             />
@@ -164,7 +181,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
           <path
             d={describeArc(70, 70, 52, limitAngle, startAngle + spanAngle)}
             fill="none"
-            stroke="rgba(239, 68, 68, 0.45)"
+            stroke={isDualis ? 'rgba(200, 16, 46, 0.5)' : 'rgba(239, 68, 68, 0.45)'}
             strokeWidth="6"
             strokeLinecap="round"
           />
@@ -228,7 +245,13 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
                   y1={tail.y}
                   x2={tip.x}
                   y2={tip.y}
-                  stroke={overspeed ? 'rgba(239, 68, 68, 0.28)' : 'rgba(56, 189, 248, 0.28)'}
+                  stroke={
+                    overspeed
+                      ? 'rgba(239, 68, 68, 0.28)'
+                      : isDualis
+                        ? 'rgba(45, 212, 191, 0.28)'
+                        : 'rgba(56, 189, 248, 0.28)'
+                  }
                   strokeWidth="6"
                   strokeLinecap="round"
                 />
@@ -237,7 +260,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
                   y1={tail.y}
                   x2={tip.x}
                   y2={tip.y}
-                  stroke={overspeed ? '#EF4444' : '#38BDF8'}
+                  stroke={overspeed ? '#EF4444' : isDualis ? '#2DD4BF' : '#38BDF8'}
                   strokeWidth="2.8"
                   strokeLinecap="round"
                 />
@@ -264,7 +287,14 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
       <div className="flex min-w-[118px] flex-col justify-between gap-2">
         <div>
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Effort</span>
+            <span className="flex items-center gap-1">
+              <span>Effort</span>
+              {isDualis && (
+                <span className="rounded bg-[#00A88F]/20 px-1 py-0.5 font-mono-tabular text-[8px] font-bold text-teal-300">
+                  DUALIS
+                </span>
+              )}
+            </span>
             <span
               className={`font-mono-tabular font-semibold transition-colors duration-150 ${
                 roundedTraction > 0

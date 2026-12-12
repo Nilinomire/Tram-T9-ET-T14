@@ -414,6 +414,7 @@ export class TramSimulationEngine {
   private interruptionZoneMinS: number | null = null;
   private interruptionZoneMaxS: number | null = null;
   private playerScheduleShiftSec = 0;
+  private pnBellCooldown = 0;
 
   constructor() {
     this.tram = this.createInitialTramState(0);
@@ -445,7 +446,7 @@ export class TramSimulationEngine {
   private createInitialTramState(startS: number): TramState {
     return {
       s: startS,
-      lengthM: TRAM_LENGTH_M,
+      lengthM: this.getTramLengthM(),
       speedMs: 0,
       speedKmh: 0,
       accelMs2: 0,
@@ -765,6 +766,7 @@ export class TramSimulationEngine {
     this.interruptionZoneMinS = null;
     this.interruptionZoneMaxS = null;
     this.playerScheduleShiftSec = 0;
+    this.pnBellCooldown = 0;
     this.paceAssignedAtSec.clear();
     this.playerPaceSetAtSimSec = -999;
     this.playerPaceMode = 'NORMAL';
@@ -869,13 +871,15 @@ export class TramSimulationEngine {
 
     // Démarrage à quai portes ouvertes : le signal de sortie s'allume à la fermeture verrouillée des portes
     if (origin && origin.order < this.stations.length) {
+      const openSide = this.getPlatformSideForActiveCab(origin);
+      const doorCount = this.getDoorCount();
       this.tram.doorState = 'OPEN';
-      this.tram.openSide = origin.platformSide;
+      this.tram.openSide = openSide;
       this.tram.doorsLocked = false;
-      if (origin.platformSide === 'RIGHT') {
-        this.tram.doorRightOpenings = [1, 1, 1, 1, 1, 1];
+      if (openSide === 'RIGHT') {
+        this.tram.doorRightOpenings = Array(doorCount).fill(1);
       } else {
-        this.tram.doorLeftOpenings = [1, 1, 1, 1, 1, 1];
+        this.tram.doorLeftOpenings = Array(doorCount).fill(1);
       }
       this.tram.stationDwellProgress = 0.25;
       this.activeStopAlightLeft = startStationIdx === 0 ? 0 : Math.min(this.tram.passengerCount, 12);
@@ -1521,7 +1525,7 @@ export class TramSimulationEngine {
       const nextSt = this.stations[this.nextStationIndex];
       const nextSched = nextSt ? this.returnSchedule[nextSt.order - 1] : undefined;
       if (nextSt && nextSched) {
-        const targetS = nextSt.s - 45;
+        const targetS = nextSt.s - this.getTramLengthM();
         const distLeft = Math.max(0, this.tram.s - targetS);
         const estCruiseSpeed = Math.max(8.5, this.tram.speedMs);
         const estEta = this.telemetry.simTimeSec + distLeft / estCruiseSpeed;
@@ -2350,7 +2354,11 @@ export class TramSimulationEngine {
             ? this.tram.openSide
             : atPlat
               ? this.getPlatformSideForActiveCab(atPlat)
-              : nextSt?.platformSide ?? 'RIGHT';
+              : nextSt
+                ? this.getPlatformSideForActiveCab(nextSt)
+                : this.isSingleTrack && this.tram.activeCab === 'B'
+                  ? 'LEFT'
+                  : 'RIGHT';
         const doorSide = atPlat ? this.getPlatformSideForActiveCab(atPlat) : currentSide;
         const doorIdx = 2; // 6 - 2 = 4 (Porte n°4)
         this.tram.blockedDoorIndex = doorIdx;
@@ -2648,6 +2656,8 @@ export class TramSimulationEngine {
       atStation.id === this.playerShortTurnStationId;
 
     if (this.isSingleTrack) {
+      const termName = activeTermSt.name;
+      const origName = this.stations[0]?.name ?? 'Esbly';
       if (atStation.id === activeTermSt.id && this.tram.activeCab === 'A') {
         this.tram.terminusPhase = 'AT_DEPARTURE_PLATFORM';
         this.tram.onDepartureTrack = true;
@@ -2658,7 +2668,7 @@ export class TramSimulationEngine {
           this.applyCabSwitchGeometryAndSchedule('B', true);
         } else {
           this.pushToast(
-            `Terminus Crécy-la-Chapelle : retournement à quai. Éteignez la cabine (P) et passez en Cabine B pour repartir.`,
+            `Terminus ${termName} : retournement à quai. Éteignez la cabine (P) et passez en Cabine B pour repartir.`,
             'INFO'
           );
         }
@@ -2673,7 +2683,7 @@ export class TramSimulationEngine {
           this.applyCabSwitchGeometryAndSchedule('A', true);
         } else {
           this.pushToast(
-            `Terminus Esbly : retournement à quai. Éteignez la cabine (P) et passez en Cabine A pour repartir.`,
+            `Terminus ${origName} : retournement à quai. Éteignez la cabine (P) et passez en Cabine A pour repartir.`,
             'INFO'
           );
         }
@@ -2983,7 +2993,13 @@ export class TramSimulationEngine {
       side ??
       (this.tram.authorizedSide === 'LEFT' || this.tram.authorizedSide === 'RIGHT'
         ? this.tram.authorizedSide
-        : (platform?.platformSide ?? (this.tram.openSide === 'LEFT' ? 'LEFT' : 'RIGHT')));
+        : platform
+          ? this.getPlatformSideForActiveCab(platform)
+          : this.tram.openSide === 'LEFT'
+            ? 'LEFT'
+            : this.isSingleTrack && this.tram.activeCab === 'B'
+              ? 'LEFT'
+              : 'RIGHT');
     const sideStates = effSide === 'LEFT' ? this.tram.doorLeftStates : this.tram.doorRightStates;
     const isoArr = effSide === 'LEFT' ? this.tram.isolatedLeftDoors : this.tram.isolatedRightDoors;
     const busy = effSide === 'LEFT' ? this.doorLeftBusyTimers : this.doorRightBusyTimers;
@@ -3420,7 +3436,11 @@ export class TramSimulationEngine {
         this.pushToast('Portes verrouillées — signal de sortie libéré.', 'INFO');
         return;
       }
-      const expectedSide = platform ? this.getPlatformSideForActiveCab(platform) : 'RIGHT';
+      const expectedSide = platform
+        ? this.getPlatformSideForActiveCab(platform)
+        : this.isSingleTrack && this.tram.activeCab === 'B'
+          ? 'LEFT'
+          : 'RIGHT';
       const side = requestedSide ?? expectedSide;
       if (platform && side !== expectedSide && !fromAutopilot) {
         this.pushToast(
@@ -4176,7 +4196,8 @@ export class TramSimulationEngine {
     let cursor = baseDepSimSec;
     for (let i = termIdx - 1; i >= 0; i--) {
       const distM = Math.max(0, this.stations[i + 1].s - this.stations[i].s);
-      const travelSec = Math.round(distM / 8.2 + 12);
+      const speedMps = this.lineId === 'T14' ? 13.8 : 8.2;
+      const travelSec = Math.round(distM / speedMps + (this.lineId === 'T14' ? 18 : 12));
       cursor += travelSec;
       const arrivalSec = cursor;
       const dwell = i === 0 ? 0 : this.stations[i].dwellSeconds;
@@ -4297,13 +4318,14 @@ export class TramSimulationEngine {
         ? this.stationById.get(this.playerShortTurnStationId) ?? null
         : null;
       const activeTermForReset = this.getActiveTerminusStation();
+      const tramLen = this.getTramLengthM();
       const atAnyTerminus =
         this.tram.terminusPhase !== 'NONE' ||
         cabPos.cabAS >= activeTermForReset.s - 65 ||
         cabPos.cabBS <= 45 ||
         (personalTpStForReset !== null &&
           (Math.abs(cabPos.cabAS - personalTpStForReset.s) <= 85 ||
-            Math.abs(cabPos.cabBS - (personalTpStForReset.s - 45)) <= 45));
+            Math.abs(cabPos.cabBS - (personalTpStForReset.s - tramLen)) <= 45));
       if (atAnyTerminus) {
         this.resetIsolatedDoorsAtTerminus(true);
       }
@@ -4352,17 +4374,17 @@ export class TramSimulationEngine {
       const turningAtCabBTp =
         prevCab === 'B' &&
         personalTpSt !== null &&
-        Math.abs(cabPos.cabBS - (personalTpSt.s - 45)) <= 45;
+        Math.abs(cabPos.cabBS - (personalTpSt.s - tramLen)) <= 45;
 
       this.tram.activeCab = targetCab;
       if (targetCab === 'B') {
         this.tram.s = cabPos.cabBS;
-        this.tram.lateralX = cabPos.cabBX;
-        this.tram.tailLateralX = cabPos.cabAX;
+        this.tram.lateralX = this.isSingleTrack ? 0 : cabPos.cabBX;
+        this.tram.tailLateralX = this.isSingleTrack ? 0 : cabPos.cabAX;
       } else {
         this.tram.s = cabPos.cabAS;
-        this.tram.lateralX = cabPos.cabAX;
-        this.tram.tailLateralX = cabPos.cabBX;
+        this.tram.lateralX = this.isSingleTrack ? 0 : cabPos.cabAX;
+        this.tram.tailLateralX = this.isSingleTrack ? 0 : cabPos.cabBX;
       }
       this.prevTramS = this.tram.s;
 
@@ -4399,7 +4421,7 @@ export class TramSimulationEngine {
               : this.computePlayerReturnDepartureSec(this.tram.terminusPhase === 'IN_TIROIR');
           }
           this.initReturnSchedule(this.tram.returnDepartureSimSec);
-          if (this.tram.terminusPhase === 'IN_TIROIR') {
+          if (!this.isSingleTrack && this.tram.terminusPhase === 'IN_TIROIR') {
             this.tram.tiroirShuntOpen = this.isTerminusTiroirBranchExitOpen(
               turnTerm.s,
               this.tram.tiroirBranch ?? 1,
@@ -4409,16 +4431,17 @@ export class TramSimulationEngine {
               this.tram.terminusPhase = 'SHUNT_TO_DEPARTURE';
             }
           } else if (
+            this.isSingleTrack ||
             this.tram.onDepartureTrack ||
             this.tram.terminusPhase === 'AT_ARRIVAL_PLATFORM' ||
             this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM' ||
             this.tram.terminusPhase === 'NONE'
           ) {
-            this.tram.lateralX = -3.6;
-            this.tram.tailLateralX = -3.6;
+            this.tram.lateralX = this.isSingleTrack ? 0 : -3.6;
+            this.tram.tailLateralX = this.isSingleTrack ? 0 : -3.6;
             this.tram.onDepartureTrack = false;
             if (turningAtCabATp && personalTpSt) {
-              this.tram.s = personalTpSt.s - 45;
+              this.tram.s = personalTpSt.s - tramLen;
               this.prevTramS = this.tram.s;
             }
             const remPause = Math.max(
@@ -4438,7 +4461,7 @@ export class TramSimulationEngine {
         } else {
           let bestIdx = 0;
           for (let i = this.stations.length - 1; i >= 0; i--) {
-            if (this.stations[i].s - 45 <= this.tram.s + 15) {
+            if (this.stations[i].s - tramLen <= this.tram.s + 15) {
               bestIdx = i;
               break;
             }
@@ -4513,7 +4536,7 @@ export class TramSimulationEngine {
               'TRACK1_FROM_ORIGIN',
               0,
               this.getLineTerminusS(),
-              this.tram.s <= -50 ? 40 : 18
+              !this.isSingleTrack && this.tram.s <= -50 ? 40 : 18
             );
           }
           const remOrigin = Math.max(
@@ -4522,7 +4545,7 @@ export class TramSimulationEngine {
           );
           this.tram.departureCountdownSec = remOrigin;
           this.tram.departureAuthorized = remOrigin <= 0;
-          if (this.tram.s <= -50) {
+          if (!this.isSingleTrack && this.tram.s <= -50) {
             this.tram.onDepartureTrack = false;
             this.tram.tiroirShuntOpen = this.isOriginTiroirBranchExitOpen(
               this.tram.tiroirBranch ?? 1,
@@ -4982,18 +5005,21 @@ export class TramSimulationEngine {
       !this.tram.doorManualFixNeeded &&
       this.tram.speedKmh <= 0.8
     ) {
-      const doorCentersFromCabB = [8.5, 14.5, 20.0, 25.0, 30.5, 36.5];
+      const doorCentersFromCabB = this.getDoorCentersFromCabB();
+      const doorCount = this.getDoorCount();
       const platform = this.findPlatformAtTram();
       const prefSide: DoorSide | null =
         this.tram.authorizedSide === 'LEFT' || this.tram.authorizedSide === 'RIGHT'
           ? this.tram.authorizedSide
-          : (platform?.platformSide ?? null);
+          : platform
+            ? this.getPlatformSideForActiveCab(platform)
+            : null;
       let bestDoor: { dist: number; score: number; side: DoorSide; cabIdx: number } | null = null;
 
       for (let i = 0; i < doorCentersFromCabB.length; i++) {
         const dS = cabPos.cabBS + doorCentersFromCabB[i];
         const dX = this.getTramCenterXAtWorldS(dS);
-        const cabIdx = this.tram.activeCab === 'A' ? i : 5 - i;
+        const cabIdx = this.tram.activeCab === 'A' ? i : doorCount - 1 - i;
         const sideNegX: DoorSide = this.tram.activeCab === 'A' ? 'LEFT' : 'RIGHT';
         const sidePosX: DoorSide = this.tram.activeCab === 'A' ? 'RIGHT' : 'LEFT';
 
@@ -5020,7 +5046,7 @@ export class TramSimulationEngine {
       if (bestDoor) {
         const sideChar = bestDoor.side === 'LEFT' ? 'G' : 'D';
         return {
-          label: `Bouton porte ${sideChar}${6 - bestDoor.cabIdx} (Ouvrir)`,
+          label: `Bouton porte ${sideChar}${doorCount - bestDoor.cabIdx} (Ouvrir)`,
           kind: 'PRESS_DOOR_BUTTON',
           distanceM: Math.round(bestDoor.dist * 10) / 10,
           doorSide: bestDoor.side,
@@ -5170,7 +5196,13 @@ export class TramSimulationEngine {
     if (!this.tram.powered) return;
     this.resetVacma(false);
     const hornScale = this.getPlayerTramSpatialScale(140);
-    if (hornScale > 0.02) audioEngine.playHorn(hornScale);
+    if (hornScale > 0.02) {
+      if (this.lineId === 'T14') {
+        audioEngine.playSncfHorn(hornScale);
+      } else {
+        audioEngine.playHorn(hornScale);
+      }
+    }
     if (this.blockingCarIxId) {
       const ix = this.intersections.find((i) => i.id === this.blockingCarIxId);
       if (ix && Math.abs(ix.s - this.tram.s) < 150) {
@@ -5286,8 +5318,9 @@ export class TramSimulationEngine {
   }
 
   private findPlatformAtTram(): RouteStation | null {
+    const tramLen = this.getTramLengthM();
     for (const st of this.stations) {
-      const targetS = this.tram.activeCab === 'B' ? st.s - 45 : st.s;
+      const targetS = this.tram.activeCab === 'B' ? st.s - tramLen : st.s;
       if (Math.abs(this.tram.s - targetS) <= 11) {
         return st;
       }
@@ -5405,7 +5438,7 @@ export class TramSimulationEngine {
         station.served = true;
       }
       station.actualArrivalSec = this.telemetry.simTimeSec;
-      const targetStopS = isCabB ? station.s - 45 : station.s;
+      const targetStopS = isCabB ? station.s - this.getTramLengthM() : station.s;
       const errM = Math.round((this.tram.s - targetStopS) * 10) / 10;
       station.stopErrorM = errM;
       this.telemetry.stationsServed += 1;
@@ -6719,7 +6752,7 @@ export class TramSimulationEngine {
               const fallbackSide: DoorSide =
                 this.tram.openSide === 'LEFT' || this.tram.openSide === 'RIGHT'
                   ? this.tram.openSide
-                  : atStation.platformSide;
+                  : this.getPlatformSideForActiveCab(atStation);
               const isoList =
                 fallbackSide === 'LEFT'
                   ? this.tram.isolatedLeftDoors
@@ -7125,7 +7158,7 @@ export class TramSimulationEngine {
         this.orlyDepotSignal !== null &&
         (this.orlyDepotSignal.aspect === 'TO_DEPOT' || this.tram.s > termS + 168);
       const maxForwardS = this.isSingleTrack
-        ? termS + 6
+        ? termS + 20
         : !this.tram.onDepartureTrack &&
           (this.tram.terminusPhase === 'SHUNT_TO_TIROIR' ||
             this.tram.terminusPhase === 'TO_DEPOT' ||
@@ -7138,14 +7171,18 @@ export class TramSimulationEngine {
       if (this.isSingleTrack) {
         this.tram.lateralX = 0;
         this.tram.tailLateralX = 0;
-        if (this.tram.s >= termS + 5.5 && this.tram.speedMs > 0.4) {
-          this.triggerEmergencyBrake('Heurtoir de fin de voie (Crécy-la-Chapelle)');
+        this.tram.onDepartureTrack = false;
+        if (this.tram.s >= termS + 19.5 && this.tram.speedMs > 0.4) {
+          this.triggerEmergencyBrake(
+            `Heurtoir de fin de voie (${this.getActiveTerminusStation().name})`
+          );
         }
       }
       this.totalDistanceM += Math.max(0, this.tram.s - this.prevTramS);
 
       // Enchaînement aiguillage diagonal (30m avant début du quai) si signal Orange
       if (
+        !this.isSingleTrack &&
         !this.tram.onDepartureTrack &&
         this.terminusSwitch &&
         this.terminusSwitch.aspect === 'ORANGE_DIAGONAL' &&
@@ -7228,52 +7265,54 @@ export class TramSimulationEngine {
         this.tram.departureCountdownSec = null;
       }
 
-      // Engagement sur la voie du dépôt d'Orly au-delà du tiroir 2 emplacements
-      if (!this.tram.onDepartureTrack && isOrlyTerminusSB && this.tram.s >= termS + 195) {
-        if (this.tram.terminusPhase !== 'TO_DEPOT') {
-          this.tram.terminusPhase = 'TO_DEPOT';
-          this.pushToast("Engagement sur la voie de rentrée au dépôt d'Orly.", 'INFO');
-        }
-        if (
-          this.tram.s >= termS + 460 &&
-          this.tram.speedKmh < 0.35 &&
-          !this.orlyDepotParkedNotified
+      // Engagement sur la voie du dépôt d'Orly au-delà du tiroir 2 emplacements (hors voie unique)
+      if (!this.isSingleTrack) {
+        if (!this.tram.onDepartureTrack && isOrlyTerminusSB && this.tram.s >= termS + 195) {
+          if (this.tram.terminusPhase !== 'TO_DEPOT') {
+            this.tram.terminusPhase = 'TO_DEPOT';
+            this.pushToast("Engagement sur la voie de rentrée au dépôt d'Orly.", 'INFO');
+          }
+          if (
+            this.tram.s >= termS + 460 &&
+            this.tram.speedKmh < 0.35 &&
+            !this.orlyDepotParkedNotified
+          ) {
+            this.orlyDepotParkedNotified = true;
+            this.pushToast("Rame garée au dépôt d'Orly — vous pouvez terminer le service.", 'INFO');
+          }
+        } else if (
+          !this.tram.onDepartureTrack &&
+          this.tram.s >= termS + 70 &&
+          this.tram.s <= termS + 156 &&
+          this.tram.speedKmh < 0.35
         ) {
-          this.orlyDepotParkedNotified = true;
-          this.pushToast("Rame garée au dépôt d'Orly — vous pouvez terminer le service.", 'INFO');
+          if (this.tram.terminusPhase !== 'IN_TIROIR') {
+            this.tram.terminusPhase = 'IN_TIROIR';
+            this.resetIsolatedDoorsAtTerminus(true);
+            this.pushToast(
+              isOrlyDepotOpen
+                ? 'Arrêté en tiroir Orly : poursuivez vers le dépôt ou changez de cabine.'
+                : 'Arrêté en voie de rangement : éteignez tout le tram puis sortez du siège.',
+              'INFO'
+            );
+          }
         }
-      } else if (
-        !this.tram.onDepartureTrack &&
-        this.tram.s >= termS + 70 &&
-        this.tram.s <= termS + 156 &&
-        this.tram.speedKmh < 0.35
-      ) {
-        if (this.tram.terminusPhase !== 'IN_TIROIR') {
-          this.tram.terminusPhase = 'IN_TIROIR';
-          this.resetIsolatedDoorsAtTerminus(true);
-          this.pushToast(
-            isOrlyDepotOpen
-              ? 'Arrêté en tiroir Orly : poursuivez vers le dépôt ou changez de cabine.'
-              : 'Arrêté en voie de rangement : éteignez tout le tram puis sortez du siège.',
-            'INFO'
-          );
-        }
-      }
-      // Arrêt en heurtoir dépôt ou tiroir
-      if (!this.tram.onDepartureTrack && isOrlyDepotOpen) {
-        if (this.tram.s >= termS + 510 && this.tram.speedKmh > 1) {
+        // Arrêt en heurtoir dépôt ou tiroir
+        if (!this.tram.onDepartureTrack && isOrlyDepotOpen) {
+          if (this.tram.s >= termS + 510 && this.tram.speedKmh > 1) {
+            this.tram.speedMs = 0;
+            this.tram.speedKmh = 0;
+            this.triggerEmergencyBrake('Fin de voie dépôt d’Orly (heurtoir)');
+          }
+        } else if (
+          !this.tram.onDepartureTrack &&
+          this.tram.s >= termS + 155 &&
+          this.tram.speedKmh > 1
+        ) {
           this.tram.speedMs = 0;
           this.tram.speedKmh = 0;
-          this.triggerEmergencyBrake('Fin de voie dépôt d’Orly (heurtoir)');
+          this.triggerEmergencyBrake('Fin de voie de rangement (heurtoir)');
         }
-      } else if (
-        !this.tram.onDepartureTrack &&
-        this.tram.s >= termS + 155 &&
-        this.tram.speedKmh > 1
-      ) {
-        this.tram.speedMs = 0;
-        this.tram.speedKmh = 0;
-        this.triggerEmergencyBrake('Fin de voie de rangement (heurtoir)');
       }
     } else {
       // Conduite depuis la cabine B (sens retour : s décroît de façon continue sans réinitialiser la partie)
@@ -7284,7 +7323,7 @@ export class TramSimulationEngine {
         this.orlyDepotSignal !== null &&
         (this.orlyDepotSignal.aspect === 'TO_DEPOT' || this.tram.s < -220);
       const minBackS = this.isSingleTrack
-        ? -46
+        ? -58
         : this.tram.terminusPhase === 'SHUNT_TO_TIROIR' ||
           this.tram.terminusPhase === 'TO_DEPOT' ||
           this.tram.s <= -50
@@ -7294,15 +7333,24 @@ export class TramSimulationEngine {
           : -55;
       this.tram.s = Math.max(minBackS, this.tram.s - nextSpeed * dt);
       if (this.isSingleTrack) {
-        this.tram.lateralX = this.getOppTrackOffsetAt(this.tram.s);
-        this.tram.tailLateralX = this.getOppTrackOffsetAt(this.tram.s + this.getTramLengthM());
-        if (this.tram.s <= -45.5 && this.tram.speedMs > 0.4) {
-          this.triggerEmergencyBrake('Heurtoir de fin de voie (Esbly Ligne P)');
+        this.tram.lateralX = 0;
+        this.tram.tailLateralX = 0;
+        this.tram.onDepartureTrack = false;
+        if (this.tram.s <= -57.5 && this.tram.speedMs > 0.4) {
+          this.triggerEmergencyBrake(
+            `Heurtoir de fin de voie (${this.stations[0]?.name ?? 'Esbly'})`
+          );
         }
       }
       this.totalDistanceM += Math.max(0, this.prevTramS - this.tram.s);
 
-      if (
+      if (this.isSingleTrack) {
+        if (this.tram.s < termS - 62 && this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM') {
+          this.tram.terminusPhase = 'RETURN_READY';
+          this.tram.returnDepartureSimSec = null;
+          this.tram.departureCountdownSec = null;
+        }
+      } else if (
         this.tram.terminusPhase === 'SHUNT_TO_DEPARTURE' ||
         (this.tram.s >= termS - 56 &&
           (this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM' ||
@@ -7700,16 +7748,17 @@ export class TramSimulationEngine {
       }
     } else {
       // Station pointer & annonces en Cabine B (sens retour -s vers Porte de Choisy)
+      const tramLenB = this.getTramLengthM();
       while (
         this.nextStationIndex > 0 &&
-        this.tram.s < this.stations[this.nextStationIndex].s - 45 - 28
+        this.tram.s < this.stations[this.nextStationIndex].s - tramLenB - 28
       ) {
         this.nextStationIndex -= 1;
       }
       const originTerm = this.getPlayerDestinationInfo().station;
       for (let i = this.stations.length - 1; i > 0; i--) {
         const st = this.stations[i];
-        const stopS = st.s - 45;
+        const stopS = st.s - tramLenB;
         if (
           this.returnServedIds.has(st.id) &&
           st.id !== originTerm.id &&
@@ -7733,11 +7782,11 @@ export class TramSimulationEngine {
       }
       const upcomingStation = this.stations[this.nextStationIndex];
       if (upcomingStation && upcomingStation.order < this.stations.length) {
-        const distToSt = this.tram.s - (upcomingStation.s - 45);
+        const distToSt = this.tram.s - (upcomingStation.s - tramLenB);
         if (
           this.playerSkipNextStop &&
           this.playerSkipTargetStationId === upcomingStation.id &&
-          this.tram.s < upcomingStation.s - 45 - 14
+          this.tram.s < upcomingStation.s - tramLenB - 14
         ) {
           this.playerSkipNextStop = false;
           this.playerSkipTargetStationId = null;
@@ -10926,7 +10975,7 @@ export class TramSimulationEngine {
   }
 
   private getTargetTotalFleetCount(): number {
-    if (this.isSingleTrack) return 2;
+    if (this.isSingleTrack) return 1;
     const firstDep = this.stations[0]?.scheduledDepartureSec ?? 0;
     const lastArr = this.stations[this.stations.length - 1]?.scheduledArrivalSec ?? 2400;
     const oneWaySec = Math.max(1200, lastArr - firstDep);
@@ -10944,35 +10993,6 @@ export class TramSimulationEngine {
     this.oppositeTrams = [];
 
     if (this.isSingleTrack) {
-      const oppS = playerStartS < 2000 ? 7000 : 1800;
-      this.oppositeTrams.push({
-        id: `opp-${this.aiSeq++}`,
-        s: oppS,
-        speedMs: 12.0,
-        doorState: 'CLOSED' as const,
-        dwellTimer: 0,
-        lastServedStationId: null,
-        headlights: true,
-        braking: false,
-        destinationLabel: destLabel,
-        delayedReason: null,
-        delayTimer: 0,
-        aiIncidentChoice: null,
-        aiCautionSpeedKmh: null,
-        aiCautionTimer: 0,
-        signalWaitSec: 0,
-        turnaroundPhase: 'NONE',
-        turnaroundTimer: 0,
-        returnDepartureSimSec: null,
-        useDiagonalTurnout: false,
-        turnoutTargetS: null,
-        lateralX: this.getOppTrackOffsetAt(oppS),
-        tailLateralX: this.getOppTrackOffsetAt(oppS + this.getTramLengthM()),
-        passengerCount: 45,
-        maxPassengers: this.getMaxPassengers(),
-        scheduleLeadSec: 300,
-        scheduleDelaySec: 0,
-      });
       return;
     }
 
@@ -11303,6 +11323,10 @@ export class TramSimulationEngine {
   }
 
   private updateOppositeTrams(dt: number) {
+    if (this.isSingleTrack) {
+      this.oppositeTrams = [];
+      return;
+    }
     const isTrafficSuspendedGlobal = this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED';
     const isLineDisrupted =
       this.pccRegulation.mode === 'DISRUPTED_ANNOUNCED' ||
@@ -14470,6 +14494,10 @@ export class TramSimulationEngine {
   }
 
   private updateAheadTrams(dt: number) {
+    if (this.isSingleTrack) {
+      this.aheadTrams = [];
+      return;
+    }
     const isTrafficSuspendedGlobal = this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED';
     const isLineDisrupted =
       this.pccRegulation.mode === 'DISRUPTED_ANNOUNCED' ||
@@ -15936,9 +15964,17 @@ export class TramSimulationEngine {
         (ix.kind === 'STATION_EXIT' || ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH') &&
         ix.s >= diagOrigAnchorS - 55 &&
         ix.s <= diagOrigAnchorS + 30;
-      const closeTriggerRange = Math.max(58, Math.min(82, ix.loopRangeM * 0.72));
+      const closeTriggerRange = ix.isLevelCrossing
+        ? Math.max(155, ix.loopRangeM * 0.92)
+        : Math.max(58, Math.min(82, ix.loopRangeM * 0.72));
       const anticipatedRange =
-        ix.kind === 'STATION_EXIT' ? 20 : isPureRailSignal ? 125 : 95;
+        ix.kind === 'STATION_EXIT'
+          ? 20
+          : ix.isLevelCrossing
+            ? Math.max(175, ix.loopRangeM)
+            : isPureRailSignal
+              ? 125
+              : 95;
 
       const playerUnattendedParked =
         this.tram.controlMode === 'WALKING' &&
@@ -16040,14 +16076,20 @@ export class TramSimulationEngine {
       }
       const blockOccupiedByAhead = aheadBlockOccupied;
 
-      const cabBOnTrack2 = !isCabA && this.tram.lateralX < -1.8;
+      const tramLenPlayer = this.getTramLengthM();
+      const cabBOnTrack2 = !isCabA && (this.isSingleTrack || this.tram.lateralX < -1.8);
       const clearRevLimit = ix.s - ix.widthM * 0.5 - 48;
+      const cabBApproachDist = ix.isLevelCrossing
+        ? Math.max(165, ix.loopRangeM * 0.92)
+        : isPureRailSignal
+          ? 115
+          : 82;
       const cabBInOppApproach =
         cabBOnTrack2 &&
         !bypassTrack2TermExitForShunt &&
         !bypassTrack2OrigExitForDiag &&
-        this.tram.s - ix.s <= (playerUnattendedParked ? signalDist + 2 : isPureRailSignal ? 115 : 82) &&
-        this.tram.s - ix.s >= -(TRAM_LENGTH_M + ix.widthM + 8);
+        this.tram.s - ix.s <= (playerUnattendedParked ? signalDist + 2 : cabBApproachDist) &&
+        this.tram.s - ix.s >= -(tramLenPlayer + ix.widthM + 8);
 
       let oppInApproach = false;
       let track2BlockOccupied =
@@ -16562,12 +16604,13 @@ export class TramSimulationEngine {
           }
         }
 
+        const playerActiveDirDist = isCabA ? dist : this.tram.s - ix.s;
         if (
           !wasLoopTriggered &&
           ix.loopTriggered &&
-          isCabA &&
-          dist > -1 &&
-          dist < 130 &&
+          (isCabA || cabBOnTrack2) &&
+          playerActiveDirDist > -1 &&
+          playerActiveDirDist < 190 &&
           this.tram.controlMode === 'DRIVING'
         ) {
           audioEngine.playSacDetectionPing();
@@ -16693,15 +16736,17 @@ export class TramSimulationEngine {
               }
             }
             if (ix.kind === 'INTERSECTION') {
+              const railClearBound = ix.isLevelCrossing ? 4.4 : 6.8;
               for (let vi = 0; vi < ix.vehicles.length; vi++) {
                 const v = ix.vehicles[vi];
-                if (!v.strandedOnRails && Math.abs(v.lateralPos) < 6.8 && v.speedMs > 0.8) {
+                if (!v.strandedOnRails && Math.abs(v.lateralPos) < railClearBound && v.speedMs > 0.8) {
                   ix.phaseTimer = Math.max(ix.phaseTimer, 0.45);
                   break;
                 }
               }
             }
-            if (ix.phaseTimer <= 0) {
+            const barrierReadyForR17 = !ix.isLevelCrossing || (ix.barrierCloseFrac ?? 0) >= 0.9;
+            if (ix.phaseTimer <= 0 && barrierReadyForR17) {
               const sigMode = this.sandbox.signalPriorityMode ?? 'NORMAL';
               const modeShift = sigMode === 'ABSOLUTE' ? 1.0 : sigMode === 'DEGRADED' ? -1.0 : 0;
               const preWarnSec = Math.max(7.0, 8.0 + Math.random() * 2.0 + modeShift);
@@ -16713,9 +16758,9 @@ export class TramSimulationEngine {
               ix.sacExclamation = false;
               ix.sacExclamationActive = false;
               if (
-                isCabA &&
-                dist > -2 &&
-                dist < 110 &&
+                (isCabA || cabBOnTrack2) &&
+                playerActiveDirDist > -2 &&
+                playerActiveDirDist < 190 &&
                 this.tram.controlMode === 'DRIVING'
               ) {
                 audioEngine.playSignalOpenChime();
@@ -16934,12 +16979,23 @@ export class TramSimulationEngine {
           ix.phase === 'TRAM_CLOSING' ||
           ix.loopTriggered ||
           playerInApproach ||
+          cabBInOppApproach ||
           aheadInApproach ||
           oppInApproach;
         if (tramApproachingOrInLoop) {
-          ix.barrierCloseFrac = Math.min(1, (ix.barrierCloseFrac ?? 0) + dt * 0.45);
+          // Descente lente et réaliste (~4 s) des demi-barrières avant l'arrivée du tram
+          ix.barrierCloseFrac = Math.min(1, (ix.barrierCloseFrac ?? 0) + dt * 0.25);
         } else {
-          ix.barrierCloseFrac = Math.max(0, (ix.barrierCloseFrac ?? 0) - dt * 0.40);
+          ix.barrierCloseFrac = Math.max(0, (ix.barrierCloseFrac ?? 0) - dt * 0.3);
+        }
+        const frac = ix.barrierCloseFrac ?? 0;
+        const pnBellActive = tramApproachingOrInLoop && frac > 0.02 && frac < 0.99;
+        if (pnBellActive && this.pnBellCooldown <= 0 && Math.abs(ix.s - camS) < 195) {
+          this.pnBellCooldown = 0.88;
+          const bellScale = this.getPointSpatialScale(ix.s, 0, 185);
+          if (bellScale > 0.03) {
+            audioEngine.playLevelCrossingBell(bellScale);
+          }
         }
       }
 
@@ -16963,15 +17019,21 @@ export class TramSimulationEngine {
         }
       }
     }
+    if (this.pnBellCooldown > 0) {
+      this.pnBellCooldown = Math.max(0, this.pnBellCooldown - dt);
+    }
   }
 
   private updateIntersectionVehicles(ix: IntersectionState, dt: number) {
     if (ix.isT3aCrossing) return;
+    const barrierFrac = ix.barrierCloseFrac ?? 0;
     const roadIsGreen = ix.isLevelCrossing
-      ? (ix.barrierCloseFrac ?? 0) < 0.1 && ix.phase === 'ROAD_GREEN'
+      ? barrierFrac < 0.03 && ix.phase === 'ROAD_GREEN'
       : ix.phase === 'ROAD_GREEN';
-    const roadIsAmber = ix.phase === 'ROAD_AMBER';
-    const stopLineOffset = 7.5; // meters from track center
+    const roadIsAmber = ix.isLevelCrossing
+      ? ix.phase === 'ROAD_AMBER' && barrierFrac < 0.06
+      : ix.phase === 'ROAD_AMBER';
+    const stopLineOffset = ix.isLevelCrossing ? 6.8 : 7.5; // meters from track center
 
     // Spawn new cars periodically (trafic routier plus riche)
     ix.spawnCooldown -= dt;
@@ -17036,8 +17098,9 @@ export class TramSimulationEngine {
 
       let shouldStop = false;
 
-      // Check red/amber light before stop line
-      if (!roadIsGreen && distToStopLine > 0 && distToStopLine < 28) {
+      // Check red/amber light or closing barrier before stop line
+      const stopDetectSpan = ix.isLevelCrossing ? 36 : 28;
+      if (!roadIsGreen && distToStopLine > -0.3 && distToStopLine < stopDetectSpan) {
         if (roadIsAmber && distToStopLine < 4.5 && veh.speedMs > 8 && !veh.honkedAt) {
           shouldStop = false;
         } else {
@@ -17048,11 +17111,12 @@ export class TramSimulationEngine {
       // Ne s'arrêter pour un tram pendant ROAD_GREEN que si une rame occupe physiquement la traversée ;
       // lorsque le feu voiture est fermé/orange, retenir dès qu'une rame approche ou traverse.
       const halfBoxClear = ix.widthM * 0.5 + 3.0;
+      const tramLenVeh = this.getTramLengthM();
       let tramNearBox = false;
       if (roadIsGreen) {
         const pd =
           this.tram.activeCab === 'A' ? ix.s - this.tram.s : this.tram.s - ix.s;
-        if (pd < halfBoxClear && pd > -(TRAM_LENGTH_M + halfBoxClear)) {
+        if (pd < halfBoxClear && pd > -(tramLenVeh + halfBoxClear)) {
           tramNearBox = true;
         }
         if (!tramNearBox) {
@@ -17076,7 +17140,7 @@ export class TramSimulationEngine {
       } else {
         const pd =
           this.tram.activeCab === 'A' ? ix.s - this.tram.s : this.tram.s - ix.s;
-        if (pd < 42 && pd > -(TRAM_LENGTH_M + 8)) {
+        if (pd < (ix.isLevelCrossing ? 150 : 42) && pd > -(tramLenVeh + 8)) {
           tramNearBox = true;
         }
         if (!tramNearBox) {
@@ -17101,11 +17165,11 @@ export class TramSimulationEngine {
         }
       }
 
-      const insideRailsBox = Math.abs(veh.lateralPos) < 7.2;
+      const insideRailsBox = Math.abs(veh.lateralPos) < (ix.isLevelCrossing ? 3.5 : 7.2);
       if (insideRailsBox) {
-        // Véhicule engagé dans le gabarit des voies : accélère franchement pour libérer les 2 voies sans bloquer les trams !
+        // Véhicule engagé dans le gabarit des voies : accélère franchement pour libérer les voies sans bloquer les trams !
         shouldStop = false;
-      } else if (tramNearBox && distToStopLine > -0.5 && distToStopLine < 22) {
+      } else if (tramNearBox && distToStopLine > -0.5 && distToStopLine < (ix.isLevelCrossing ? 34 : 22)) {
         shouldStop = true;
       }
 
