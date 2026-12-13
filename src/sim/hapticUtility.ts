@@ -1,4 +1,5 @@
 export const HAPTIC_STORAGE_KEY = 't9_haptic_enabled';
+export const HAPTIC_EVENT_NAME = 't9_haptic_changed';
 
 export function isHapticEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -14,6 +15,7 @@ export function setHapticEnabled(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(HAPTIC_STORAGE_KEY, String(enabled));
+    window.dispatchEvent(new CustomEvent(HAPTIC_EVENT_NAME));
   } catch {
     // Ignore storage restrictions
   }
@@ -41,16 +43,16 @@ export function triggerHaptic(pattern: HapticPatternType): void {
   try {
     switch (pattern) {
       case 'NOTCH':
-        // Micro-impulsion minimale de 5 ms, délai min 120 ms entre deux vibrations
-        if (now - lastHapticTimestamp < 120) return;
+        // Micro-impulsion très douce de 2 ms, délai min 150 ms entre deux vibrations
+        if (now - lastHapticTimestamp < 150) return;
         lastHapticTimestamp = now;
-        nav.vibrate(5);
+        nav.vibrate(2);
         break;
       case 'NEUTRAL':
-        // Impulsion un peu plus marquée de 12 ms au passage par le point 0 (neutre)
-        if (now - lastHapticTimestamp < 120) return;
+        // Impulsion douce de 6 ms au passage par le point 0 (neutre)
+        if (now - lastHapticTimestamp < 130) return;
         lastHapticTimestamp = now;
-        nav.vibrate(12);
+        nav.vibrate(6);
         break;
       case 'INTERFACE':
         // Vibration sèche de 10 ms (menus, caméras)

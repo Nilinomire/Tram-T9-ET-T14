@@ -797,18 +797,8 @@ export function buildRouteData(
     (a, b) => a.s - b.s
   );
 
-  // Build fixed ground-anchored track signs (45m stop board at stations, GONG before crossings, CC, Switch, Tiroir 1 & 2)
+  // Build fixed ground-anchored track signs (GONG before crossings, CC, Switch, Tiroir 1 & 2; 45m stop marks are already rendered at each platform edge)
   const signs: TrackSign[] = [];
-  stations.forEach((st, idx) => {
-    if (idx > 0) {
-      signs.push({
-        id: `stop-${st.id}`,
-        s: st.s,
-        kind: 'STOP_45M',
-        label: '45m',
-      });
-    }
-  });
   // Repères d'arrêt TIROIR 1 (fond) & TIROIR 2 (entrée) sur les deux tiroirs (terminus aval et origine amont)
   signs.push(
     {

@@ -540,11 +540,18 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       }
     };
 
+    const handlePreventContextMenu = (e: MouseEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      e.preventDefault();
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('contextmenu', handlePreventContextMenu, { capture: true });
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('contextmenu', handlePreventContextMenu, { capture: true });
     };
   }, []);
 
@@ -696,8 +703,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
   return (
     <div
-      className="cockpit-touch flex h-dvh w-screen flex-col overflow-hidden bg-[#0B1117] text-slate-100"
+      className="cockpit-touch flex h-dvh w-screen select-none flex-col overflow-hidden bg-[#0B1117] text-slate-100"
       onPointerDown={() => audioEngine.init()}
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
     >
       {/* Compact Top Telemetry Bar (<= 44px) */}
       <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#0E1620] px-3">
@@ -1104,12 +1113,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    triggerHaptic('VALIDATION');
                     engine.powerOffTram();
                     setSnapshot(engine.getSnapshot());
                   }}
-                  className="pointer-events-auto flex min-h-[44px] items-center gap-2 rounded-xl border border-amber-400/70 bg-amber-950/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-lg transition hover:bg-amber-900 active:scale-95"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border border-amber-400/70 bg-amber-950/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-lg transition hover:bg-amber-900 active:scale-95"
                 >
-                  <PowerOff className="h-4 w-4 text-amber-300" />
+                  <PowerOff className="h-4 w-4 text-amber-300 pointer-events-none" />
                   <span>Éteindre le tram</span>
                 </button>
               )}
@@ -1118,16 +1129,18 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    triggerHaptic('VALIDATION');
                     engine.standUpFromSeat();
                     setSnapshot(engine.getSnapshot());
                   }}
-                  className={`pointer-events-auto flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 ${
+                  onContextMenu={(e) => e.preventDefault()}
+                  className={`pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 ${
                     tram.doorManualFixNeeded
                       ? 'border-orange-300 bg-orange-600 hover:bg-orange-500'
                       : 'border-sky-300 bg-[#0066CC] hover:bg-[#0077ED]'
                   }`}
                 >
-                  <LogOut className="h-4 w-4" />
+                  <LogOut className="h-4 w-4 pointer-events-none" />
                   <span>
                     {tram.doorManualFixNeeded
                       ? `Sortir fermer porte P${tram.doorLeftOpenings.length - (tram.blockedDoorIndex ?? 1)}`
@@ -1140,12 +1153,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    triggerHaptic('VALIDATION');
                     engine.powerOnTram();
                     setSnapshot(engine.getSnapshot());
                   }}
-                  className="pointer-events-auto flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-400 bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-lg transition hover:bg-emerald-600 active:scale-95"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border border-emerald-400 bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-lg transition hover:bg-emerald-600 active:scale-95"
                 >
-                  <Power className="h-4 w-4" />
+                  <Power className="h-4 w-4 pointer-events-none" />
                   <span>Mettre en marche</span>
                 </button>
               )}
@@ -1154,12 +1169,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    triggerHaptic('INTERFACE');
                     engine.finishMissionNow();
                     setSnapshot(engine.getSnapshot());
                   }}
-                  className="pointer-events-auto flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-600 bg-[#0E1622]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-600 bg-[#0E1622]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
                 >
-                  <Flag className="h-3.5 w-3.5 text-emerald-400" />
+                  <Flag className="h-3.5 w-3.5 text-emerald-400 pointer-events-none" />
                   <span>Terminer · Bilan</span>
                 </button>
               )}
@@ -1440,10 +1457,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                     type="button"
                     onClick={() => {
                       audioEngine.init();
+                      triggerHaptic('CONTROL');
                       engine.pressDoorSide('LEFT');
                       setSnapshot(engine.getSnapshot());
                     }}
-                    className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                    onContextMenu={(e) => e.preventDefault()}
+                    className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
                       leftActive
                         ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                         : canOpenBtnLeft
@@ -1496,10 +1515,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                     type="button"
                     onClick={() => {
                       audioEngine.init();
+                      triggerHaptic('CONTROL');
                       engine.pressDoorSide('RIGHT');
                       setSnapshot(engine.getSnapshot());
                     }}
-                    className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                    onContextMenu={(e) => e.preventDefault()}
+                    className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
                       rightActive
                         ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                         : canOpenBtnRight
@@ -1540,10 +1561,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 type="button"
                 onClick={() => {
                   audioEngine.init();
+                  triggerHaptic('CONTROL');
                   engine.forceOpenAllDoors();
                   setSnapshot(engine.getSnapshot());
                 }}
-                className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                onContextMenu={(e) => e.preventDefault()}
+                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
                   tram.openSide === 'BOTH' && tram.doorState !== 'CLOSED'
                     ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                     : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
@@ -1559,11 +1582,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 type="button"
                 onClick={() => {
                   audioEngine.init();
+                  triggerHaptic('CONTROL');
                   engine.toggleDoorOpenMode();
                   setSnapshot(engine.getSnapshot());
                 }}
+                onContextMenu={(e) => e.preventDefault()}
                 title="Basculer entre Ouverture automatique de toutes les portes et Ouverture manuelle par les voyageurs (boutons)"
-                className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
                   tram.doorOpenMode === 'MANUAL'
                     ? 'border-sky-400 bg-sky-500/20 text-sky-100'
                     : 'border-indigo-400/70 bg-indigo-500/20 text-indigo-100'
@@ -1591,11 +1616,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 type="button"
                 onClick={() => {
                   audioEngine.init();
+                  triggerHaptic('CONTROL');
                   engine.toggleDoorAutoClose();
                   setSnapshot(engine.getSnapshot());
                 }}
+                onContextMenu={(e) => e.preventDefault()}
                 title="Interrupteur ON/OFF : chaque porte vide se referme seule sans verrouiller"
-                className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
                   tram.doorAutoCloseEnabled
                     ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
                     : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
@@ -1628,10 +1655,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 type="button"
                 onClick={() => {
                   audioEngine.init();
+                  triggerHaptic('CONTROL');
                   engine.forceCloseDoors();
                   setSnapshot(engine.getSnapshot());
                 }}
-                className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                onContextMenu={(e) => e.preventDefault()}
+                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
                   tram.doorManualFixNeeded
                     ? 'border-red-400 bg-red-600/30 text-red-100'
                     : tram.blockedDoorIndex !== null || tram.doorForceCloseNeeded || tram.forceCloseAttempts > 0

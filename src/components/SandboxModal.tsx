@@ -25,6 +25,12 @@ import {
   saveTargetFps,
   TargetFpsOption,
 } from '../sim/displaySettings';
+import {
+  HAPTIC_EVENT_NAME,
+  isHapticEnabled,
+  setHapticEnabled,
+  triggerHaptic,
+} from '../sim/hapticUtility';
 import { formatServiceClock } from '../sim/t9LineData';
 import {
   BackgroundIncidentKind,
@@ -91,11 +97,17 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
     Math.max(0, Math.min(snapshot.stations.length - 1, snapshot.nextStationIndex))
   );
   const [targetFps, setTargetFps] = useState<TargetFpsOption>(() => getSavedTargetFps());
+  const [hapticEnabled, setHapticState] = useState<boolean>(() => isHapticEnabled());
 
   useEffect(() => {
     const syncFps = () => setTargetFps(getSavedTargetFps());
+    const syncHaptic = () => setHapticState(isHapticEnabled());
     window.addEventListener(FPS_EVENT_NAME, syncFps);
-    return () => window.removeEventListener(FPS_EVENT_NAME, syncFps);
+    window.addEventListener(HAPTIC_EVENT_NAME, syncHaptic);
+    return () => {
+      window.removeEventListener(FPS_EVENT_NAME, syncFps);
+      window.removeEventListener(HAPTIC_EVENT_NAME, syncHaptic);
+    };
   }, []);
 
   const currentMinuteOfDay = Math.round(snapshot.currentHourDecimal * 60) % 1440;
@@ -310,6 +322,21 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
                   checked={snapshot.sandbox.stationVoiceEnabled !== false}
                   onChange={(e) => onUpdateSandbox({ stationVoiceEnabled: e.target.checked })}
                   className="h-4 w-4 shrink-0 accent-[#0066CC]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#111923] px-3 py-2.5 text-xs">
+                <span className="text-slate-200">Vibrations haptiques</span>
+                <input
+                  type="checkbox"
+                  checked={hapticEnabled}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setHapticEnabled(next);
+                    setHapticState(next);
+                    if (next) triggerHaptic('CONTROL');
+                  }}
+                  className="h-4 w-4 shrink-0 accent-[#00A88F]"
                 />
               </label>
             </div>

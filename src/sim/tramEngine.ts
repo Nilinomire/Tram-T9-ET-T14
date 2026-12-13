@@ -4949,13 +4949,15 @@ export class TramSimulationEngine {
   }
 
   private isPointOnConcretePlatform(worldS: number, worldX: number): boolean {
-    const onPlatWidth = (worldX <= -4.95 && worldX >= -8.95) || (worldX >= 1.35 && worldX <= 5.35);
+    const onPlatWidth =
+      (!this.isSingleTrack && worldX <= -4.95 && worldX >= -8.95) ||
+      (worldX >= 1.35 && worldX <= 5.35);
     if (!onPlatWidth) return false;
     return this.stations.some((st) => worldS >= st.s - 61 && worldS <= st.s + 11);
   }
 
   private getGroundElevationAt(worldS: number, worldX: number): number {
-    const onTrack2PlatX = worldX <= -4.95 && worldX >= -8.95;
+    const onTrack2PlatX = !this.isSingleTrack && worldX <= -4.95 && worldX >= -8.95;
     const onTrack1PlatX = worldX >= 1.35 && worldX <= 5.35;
     if (onTrack2PlatX || onTrack1PlatX) {
       for (const st of this.stations) {
@@ -4974,7 +4976,7 @@ export class TramSimulationEngine {
         }
       }
     }
-    if (Math.abs(worldX) >= 14.2) {
+    if (!this.isSingleTrack && Math.abs(worldX) >= 14.2) {
       return 1.93;
     }
     return 1.79;
@@ -6077,13 +6079,20 @@ export class TramSimulationEngine {
           this.walk.x += dx;
 
           // Limites longitudinales du réseau et façades des immeubles le long de la ligne
-          this.walk.s = Math.max(-175, Math.min(this.routeLengthM + 135, this.walk.s));
-          const segWalk = getSceneryAt(this.segments, this.walk.s);
-          const wallHalfSpan =
-            segWalk.scenery === 'PARIS_HAUSSMANN' || segWalk.scenery === 'PARIS_13E_DALLE'
-              ? 17.6
-              : 19.8;
-          this.walk.x = Math.max(-wallHalfSpan, Math.min(wallHalfSpan, this.walk.x));
+          const originS = this.stations[0]?.s ?? 0;
+          const physicalEndS = this.stations[this.stations.length - 1]?.s ?? this.routeLengthM;
+          if (this.isSingleTrack) {
+            this.walk.s = Math.max(originS - 64, Math.min(physicalEndS + 28, this.walk.s));
+            this.walk.x = Math.max(-16.2, Math.min(16.2, this.walk.x));
+          } else {
+            this.walk.s = Math.max(originS - 214, Math.min(physicalEndS + 162, this.walk.s));
+            const segWalk = getSceneryAt(this.segments, this.walk.s);
+            const wallHalfSpan =
+              segWalk.scenery === 'PARIS_HAUSSMANN' || segWalk.scenery === 'PARIS_13E_DALLE'
+                ? 17.6
+                : 19.8;
+            this.walk.x = Math.max(-wallHalfSpan, Math.min(wallHalfSpan, this.walk.x));
+          }
 
           const PLAYER_R = 0.25;
           const pushCircle = (cx: number, cs: number, radius: number) => {
@@ -6262,38 +6271,85 @@ export class TramSimulationEngine {
           }
 
           if (!enteredTram) {
-            // 2. Collisions avec quais & mobilier urbain des stations proches (Voie 1 & Voie 2)
+            // 2. Collisions avec quais & mobilier urbain des stations proches
             for (const st of this.stations) {
               if (Math.abs(this.walk.s - st.s) > 75) continue;
               const sStart = st.s - 56;
               const sEnd = st.s + 6;
-              const shStart = sEnd - 35;
-              const shEnd = sEnd - 12;
-
-              // Bouches de métro (Place d'Italie, Porte de Choisy et terminus nord/sud)
+              const span = sEnd - sStart;
               const isPhysicalEnd = st.order === this.stations.length;
-              if (
-                (st.order === 1 || st.id === 'porte-de-choisy' || isPhysicalEnd) &&
-                st.id !== 'aeroport-orly-t4'
-              ) {
-                const sMetro = isPhysicalEnd ? st.s + 10 : st.s - 20;
-                pushAABB(6.55, 9.45, sMetro, sMetro + 4.85);
-                pushCircle(6.35, sMetro, 0.25);
+
+              if (this.isSingleTrack) {
+                // Quai unique Voie 1 T14 (1.35..5.35)
+                const xTrackEdge = 1.35;
+                const xOuterEdge = 5.35;
+                // Bordure basse extérieure 3D (accès ouverts aux extrémités)
+                pushAABB(xOuterEdge - 0.12, xOuterEdge + 0.1, sStart + 3.5, sEnd - 3.5);
+
+                // Abri Transilien T14 (paroi vitrée arrière + poteaux avant uniquement, passage libre)
+                const shelterStart = sStart + span * 0.3;
+                const shelterEnd = sStart + span * 0.7;
+                const shelterInnerX = xTrackEdge + 1.45;
+                const shelterOuterX = xOuterEdge - 0.25;
+                pushAABB(shelterOuterX - 0.04, shelterOuterX + 0.04, shelterStart, shelterEnd);
+                for (const supportS of [shelterStart, (shelterStart + shelterEnd) * 0.5, shelterEnd]) {
+                  pushCircle(shelterInnerX, supportS, 0.08);
+                }
+
+                // Banc bois + poubelle
+                const benchS = (shelterStart + shelterEnd) * 0.5;
+                const benchX = shelterOuterX - 0.46;
+                pushAABB(benchX - 0.24, benchX + 0.24, benchS - 1.45, benchS + 1.45);
+                const binS = shelterEnd + 1.25;
+                const binX = shelterOuterX - 0.52;
+                pushAABB(binX - 0.22, binX + 0.22, binS - 0.22, binS + 0.22);
+
+                // Écran Infogare centré dans le quai (boardX = 4.20m)
+                const boardS = sStart + span * 0.8;
+                const boardX = xOuterEdge - 1.15;
+                pushAABB(boardX - 0.86, boardX + 0.86, boardS - 0.11, boardS + 0.11);
+
+                // Plaques SNCF décalées sur la bordure extérieure (x = 4.99m)
+                const signX = xOuterEdge - 0.36;
+                for (const signS of [sStart + 9, sEnd - 9]) {
+                  pushCircle(signX, signS - 1.15, 0.08);
+                  pushCircle(signX, signS + 1.15, 0.08);
+                }
+                continue;
               }
 
-              // Plateformes Voie 2 (-8.95..-4.95) & Voie 1 (1.35..5.35)
+              // T9 : Bouches de métro, monuments & hall terminus
+              if (st.id === 'aeroport-orly-t4') {
+                pushAABB(5.6, 15.8, st.s + 8, st.s + 15.5);
+                pushAABB(16.95, 18.05, st.s + 25.45, st.s + 26.55);
+              } else if (st.id === 'place-ditalie') {
+                const sMetro = isPhysicalEnd ? st.s + 10 : st.s - 12;
+                pushAABB(6.8, 9.5, sMetro, sMetro + 4.8);
+                pushCircle(6.45, sMetro, 0.22);
+                const sMon = isPhysicalEnd ? st.s + 24 : st.s - 22;
+                pushCircle(11.4, sMon, 1.95);
+              } else if (st.order === 1 || st.id === 'porte-de-choisy' || isPhysicalEnd) {
+                const sMetro = isPhysicalEnd ? st.s + 10 : st.s - 20;
+                pushAABB(6.6, 9.4, sMetro, sMetro + 4.8);
+                pushCircle(6.35, sMetro, 0.22);
+              }
+
+              // Plateformes T9 Voie 2 (-8.95..-4.95) & Voie 1 (1.35..5.35) avec symétrie centrale exacte
               for (const plat of [
                 { xTrackEdge: -4.95, xOuterEdge: -8.95 },
                 { xTrackEdge: 1.35, xOuterEdge: 5.35 },
               ]) {
                 const dirSign = plat.xOuterEdge > plat.xTrackEdge ? 1 : -1;
+                const isRightPlat = dirSign > 0;
+                const shStart = isRightPlat ? sEnd - 35 : sStart + 12;
+                const shEnd = isRightPlat ? sEnd - 12 : sStart + 35;
+
                 const wallIn = plat.xOuterEdge - dirSign * 0.16;
                 const wallOut = plat.xOuterEdge + dirSign * 0.14;
-                // Muret + garde-corps extérieur du quai (accès ouverts aux 2 extrémités [-56..-52] et [+2..+6])
                 pushAABB(wallIn, wallOut, sStart + 3.9, sEnd - 3.9);
 
                 // Kiosque billetterie « Tickets - navigo »
-                const kioskS = sStart + 8.5;
+                const kioskS = isRightPlat ? sStart + 8.5 : sEnd - 8.5;
                 const kioskBackX = plat.xOuterEdge - dirSign * 0.25;
                 const kioskFrontX = plat.xOuterEdge - dirSign * 0.92;
                 const faceX = kioskFrontX + dirSign * 0.32;
@@ -6308,58 +6364,138 @@ export class TramSimulationEngine {
                 }
 
                 // 3 bancs pierre
-                for (const benchS of [shStart + 4.4, shStart + 11.4, shStart + 18.4]) {
+                for (const benchS of [shStart + 4.5, shStart + 11.5, shStart + 18.5]) {
                   const benchX = shBackX - dirSign * 0.48;
                   pushAABB(benchX - 0.28, benchX + 0.28, benchS - 1.6, benchS + 1.6);
                 }
 
                 // Poubelle, Totem T9, Poteau 45m & Poteaux panneau fin de quai
-                pushCircle(shBackX - dirSign * 0.95, shEnd + 1.1, 0.28);
-                pushCircle(plat.xOuterEdge - dirSign * 0.62, sEnd - 8.2, 0.36);
-                const stopMarkS = plat.xTrackEdge < 0 ? sStart + 11 : st.s;
+                const binS = isRightPlat ? shEnd + 1.1 : shStart - 1.1;
+                const binX = shBackX - dirSign * 0.95;
+                pushAABB(binX - 0.22, binX + 0.22, binS - 0.22, binS + 0.22);
+
+                const totemS = isRightPlat ? sEnd - 8.2 : sStart + 8.2;
+                const totemX = plat.xOuterEdge - dirSign * 0.62;
+                pushAABB(totemX - 0.26, totemX + 0.26, totemS - 0.16, totemS + 0.16);
+
+                const stopMarkS = isRightPlat ? sEnd - 6 : sStart + 6;
                 pushCircle(plat.xTrackEdge + dirSign * 0.32, stopMarkS, 0.22);
 
-                const isActivePlayerPlat =
-                  plat.xTrackEdge > 0 && !(isPhysicalEnd && (this.tram.onDepartureTrack || this.tram.activeCab === 'B'));
-                const signZ = isActivePlayerPlat ? sEnd - 3.6 : sEnd - 12;
+                const signZ = isRightPlat ? sEnd - 3.6 : sStart + 3.6;
                 const signX0 = plat.xTrackEdge + dirSign * 0.38;
                 const signX1 = plat.xTrackEdge + dirSign * 2.98;
-                pushCircle(signX0 + dirSign * 0.25, signZ, 0.18);
-                pushCircle(signX1 - dirSign * 0.25, signZ, 0.18);
+                pushCircle(signX0 + dirSign * 0.25, signZ, 0.14);
+                pushCircle(signX1 - dirSign * 0.25, signZ, 0.14);
               }
             }
 
-            // 3. Mâts caténaires (tous les 36m), signaux R17/SAC, panneaux, lampadaires (24m), arbres (24m)
-            const oppC = getOppositeTrackCenterOffsetAt(this.stations, this.walk.s);
+            // 3. Mâts caténaires, décors fixes, signaux, panneaux, passages à niveau & heurtoirs
             const activeTermS = this.getActiveTerminusS();
             const startMastS = Math.floor((this.walk.s - 36) / 36) * 36;
-            for (let mS = startMastS; mS <= this.walk.s + 36; mS += 36) {
-              if (mS < 0 || mS > this.routeLengthM + 100) continue;
-              const inSwitchZone = mS >= activeTermS - 95 && mS <= activeTermS + 65;
-              pushCircle(inSwitchZone ? 3.35 : oppC * 0.5, mS, 0.24);
-            }
-
-            const startPoleS = Math.floor((this.walk.s - 24) / 24) * 24;
-            for (let pS = startPoleS; pS <= this.walk.s + 24; pS += 24) {
-              const hash = Math.abs(Math.sin(pS * 0.173) * 10000) % 1;
-              const segP = getSceneryAt(this.segments, pS);
-              for (const side of [-1, 1] as const) {
-                pushCircle(side * 14.8, pS, 0.24); // Lampadaires
-                if (segP.scenery === 'GREEN_AVENUE' || hash > 0.3) {
-                  pushCircle(side * 15.6, pS, 0.42); // Troncs d'arbres
+            if (this.isSingleTrack) {
+              for (let mS = startMastS; mS <= this.walk.s + 36; mS += 36) {
+                if (mS < originS - 54 || mS > physicalEndS + 20) continue;
+                pushCircle(-3.2, mS, 0.24);
+              }
+            } else {
+              const firstMastLimit = this.direction === 'NORTHBOUND' ? originS - 555 : originS - 208;
+              const lastMastLimit =
+                this.direction === 'SOUTHBOUND' ? this.routeLengthM + 505 : this.routeLengthM + 156;
+              for (let mS = startMastS; mS <= this.walk.s + 36; mS += 36) {
+                if (mS < firstMastLimit || mS > lastMastLimit) continue;
+                if (
+                  (this.direction === 'SOUTHBOUND' && mS > physicalEndS + 205) ||
+                  (this.direction === 'NORTHBOUND' && mS < originS - 255)
+                ) {
+                  const depotCx = evaluateOrlyDepotBranchX(
+                    mS,
+                    this.direction === 'SOUTHBOUND' ? this.routeLengthM : 0,
+                    this.direction
+                  );
+                  pushCircle(depotCx - 3.3, mS, 0.22);
+                  continue;
+                }
+                const inSwitchZone =
+                  (mS >= activeTermS - 82 && mS <= activeTermS - 42) ||
+                  (mS >= activeTermS + 3 && mS <= activeTermS + 46) ||
+                  (mS >= originS - 102 && mS <= originS - 56) ||
+                  (mS >= originS + 18 && mS <= originS + 62);
+                const inTiroir = mS > physicalEndS + 46 || mS < originS - 56;
+                const oppC = getOppositeTrackCenterOffsetAt(this.stations, mS);
+                if (mS < originS - 64) {
+                  pushCircle(oppC - 3.3, mS, 0.22);
+                } else if (inSwitchZone || inTiroir) {
+                  pushCircle(3.35, mS, 0.22);
+                } else {
+                  pushCircle(oppC * 0.5, mS, 0.24);
                 }
               }
             }
 
+            const startPoleS = Math.floor((this.walk.s - 24) / 24) * 24;
+            for (let pS = startPoleS; pS <= this.walk.s + 24; pS += 24) {
+              const nearIx = this.intersections.some(
+                (ix) => ix.kind === 'INTERSECTION' && ix.s > pS - 14 && ix.s < pS + 34
+              );
+              if (nearIx) continue;
+              if (this.isSingleTrack) {
+                const inBridgeSpan = this.structures.some(
+                  (str) =>
+                    (str.kind === 'CANAL_BRIDGE' || str.kind === 'MORIN_RIVER_BRIDGE') &&
+                    pS >= str.startS - 16 &&
+                    pS <= str.endS + 8
+                );
+                if (inBridgeSpan) continue;
+                const suppressRightFence = this.stations.some(
+                  (st) => pS + 24 >= st.s - 58 && pS <= st.s + 10
+                );
+                pushAABB(-5.0, -4.8, pS, pS + 24);
+                if (!suppressRightFence) {
+                  pushAABB(4.8, 5.0, pS, pS + 24);
+                }
+                const segP = getSceneryAt(this.segments, pS);
+                const isVillage =
+                  segP.scenery === 'ESBLY_GARE_P' ||
+                  segP.scenery === 'BRIE_VILLAGE' ||
+                  segP.scenery === 'CRECY_HISTORIQUE';
+                for (const side of [-1, 1] as const) {
+                  const hash = Math.abs(Math.sin(pS * 0.317 + side * 17.3) * 10000) % 1;
+                  const hash2 = Math.abs(Math.sin(pS * 0.719 + side * 31.1) * 10000) % 1;
+                  const hasBriardHouse = isVillage && hash > 0.62;
+                  const treeSlot = !hasBriardHouse || hash < 0.86;
+                  if (treeSlot && hash > 0.32) {
+                    pushCircle(side * (7.8 + hash2 * 5.2), pS + 10, 0.35);
+                  }
+                }
+              } else {
+                const hash = Math.abs(Math.sin(pS * 0.173) * 10000) % 1;
+                const segP = getSceneryAt(this.segments, pS);
+                for (const side of [-1, 1] as const) {
+                  pushCircle(side * 14.8, pS, 0.22); // Lampadaires
+                  if (segP.scenery === 'GREEN_AVENUE' || hash > 0.24) {
+                    pushCircle(side * 16.55, pS, 0.42); // Troncs d'arbres
+                  }
+                }
+              }
+            }
+
+            const revMastX = this.isSingleTrack ? -2.25 : -5.85;
             for (const ix of this.intersections) {
               if (Math.abs(ix.s - this.walk.s) > 36) continue;
               const sSignal = ix.s - ix.widthM * 0.5 - 2.5;
               const sSignalRev = ix.s + ix.widthM * 0.5 + 2.5;
               pushCircle(2.25, sSignal, 0.24);
-              pushCircle(-5.85, sSignalRev, 0.24);
-              if (ix.kind === 'INTERSECTION') {
+              pushCircle(revMastX, sSignalRev, 0.24);
+              if (this.isSingleTrack && ix.isLevelCrossing) {
+                pushAABB(-4.82, -4.28, ix.s - 5.02, ix.s - 4.48);
+                pushAABB(4.28, 4.82, ix.s + 4.48, ix.s + 5.02);
+              } else if (ix.kind === 'INTERSECTION' && !ix.isLevelCrossing) {
                 pushCircle(-4.8, sSignal, 0.22);
                 pushCircle(2.65, sSignalRev, 0.22);
+                if (ix.isT3aCrossing) {
+                  pushCircle(-8.2, ix.s - 4.3, 0.22);
+                  pushCircle(4.8, ix.s + 4.3, 0.22);
+                }
               } else if (ix.kind === 'PEDESTRIAN') {
                 pushCircle(-2.4, sSignal, 0.2);
                 pushCircle(1.325, sSignalRev, 0.2);
@@ -6374,8 +6510,12 @@ export class TramSimulationEngine {
               }
             }
 
+            const revSpeedSignX = this.isSingleTrack ? -2.6 : -6.2;
             for (const z of this.speedZones) {
               if (Math.abs(z.startS - this.walk.s) < 6) pushCircle(2.6, z.startS, 0.22);
+              if (z.endS < this.routeLengthM && Math.abs(z.endS - this.walk.s) < 6) {
+                pushCircle(revSpeedSignX, z.endS, 0.22);
+              }
             }
             for (const sg of this.signs) {
               if (Math.abs(sg.s - this.walk.s) < 6) {
@@ -6383,30 +6523,51 @@ export class TramSimulationEngine {
                 pushCircle(xPos, sg.s, 0.22);
               }
             }
-            if (this.terminusSwitch && Math.abs(this.terminusSwitch.s - this.walk.s) < 6) {
-              pushCircle(2.25, this.terminusSwitch.s, 0.24);
-            }
-            if (this.originSwitch && Math.abs(this.originSwitch.s - this.walk.s) < 6) {
-              pushCircle(-5.85, this.originSwitch.s, 0.24);
-            }
-            if (Math.abs(activeTermS + 46 - this.walk.s) < 6) {
-              pushCircle(-1.95, activeTermS + 46, 0.24);
-            }
-            if (Math.abs(-102 - this.walk.s) < 6) {
-              pushCircle(-1.65, -102, 0.24);
-            }
-            // Heurtoirs tiroir et voie dépôt en bout de voie (terminus et origine)
-            const termTiroirBufS =
-              this.direction === 'SOUTHBOUND' && activeTermS === this.routeLengthM
-                ? activeTermS + 144
-                : activeTermS + 122;
-            pushAABB(-1.15, 1.15, termTiroirBufS - 0.8, termTiroirBufS + 0.8);
-            if (this.direction === 'NORTHBOUND') {
-              pushAABB(-4.75, -2.45, -195.8, -194.2);
-              pushAABB(-8.75, -6.45, -515.8, -514.2);
+
+            if (this.isSingleTrack) {
+              // Heurtoirs physiques aux deux extrémités de la voie unique T14
+              pushAABB(-1.15, 1.15, originS - 60.8, originS - 59.2);
+              pushAABB(-1.15, 1.15, physicalEndS + 23.2, physicalEndS + 24.8);
             } else {
-              pushAABB(-4.75, -2.45, -165.8, -164.2);
-              pushAABB(2.85, 5.15, this.routeLengthM + 464.2, this.routeLengthM + 465.8);
+              if (this.terminusSwitch && Math.abs(this.terminusSwitch.s - this.walk.s) < 6) {
+                pushCircle(2.25, this.terminusSwitch.s, 0.24);
+              }
+              if (this.originSwitch && Math.abs(this.originSwitch.s - this.walk.s) < 6) {
+                pushCircle(-5.85, this.originSwitch.s, 0.24);
+              }
+              if (Math.abs(physicalEndS + 11 - this.walk.s) < 6) {
+                pushCircle(1.65, physicalEndS + 11, 0.22);
+              }
+              if (Math.abs(originS - 57 - this.walk.s) < 6) {
+                pushCircle(-5.25, originS - 57, 0.22);
+              }
+              if (Math.abs(physicalEndS + 90 - this.walk.s) < 6) {
+                pushCircle(1.55, physicalEndS + 90, 0.22);
+                pushCircle(-5.15, physicalEndS + 90, 0.22);
+              }
+              if (Math.abs(originS - 144 - this.walk.s) < 6) {
+                pushCircle(-5.15, originS - 144, 0.22);
+                pushCircle(1.55, originS - 144, 0.22);
+              }
+              if (this.direction === 'SOUTHBOUND') {
+                pushAABB(-4.75, -2.45, originS - 210.8, originS - 209.2);
+              }
+              pushAABB(-1.15, 1.15, originS - 210.8, originS - 209.2);
+              pushAABB(-4.75, -2.45, physicalEndS + 157.2, physicalEndS + 158.8);
+
+              if (this.orlyDepotSignal) {
+                const depSigX = this.direction === 'SOUTHBOUND' ? 2.05 : -5.65;
+                if (Math.abs(this.orlyDepotSignal.s - this.walk.s) < 6) {
+                  pushCircle(depSigX, this.orlyDepotSignal.s, 0.24);
+                }
+                const depotHallAnchorX = this.direction === 'SOUTHBOUND' ? 4.0 : -7.6;
+                pushAABB(
+                  depotHallAnchorX - 1.15,
+                  depotHallAnchorX + 1.15,
+                  this.orlyDepotSignal.depotEndS - 0.8,
+                  this.orlyDepotSignal.depotEndS + 0.8
+                );
+              }
             }
 
             // Zone de travaux (cônes + TIV 25)

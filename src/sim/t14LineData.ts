@@ -340,7 +340,7 @@ export function buildT14RouteData(
         s: st.s,
         kind: 'STOP_45M',
         label: '42m',
-        lateralX: 1.85,
+        lateralX: -1.75,
         faceDir: -1,
       });
     }
@@ -350,22 +350,26 @@ export function buildT14RouteData(
         s: st.s - 42,
         kind: 'STOP_45M',
         label: '42m',
-        lateralX: 1.65,
+        lateralX: -1.75,
         faceDir: 1,
       });
     }
   });
 
-  // Panneaux S (Sifflet ferroviaire SNCF) placés avant chaque passage à niveau dans les 2 sens de circulation
+  // Panneaux S (Sifflet ferroviaire SNCF) placés avant chaque passage à niveau dans les 2 sens, hors emprise des quais
+  const isInsideT14Station = (sPos: number) =>
+    stations.some((st) => sPos >= st.s - 58 && sPos <= st.s + 8);
+
   intersections.forEach((sig) => {
     if (sig.s > 130) {
-      // Sens aller (Cab A, vers +s) : implanté 120m avant le PN à droite (x = +2.2m), face dirigée vers -s (-1)
+      const sSb = sig.s - 120;
+      // Sens aller (Cab A, vers +s) : implanté 120m avant le PN à droite (x = +2.2m), ou à gauche (-2.15m) si en zone quai
       signs.push({
         id: `t14-sifflet-${sig.id}-sb`,
-        s: sig.s - 120,
+        s: sSb,
         kind: 'GONG',
         label: 'S',
-        lateralX: 2.2,
+        lateralX: isInsideT14Station(sSb) ? -2.15 : 2.2,
         faceDir: -1,
       });
     }

@@ -425,7 +425,8 @@ export function drawT14ScenerySlice(
   rainIntensity: number,
   side: -1 | 1,
   drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: CameraPoint[], fill: string) => void,
-  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: CameraPoint, p1: CameraPoint, stroke: string, width: number) => void
+  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: CameraPoint, p1: CameraPoint, stroke: string, width: number) => void,
+  suppressRightFence = false
 ) {
   const hash = Math.abs(Math.sin((sPos * 0.317 + side * 17.3)) * 10000) % 1;
   const hash2 = Math.abs(Math.sin((sPos * 0.719 + side * 31.1)) * 10000) % 1;
@@ -462,8 +463,10 @@ export function drawT14ScenerySlice(
     );
   }
 
-  // 2. Clôture champêtre continue (en campagne) ou muret briard (en bourg) à x = ±4.9m
+  // 2. Clôture champêtre continue (en campagne) ou muret briard (en bourg) à x = ±4.9m (hors emprise quai côté +4.9m)
   const fenceX = side * 4.9;
+  const drawFenceHere = !(side > 0 && suppressRightFence);
+  if (drawFenceHere) {
   if (isVillage) {
     // Muret bas en pierre meulière le long des jardins
     drawClippedQuad(
@@ -509,6 +512,7 @@ export function drawT14ScenerySlice(
         ctx.stroke();
       }
     }
+  }
   }
 
   // 3. Maisons briardes traditionnelles 3D (façade + pignon + toit tuiles + cheminée)
@@ -682,13 +686,157 @@ export function drawT14ScenerySlice(
   }
 }
 
+const T14_NEAR_Z = 0.45;
+
+function drawT14ClippedQuad(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera3DLike,
+  pts: CameraPoint[],
+  fillStyle: string,
+  strokeStyle?: string,
+  strokeWidth = 0.8
+) {
+  const poly: CameraPoint[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const cur = pts[i];
+    const prev = pts[(i + pts.length - 1) % pts.length];
+    const curIn = cur.rz >= T14_NEAR_Z;
+    const prevIn = prev.rz >= T14_NEAR_Z;
+    if (curIn !== prevIn) {
+      const t = (T14_NEAR_Z - prev.rz) / (cur.rz - prev.rz);
+      const rx = prev.rx + (cur.rx - prev.rx) * t;
+      const ry = prev.ry + (cur.ry - prev.ry) * t;
+      const scale = cam.focal / T14_NEAR_Z;
+      poly.push({
+        x: cam.centerX + rx * scale,
+        y: cam.centerY - ry * scale,
+        scale,
+        rx,
+        ry,
+        rz: T14_NEAR_Z,
+        wy: prev.wy + (cur.wy - prev.wy) * t,
+      });
+    }
+    if (curIn) poly.push(cur);
+  }
+  if (poly.length < 3) return;
+  ctx.beginPath();
+  ctx.moveTo(poly[0].x, poly[0].y);
+  for (let i = 1; i < poly.length; i++) {
+    ctx.lineTo(poly[i].x, poly[i].y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+  if (strokeStyle) {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = strokeWidth;
+    ctx.stroke();
+  }
+}
+
+function drawT14Box3D(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera3DLike,
+  xMin: number,
+  xMax: number,
+  yBot: number,
+  yTop: number,
+  sMin: number,
+  sMax: number,
+  colFrontBack: string,
+  colSide: string,
+  colTopBot: string,
+  strokeCol?: string
+) {
+  const bendMid = cam.curveLookup((sMin + sMax) * 0.5 - cam.camS);
+  if (cam.camX < xMin + bendMid) {
+    drawT14ClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(xMin, yBot, sMin),
+        cam.projectRaw(xMin, yBot, sMax),
+        cam.projectRaw(xMin, yTop, sMax),
+        cam.projectRaw(xMin, yTop, sMin),
+      ],
+      colSide,
+      strokeCol
+    );
+  } else if (cam.camX > xMax + bendMid) {
+    drawT14ClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(xMax, yBot, sMin),
+        cam.projectRaw(xMax, yBot, sMax),
+        cam.projectRaw(xMax, yTop, sMax),
+        cam.projectRaw(xMax, yTop, sMin),
+      ],
+      colSide,
+      strokeCol
+    );
+  }
+  if (cam.camY > yTop) {
+    drawT14ClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(xMin, yTop, sMax),
+        cam.projectRaw(xMax, yTop, sMax),
+        cam.projectRaw(xMax, yTop, sMin),
+        cam.projectRaw(xMin, yTop, sMin),
+      ],
+      colTopBot,
+      strokeCol
+    );
+  } else if (cam.camY < yBot) {
+    drawT14ClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(xMin, yBot, sMax),
+        cam.projectRaw(xMax, yBot, sMax),
+        cam.projectRaw(xMax, yBot, sMin),
+        cam.projectRaw(xMin, yBot, sMin),
+      ],
+      colTopBot,
+      strokeCol
+    );
+  }
+  if (cam.camS < sMin) {
+    drawT14ClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(xMin, yBot, sMin),
+        cam.projectRaw(xMax, yBot, sMin),
+        cam.projectRaw(xMax, yTop, sMin),
+        cam.projectRaw(xMin, yTop, sMin),
+      ],
+      colFrontBack,
+      strokeCol
+    );
+  } else if (cam.camS > sMax) {
+    drawT14ClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(xMin, yBot, sMax),
+        cam.projectRaw(xMax, yBot, sMax),
+        cam.projectRaw(xMax, yTop, sMax),
+        cam.projectRaw(xMin, yTop, sMax),
+      ],
+      colFrontBack,
+      strokeCol
+    );
+  }
+}
+
 /**
  * Dessine un passage à niveau automatique SAL-2 (PN n° 1 à 7 du T14) :
- * - Deux demi-barrières parallèles à la voie ferrée (x = -4.5m côté gauche / x = +4.5m côté droit)
- *   qui pivotent le long de l'axe de la chaussée sans jamais empiéter sur le gabarit tram
- * - Croix de Saint-André rouge et blanche
- * - Double feu rouge R24 clignotant en alternance + boîtier sonnerie
- * - Contrepoids et lisse rayée rouge/blanc à abaissement progressif
+ * - Socle motorisé, mât, boîtier R24, croix de Saint-André et contrepoids avec vraie épaisseur 3D
+ * - Deux demi-barrières parallèles à la voie ferrée (x = -4.55m côté gauche / x = +4.55m côté droit)
  */
 export function drawT14LevelCrossing3D(
   ctx: CanvasRenderingContext2D,
@@ -702,16 +850,12 @@ export function drawT14LevelCrossing3D(
   const isActive = barrierCloseFrac > 0.03;
   const blinkAlt = Math.floor(timeMs / 340) % 2 === 0;
 
-  // Deux ensembles SAL-2 diagonalement opposés :
-  // - x = -4.5, s = ix.s - 4.7 : barre la voie routière gauche (lane 0 : s = ix.s - 2.3) vers +s
-  // - x = +4.5, s = ix.s + 4.7 : barre la voie routière droite (lane 1 : s = ix.s + 2.3) vers -s
   const units: { id: 'NEG_S' | 'POS_S'; postX: number; postS: number; swingDirS: 1 | -1 }[] = [
     { id: 'NEG_S', postX: -4.55, postS: s - 4.75, swingDirS: 1 },
     { id: 'POS_S', postX: 4.55, postS: s + 4.75, swingDirS: -1 },
   ];
   const filtered = onlySide ? units.filter((u) => u.id === onlySide) : units;
 
-  // Trier du plus loin au plus proche de la caméra pour éviter tout recouvrement
   filtered.sort((a, b) => {
     const za = cam.projectRaw(a.postX, 0, a.postS).rz;
     const zb = cam.projectRaw(b.postX, 0, b.postS).rz;
@@ -725,35 +869,67 @@ export function drawT14LevelCrossing3D(
 
     const sc = postBase.scale;
 
-    // 1. Socle béton & mécanisme motorisé SAL-2 au pied du mât
-    const pedTop = cam.project(postX, 1.15, postS);
-    if (pedTop) {
-      const pw = Math.max(4, sc * 0.42);
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(postBase.x - pw * 0.5, pedTop.y, pw, postBase.y - pedTop.y);
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(postBase.x - pw * 0.5, pedTop.y, pw, postBase.y - pedTop.y);
-    }
+    // 1. Socle béton & coffret moteur SAL-2 en prisme 3D
+    drawT14Box3D(
+      ctx,
+      cam,
+      postX - 0.24,
+      postX + 0.24,
+      0.02,
+      1.16,
+      postS - 0.24,
+      postS + 0.24,
+      '#334155',
+      '#1E293B',
+      '#64748B',
+      '#475569'
+    );
 
-    // 2. Mât vertical principal + sonnerie cylindrique
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = Math.max(2, sc * 0.14);
-    ctx.beginPath();
-    ctx.moveTo(postBase.x, postBase.y);
-    ctx.lineTo(postTop.x, postTop.y);
-    ctx.stroke();
+    // 2. Mât vertical principal 3D + boîtier sonnerie 3D
+    drawT14Box3D(
+      ctx,
+      cam,
+      postX - 0.075,
+      postX + 0.075,
+      1.16,
+      3.06,
+      postS - 0.075,
+      postS + 0.075,
+      '#CBD5E1',
+      '#94A3B8',
+      '#E2E8F0'
+    );
 
-    const bellP = cam.project(postX, 2.88, postS);
-    if (bellP && sc > 2.2) {
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      ctx.arc(bellP.x, bellP.y, Math.max(2, sc * 0.14), 0, Math.PI * 2);
-      ctx.fill();
-    }
+    drawT14Box3D(
+      ctx,
+      cam,
+      postX - 0.13,
+      postX + 0.13,
+      2.76,
+      3.0,
+      postS - 0.12,
+      postS + 0.12,
+      '#475569',
+      '#334155',
+      '#64748B'
+    );
 
-    // 3. Croix de Saint-André blanche à pointes rouges (y = 2.45m)
-    const crossP = cam.project(postX, 2.48, postS);
+    // 3. Croix de Saint-André blanche à pointes rouges (y = 2.48m) sur plan épais
+    const crossFaceS = cam.camS < postS ? postS - 0.095 : postS + 0.095;
+    drawT14Box3D(
+      ctx,
+      cam,
+      postX - 0.14,
+      postX + 0.14,
+      2.34,
+      2.62,
+      postS - 0.09,
+      postS + 0.09,
+      '#334155',
+      '#1E293B',
+      '#475569'
+    );
+    const crossP = cam.project(postX, 2.48, crossFaceS);
     if (crossP) {
       const cw = Math.max(4.5, crossP.scale * 0.36);
       const ch = cw * 0.72;
@@ -781,20 +957,26 @@ export function drawT14LevelCrossing3D(
       ctx.stroke();
     }
 
-    // 4. Double feu rouge clignotant R24 (y = 1.88m)
-    const lightC = cam.project(postX, 1.88, postS);
+    // 4. Double feu rouge clignotant R24 dans caisson 3D (0.22m d'épaisseur)
+    drawT14Box3D(
+      ctx,
+      cam,
+      postX - 0.32,
+      postX + 0.32,
+      1.71,
+      2.05,
+      postS - 0.11,
+      postS + 0.11,
+      '#090D12',
+      '#1E293B',
+      '#334155',
+      '#CBD5E1'
+    );
+    const lightFaceS = cam.camS < postS ? postS - 0.115 : postS + 0.115;
+    const lightC = cam.project(postX, 1.88, lightFaceS);
     if (lightC) {
       const ls = lightC.scale;
       const boxW = Math.max(6, ls * 0.62);
-      const boxH = Math.max(3.5, ls * 0.3);
-      ctx.fillStyle = '#090D12';
-      ctx.beginPath();
-      ctx.roundRect(lightC.x - boxW * 0.5, lightC.y - boxH * 0.5, boxW, boxH, Math.max(2, boxH * 0.4));
-      ctx.fill();
-      ctx.strokeStyle = '#F8FAFC';
-      ctx.lineWidth = Math.max(0.8, ls * 0.03);
-      ctx.stroke();
-
       const lr = Math.max(1.6, ls * 0.11);
       const lxOff = boxW * 0.24;
       const leftOn = isActive && blinkAlt;
@@ -823,7 +1005,6 @@ export function drawT14LevelCrossing3D(
     const pivotY = 1.05;
     const armLenM = 4.65;
     const counterLenM = 1.15;
-    // barAngleRad = PI*0.48 (levée) -> 0 (horizontale baissée à travers la chaussée)
     const barAngleRad = (1 - barrierCloseFrac) * (Math.PI * 0.48);
     const cosA = Math.cos(barAngleRad);
     const sinA = Math.sin(barAngleRad);
@@ -844,7 +1025,6 @@ export function drawT14LevelCrossing3D(
       ctx.stroke();
     }
 
-    // Lisse segmentée rouge et blanc en 6 tronçons 3D perspective
     const segments = 6;
     for (let segIdx = 0; segIdx < segments; segIdx++) {
       const d0 = (segIdx / segments) * armLenM;
@@ -1052,13 +1232,33 @@ export function drawT14CatenaryMast(
 
   const mastScale = (mastBase.scale + mastTop.scale) * 0.5;
 
-  // 1. Mât profilé IPE acier SNCF gris galva
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = Math.max(1.4, mastScale * 0.16);
-  ctx.beginPath();
-  ctx.moveTo(mastBase.x, mastBase.y);
-  ctx.lineTo(mastTop.x, mastTop.y);
-  ctx.stroke();
+  // 1. Socle béton + Mât profilé IPE acier SNCF 3D gris galva
+  drawT14Box3D(
+    ctx,
+    cam,
+    mastX - 0.18,
+    mastX + 0.18,
+    0.02,
+    0.34,
+    sPos - 0.18,
+    sPos + 0.18,
+    '#64748B',
+    '#475569',
+    '#94A3B8'
+  );
+  drawT14Box3D(
+    ctx,
+    cam,
+    mastX - 0.09,
+    mastX + 0.09,
+    0.34,
+    6.4,
+    sPos - 0.09,
+    sPos + 0.09,
+    '#475569',
+    '#334155',
+    '#64748B'
+  );
 
   // 2. Bras de rappel et console caténaire vers le fil de contact
   ctx.strokeStyle = '#64748B';

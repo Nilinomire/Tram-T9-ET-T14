@@ -138,7 +138,9 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
 
   return (
     <div
-      className={`cockpit-touch flex items-stretch gap-3 rounded-xl border p-2.5 ${
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      className={`cockpit-touch flex select-none items-stretch gap-3 rounded-xl border p-2.5 ${
         isDualis
           ? 'border-[#00A88F]/35 bg-[#0A1724]'
           : 'border-slate-800 bg-[#0D151E]'
@@ -159,7 +161,9 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className={`relative h-[138px] w-20 cursor-ns-resize touch-none rounded-xl border sm:h-[152px] sm:w-24 ${
+          onContextMenu={(e) => e.preventDefault()}
+          onDragStart={(e) => e.preventDefault()}
+          className={`relative h-[138px] w-20 cursor-ns-resize touch-none select-none rounded-xl border sm:h-[152px] sm:w-24 ${
             isDualis
               ? 'border-[#164E52] bg-[#060E14]'
               : 'border-slate-700 bg-[#080D13]'
@@ -247,14 +251,15 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           onPointerUp={stopRamp}
           onPointerLeave={stopRamp}
           onPointerCancel={stopRamp}
+          onContextMenu={(e) => e.preventDefault()}
           aria-label="Augmenter la traction progressivement"
-          className={`flex min-h-[48px] min-w-[56px] items-center justify-center rounded-xl border transition active:scale-95 ${
+          className={`flex min-h-[48px] min-w-[56px] touch-none select-none items-center justify-center rounded-xl border transition active:scale-95 ${
             isDualis
               ? 'border-teal-500/45 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25'
               : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
           }`}
         >
-          <ChevronUp className="h-6 w-6" />
+          <ChevronUp className="h-6 w-6 pointer-events-none" />
         </button>
 
         <button
@@ -263,7 +268,8 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
             if (throttleCommand !== 0) triggerHaptic('NEUTRAL');
             onSetCommand(0);
           }}
-          className="flex min-h-[42px] min-w-[56px] items-center justify-center rounded-xl border border-slate-700 bg-slate-800/85 px-2 text-xs font-bold text-slate-100 transition active:scale-95 hover:bg-slate-700"
+          onContextMenu={(e) => e.preventDefault()}
+          className="flex min-h-[42px] min-w-[56px] touch-none select-none items-center justify-center rounded-xl border border-slate-700 bg-slate-800/85 px-2 text-xs font-bold text-slate-100 transition active:scale-95 hover:bg-slate-700"
         >
           Neutre
         </button>
@@ -274,10 +280,11 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
           onPointerUp={stopRamp}
           onPointerLeave={stopRamp}
           onPointerCancel={stopRamp}
+          onContextMenu={(e) => e.preventDefault()}
           aria-label="Freiner progressivement"
-          className="flex min-h-[48px] min-w-[56px] items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-300 transition active:scale-95 hover:bg-amber-500/25"
+          className="flex min-h-[48px] min-w-[56px] touch-none select-none items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-300 transition active:scale-95 hover:bg-amber-500/25"
         >
-          <ChevronDown className="h-6 w-6" />
+          <ChevronDown className="h-6 w-6 pointer-events-none" />
         </button>
       </div>
 
@@ -290,9 +297,10 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
               triggerHaptic('VALIDATION');
               onReleaseEmergency();
             }}
-            className="flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-amber-400 bg-amber-500/20 px-2 text-center text-xs font-bold text-amber-200 transition active:scale-95 sm:min-h-[152px]"
+            onContextMenu={(e) => e.preventDefault()}
+            className="flex h-full min-h-[138px] min-w-[68px] touch-none select-none flex-col items-center justify-center gap-1 rounded-xl border-2 border-amber-400 bg-amber-500/20 px-2 text-center text-xs font-bold text-amber-200 transition active:scale-95 sm:min-h-[152px]"
           >
-            <OctagonAlert className="h-7 w-7 text-amber-400" />
+            <OctagonAlert className="h-7 w-7 text-amber-400 pointer-events-none" />
             <span>Réarmer</span>
             <span>FU</span>
           </button>
@@ -303,13 +311,14 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
               triggerHaptic('EMERGENCY');
               onEmergencyBrake();
             }}
-            className={`flex h-full min-h-[138px] min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 text-center text-xs font-bold text-white shadow-lg transition active:scale-95 sm:min-h-[152px] ${
+            onContextMenu={(e) => e.preventDefault()}
+            className={`flex h-full min-h-[138px] min-w-[68px] touch-none select-none flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 text-center text-xs font-bold text-white shadow-lg transition active:scale-95 sm:min-h-[152px] ${
               isDualis
                 ? 'border-rose-300/80 bg-[#C8102E] hover:bg-rose-600'
                 : 'border-red-400/70 bg-red-600 hover:bg-red-500'
             }`}
           >
-            <OctagonAlert className="h-7 w-7" />
+            <OctagonAlert className="h-7 w-7 pointer-events-none" />
             <span>ARRÊT</span>
             <span>URGENCE</span>
           </button>

@@ -11,6 +11,7 @@ import {
   Play,
   Settings,
   Shuffle,
+  Smartphone,
   Sun,
   TrainFront,
   User,
@@ -26,6 +27,12 @@ import {
   saveTargetFps,
   TargetFpsOption,
 } from '../sim/displaySettings';
+import {
+  HAPTIC_EVENT_NAME,
+  isHapticEnabled,
+  setHapticEnabled,
+  triggerHaptic,
+} from '../sim/hapticUtility';
 import {
   formatServiceClock,
 } from '../sim/t9LineData';
@@ -149,6 +156,13 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   const [ambientVol, setAmbientVol] = useState(() => audioEngine.getAmbientVolume());
   const [voiceVol, setVoiceVol] = useState(() => audioEngine.getVoiceVolume());
   const [targetFps, setTargetFps] = useState<TargetFpsOption>(() => getSavedTargetFps());
+  const [hapticEnabled, setHapticState] = useState<boolean>(() => isHapticEnabled());
+
+  React.useEffect(() => {
+    const syncHaptic = () => setHapticState(isHapticEnabled());
+    window.addEventListener(HAPTIC_EVENT_NAME, syncHaptic);
+    return () => window.removeEventListener(HAPTIC_EVENT_NAME, syncHaptic);
+  }, []);
 
   const lineCfg = getLineConfig(lineId);
   const hourDecimal = (startMinuteOfDay / 60) % 24;
@@ -169,6 +183,15 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   const handleTargetFpsChange = (fps: TargetFpsOption) => {
     setTargetFps(fps);
     saveTargetFps(fps);
+  };
+
+  const handleToggleHaptic = () => {
+    const next = !hapticEnabled;
+    setHapticEnabled(next);
+    setHapticState(next);
+    if (next) {
+      triggerHaptic('CONTROL');
+    }
   };
 
   const builtRoute = buildRouteForLine(lineId, direction, startStationIdx);
@@ -839,6 +862,36 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Vibrations / Retour haptique */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0B1117] p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <Smartphone
+                    className={`h-4 w-4 ${hapticEnabled ? 'text-teal-400' : 'text-slate-500'}`}
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-white">
+                      Vibrations (Retour haptique)
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Micro-impulsions douces sur commandes, portes et manipulateur
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hapticEnabled}
+                  onClick={handleToggleHaptic}
+                  className={`min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-bold transition ${
+                    hapticEnabled
+                      ? 'border-teal-400 bg-teal-500/25 text-teal-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700'
+                  }`}
+                >
+                  {hapticEnabled ? 'Activées' : 'Désactivées'}
+                </button>
               </div>
             </div>
 

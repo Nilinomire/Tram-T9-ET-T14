@@ -7,6 +7,7 @@ import {
   SlidersHorizontal,
   TrainFront,
 } from 'lucide-react';
+import { triggerHaptic } from '../sim/hapticUtility';
 import {
   InteractActionInfo,
   LineId,
@@ -139,7 +140,11 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
   }, []);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      className="pointer-events-none absolute inset-0 z-20 flex select-none flex-col justify-between p-3"
+    >
       {/* Top Sandbox / Walking HUD */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -194,8 +199,12 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
           <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
             <button
               type="button"
-              onClick={onToggleSit}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
+              onClick={() => {
+                triggerHaptic('CONTROL');
+                onToggleSit();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              className="flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
             >
               <Armchair className="h-3.5 w-3.5 text-amber-300" />
               <span>{walk.seated ? 'Se relever' : 'S’asseoir'}</span>
@@ -205,6 +214,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
               defaultValue=""
               onChange={(e) => {
                 if (e.target.value !== '') {
+                  triggerHaptic('INTERFACE');
                   onTeleportWalk(Number(e.target.value));
                   e.target.value = '';
                 }
@@ -224,8 +234,12 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
 
             <button
               type="button"
-              onClick={onOpenSandbox}
-              className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0 ${isT14 ? 'border-teal-400/50 text-teal-200' : 'border-sky-400/50 text-sky-200'}`}
+              onClick={() => {
+                triggerHaptic('INTERFACE');
+                onOpenSandbox();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0 ${isT14 ? 'border-teal-400/50 text-teal-200' : 'border-sky-400/50 text-sky-200'}`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
               <span>Bac à Sable</span>
@@ -233,8 +247,12 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
 
             <button
               type="button"
-              onClick={onReturnToDrive}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold text-white shadow-lg transition hover:brightness-110 active:scale-95 whitespace-nowrap shrink-0"
+              onClick={() => {
+                triggerHaptic('VALIDATION');
+                onReturnToDrive();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              className="flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold text-white shadow-lg transition hover:brightness-110 active:scale-95 whitespace-nowrap shrink-0"
               style={{ backgroundColor: isT14 ? '#00A88F' : '#0066CC', borderColor: isT14 ? '#5EEAD4' : '#93C5FD' }}
             >
               <TrainFront className="h-3.5 w-3.5" />
@@ -243,8 +261,12 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
 
             <button
               type="button"
-              onClick={onRecenterLook}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
+              onClick={() => {
+                triggerHaptic('INTERFACE');
+                onRecenterLook();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              className="flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
             >
               <Compass className={`h-3.5 w-3.5 ${doorRepairActive ? 'text-amber-400' : 'text-sky-400'}`} />
               <span>
@@ -439,6 +461,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             resetStick();
           }}
           onPointerCancel={resetStick}
+          onContextMenu={(e) => e.preventDefault()}
           className="pointer-events-auto relative flex h-[168px] w-[168px] touch-none select-none items-center justify-center rounded-full border-2 border-slate-600/85 bg-[#0B121B]/80 shadow-xl"
           aria-label="Joystick de déplacement"
         >
@@ -459,16 +482,18 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            triggerHaptic('VALIDATION');
             onInteract();
           }}
+          onContextMenu={(e) => e.preventDefault()}
           disabled={!interactAction}
-          className={`pointer-events-auto flex min-h-[58px] min-w-[168px] items-center justify-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-bold shadow-xl transition active:scale-95 ${
+          className={`pointer-events-auto flex min-h-[58px] min-w-[168px] touch-none select-none items-center justify-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-bold shadow-xl transition active:scale-95 ${
             interactAction
               ? 'border-sky-300 bg-[#0066CC] text-white hover:bg-[#0077ED]'
               : 'border-slate-700/80 bg-[#0E1622]/85 text-slate-400'
           }`}
         >
-          <Hand className="h-5 w-5 shrink-0" />
+          <Hand className="h-5 w-5 shrink-0 pointer-events-none" />
           <span>{interactAction ? interactAction.label : 'Passez par une porte ouverte'}</span>
         </button>
       </div>

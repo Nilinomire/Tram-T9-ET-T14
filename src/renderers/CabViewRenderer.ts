@@ -1187,6 +1187,108 @@ export class CabViewRenderer {
     this.drawClippedQuad(ctx, cam, this.quad4Buf, fillStyle, strokeStyle, strokeWidth);
   }
 
+  private drawWorldBox(
+    ctx: CanvasRenderingContext2D,
+    cam: Camera3D,
+    xMin: number,
+    xMax: number,
+    yBot: number,
+    yTop: number,
+    sMin: number,
+    sMax: number,
+    colFrontBack: string,
+    colSide: string,
+    colTopBot: string,
+    strokeCol?: string,
+    strokeWidth = 0.8
+  ) {
+    const loX = Math.min(xMin, xMax);
+    const hiX = Math.max(xMin, xMax);
+    const loY = Math.min(yBot, yTop);
+    const hiY = Math.max(yBot, yTop);
+    const loS = Math.min(sMin, sMax);
+    const hiS = Math.max(sMin, sMax);
+    const bendMid = cam.curveLookup((loS + hiS) * 0.5 - cam.camS);
+
+    if (cam.camX < loX + bendMid) {
+      this.drawClippedQuad4(
+        ctx,
+        cam,
+        cam.projectRaw(loX, loY, loS),
+        cam.projectRaw(loX, loY, hiS),
+        cam.projectRaw(loX, hiY, hiS),
+        cam.projectRaw(loX, hiY, loS),
+        colSide,
+        strokeCol,
+        strokeWidth
+      );
+    } else if (cam.camX > hiX + bendMid) {
+      this.drawClippedQuad4(
+        ctx,
+        cam,
+        cam.projectRaw(hiX, loY, loS),
+        cam.projectRaw(hiX, loY, hiS),
+        cam.projectRaw(hiX, hiY, hiS),
+        cam.projectRaw(hiX, hiY, loS),
+        colSide,
+        strokeCol,
+        strokeWidth
+      );
+    }
+
+    if (cam.camY > hiY) {
+      this.drawClippedQuad4(
+        ctx,
+        cam,
+        cam.projectRaw(loX, hiY, hiS),
+        cam.projectRaw(hiX, hiY, hiS),
+        cam.projectRaw(hiX, hiY, loS),
+        cam.projectRaw(loX, hiY, loS),
+        colTopBot,
+        strokeCol,
+        strokeWidth
+      );
+    } else if (cam.camY < loY) {
+      this.drawClippedQuad4(
+        ctx,
+        cam,
+        cam.projectRaw(loX, loY, hiS),
+        cam.projectRaw(hiX, loY, hiS),
+        cam.projectRaw(hiX, loY, loS),
+        cam.projectRaw(loX, loY, loS),
+        colTopBot,
+        strokeCol,
+        strokeWidth
+      );
+    }
+
+    if (cam.camS < loS) {
+      this.drawClippedQuad4(
+        ctx,
+        cam,
+        cam.projectRaw(loX, loY, loS),
+        cam.projectRaw(hiX, loY, loS),
+        cam.projectRaw(hiX, hiY, loS),
+        cam.projectRaw(loX, hiY, loS),
+        colFrontBack,
+        strokeCol,
+        strokeWidth
+      );
+    } else if (cam.camS > hiS) {
+      this.drawClippedQuad4(
+        ctx,
+        cam,
+        cam.projectRaw(loX, loY, hiS),
+        cam.projectRaw(hiX, loY, hiS),
+        cam.projectRaw(hiX, hiY, hiS),
+        cam.projectRaw(loX, hiY, hiS),
+        colFrontBack,
+        strokeCol,
+        strokeWidth
+      );
+    }
+  }
+
   private getTimeOfDayLighting(hourDecimal: number): {
     daylight: number;
     twilight: number;
@@ -1310,6 +1412,8 @@ export class CabViewRenderer {
       ctx.translate(-cam.centerX, -cam.centerY);
     }
 
+    const isT14Line = engine.lineId === 'T14';
+
     // 1. Sky Background & Atmospheric Horizon (ancré en coordonnées monde azimut/élévation)
     this.drawSky(
       ctx,
@@ -1325,7 +1429,8 @@ export class CabViewRenderer {
       weather.rainIntensity,
       weather.fogIntensity,
       weather.frostIntensity,
-      isMirrorView
+      isMirrorView,
+      isT14Line
     );
 
     // 2. Ground Base below horizon (overscan pour absorber le roulis et le tangage cabine)
@@ -1340,8 +1445,6 @@ export class CabViewRenderer {
       ctx.fillStyle = this.shadeHex(baseGroundHex, tod.dayFactor, tod.twilight * 0.25);
       ctx.fillRect(-260, groundTopY, width + 520, height + 260 - groundTopY);
     }
-
-    const isT14Line = engine.lineId === 'T14';
     // 3. Corridor Road/Esplanade/Platform Base in bidirectional longitudinal slices around camS
     const minRenderS = Math.max(
       isT14Line
@@ -2437,13 +2540,13 @@ export class CabViewRenderer {
         scenerySegIdx++;
       }
       const seg = segLenScenery > 0 ? segments[scenerySegIdx] : getSceneryAt(segments, sPos);
-      while (ixScan < ixCount && intersections[ixScan].s <= sPos - 18) {
+      while (ixScan < ixCount && intersections[ixScan].s <= sPos - 14) {
         ixScan++;
       }
       let nearIx = false;
       for (let j = ixScan; j < ixCount; j++) {
         const ix = intersections[j];
-        if (ix.s >= sPos + 18) break;
+        if (ix.s >= sPos + 34) break;
         if (ix.kind === 'INTERSECTION') {
           nearIx = true;
           break;
@@ -2454,12 +2557,16 @@ export class CabViewRenderer {
           stationScan++;
         }
         let nearStationFurniture = false;
+        let suppressT14RightFence = false;
         let suppressRightBuilding = false;
         for (let sj = stationScan; sj < stationCount; sj++) {
           const st = stations[sj];
-          if (st.s - 62 > sPos) break;
+          if (st.s - 72 > sPos) break;
           if (sPos >= st.s - 60 && sPos <= st.s + 18) {
             nearStationFurniture = true;
+          }
+          if (sPos + 24 >= st.s - 58 && sPos <= st.s + 10) {
+            suppressT14RightFence = true;
           }
           if (
             (st.id === 'aeroport-orly-t4' && sPos >= st.s - 14 && sPos <= st.s + 32) ||
@@ -2493,7 +2600,8 @@ export class CabViewRenderer {
                       weather.rainIntensity,
                       side,
                       (c, cm, q, fill) => this.drawClippedQuad(c, cm, q, fill),
-                      (c, cm, p0, p1, col, w) => this.drawClippedLine(c, cm, p0, p1, col, w)
+                      (c, cm, p0, p1, col, w) => this.drawClippedLine(c, cm, p0, p1, col, w),
+                      suppressT14RightFence
                     )
                   : this.drawScenerySlice(
                       ctx,
@@ -3292,7 +3400,8 @@ export class CabViewRenderer {
     rainIntensity = 0,
     fogIntensity = 0,
     frostIntensity = 0,
-    isMirrorView = false
+    isMirrorView = false,
+    isT14Line = false
   ) {
     const skyTopY = -260;
     const hSky = Math.min(height + 260, Math.max(skyTopY + 4, cam.horizonY + 4));
@@ -3561,7 +3670,7 @@ export class CabViewRenderer {
       }
     }
 
-    // Silhouette urbaine parisienne lointaine ancrée sur 360° en azimut monde
+    // Silhouette urbaine parisienne lointaine ancrée sur 360° en azimut monde (T9 uniquement)
     if (!isMirrorView) {
       const horizonHazeCol =
         tod.nightAmount > 0.7
@@ -3574,48 +3683,50 @@ export class CabViewRenderer {
       ctx.fillStyle = horizonHazeCol;
       ctx.fillRect(-260, cam.horizonY - 22, width + 520, 26);
 
-      const skySilCol =
-        tod.nightAmount > 0.65
-          ? 'rgba(15, 23, 42, 0.52)'
-          : tod.twilight > 0.25
-            ? 'rgba(67, 56, 78, 0.32)'
-            : 'rgba(71, 85, 105, 0.24)';
-      const sectorCount = 72;
-      const sectorStep = (Math.PI * 2) / sectorCount;
-      const fogScale = 1 - fogIntensity * 0.45;
-      ctx.fillStyle = skySilCol;
-      ctx.beginPath();
-      for (let i = 0; i < sectorCount; i++) {
-        const az0 = i * sectorStep;
-        const az1 = az0 + sectorStep * 0.84;
-        const p0 = this.projectSkyPoint(cam, az0, 0);
-        const p1 = this.projectSkyPoint(cam, az1, 0);
-        if (!p0 || !p1) continue;
-        const minX = Math.min(p0.x, p1.x);
-        const maxX = Math.max(p0.x, p1.x);
-        if (maxX < -60 || minX > width + 60 || maxX - minX > width * 0.8) continue;
-        const hEl = (i % 7 === 0 ? 0.056 : i % 5 === 0 ? 0.041 : i % 3 === 0 ? 0.025 : 0.017) * fogScale;
-        const pTop0 = this.projectSkyPoint(cam, az0, hEl);
-        const pTop1 = this.projectSkyPoint(cam, az1, hEl);
-        if (!pTop0 || !pTop1) continue;
-        ctx.moveTo(p0.x, p0.y + 3);
-        ctx.lineTo(pTop0.x, pTop0.y);
-        ctx.lineTo(pTop1.x, pTop1.y);
-        ctx.lineTo(p1.x, p1.y + 3);
-        ctx.closePath();
-      }
-      ctx.fill();
-
-      if (tod.nightAmount > 0.5) {
-        ctx.fillStyle = Math.floor(timeMs / 750) % 2 === 0 ? '#EF4444' : '#7F1D1D';
+      if (!isT14Line) {
+        const skySilCol =
+          tod.nightAmount > 0.65
+            ? 'rgba(15, 23, 42, 0.52)'
+            : tod.twilight > 0.25
+              ? 'rgba(67, 56, 78, 0.32)'
+              : 'rgba(71, 85, 105, 0.24)';
+        const sectorCount = 72;
+        const sectorStep = (Math.PI * 2) / sectorCount;
+        const fogScale = 1 - fogIntensity * 0.45;
+        ctx.fillStyle = skySilCol;
         ctx.beginPath();
-        for (let i = 0; i < sectorCount; i += 7) {
-          const azMid = (i + 0.42) * sectorStep;
-          const pBeacon = this.projectSkyPoint(cam, azMid, 0.058 * fogScale);
-          if (!pBeacon || pBeacon.x < -30 || pBeacon.x > width + 30) continue;
-          ctx.rect(pBeacon.x - 1, pBeacon.y - 2, 2, 2);
+        for (let i = 0; i < sectorCount; i++) {
+          const az0 = i * sectorStep;
+          const az1 = az0 + sectorStep * 0.84;
+          const p0 = this.projectSkyPoint(cam, az0, 0);
+          const p1 = this.projectSkyPoint(cam, az1, 0);
+          if (!p0 || !p1) continue;
+          const minX = Math.min(p0.x, p1.x);
+          const maxX = Math.max(p0.x, p1.x);
+          if (maxX < -60 || minX > width + 60 || maxX - minX > width * 0.8) continue;
+          const hEl = (i % 7 === 0 ? 0.056 : i % 5 === 0 ? 0.041 : i % 3 === 0 ? 0.025 : 0.017) * fogScale;
+          const pTop0 = this.projectSkyPoint(cam, az0, hEl);
+          const pTop1 = this.projectSkyPoint(cam, az1, hEl);
+          if (!pTop0 || !pTop1) continue;
+          ctx.moveTo(p0.x, p0.y + 3);
+          ctx.lineTo(pTop0.x, pTop0.y);
+          ctx.lineTo(pTop1.x, pTop1.y);
+          ctx.lineTo(p1.x, p1.y + 3);
+          ctx.closePath();
         }
         ctx.fill();
+
+        if (tod.nightAmount > 0.5) {
+          ctx.fillStyle = Math.floor(timeMs / 750) % 2 === 0 ? '#EF4444' : '#7F1D1D';
+          ctx.beginPath();
+          for (let i = 0; i < sectorCount; i += 7) {
+            const azMid = (i + 0.42) * sectorStep;
+            const pBeacon = this.projectSkyPoint(cam, azMid, 0.058 * fogScale);
+            if (!pBeacon || pBeacon.x < -30 || pBeacon.x > width + 30) continue;
+            ctx.rect(pBeacon.x - 1, pBeacon.y - 2, 2, 2);
+          }
+          ctx.fill();
+        }
       }
     }
 
@@ -4573,33 +4684,40 @@ export class CabViewRenderer {
     const top = cam.project(xPos, 2.7, sPos);
     if (!top || top.scale * 0.42 < 1.5) return;
 
-    this.drawClippedLine(
+    const hw = 0.42;
+    this.drawWorldBox(
       ctx,
       cam,
-      cam.projectRaw(xPos, 0, sPos),
-      cam.projectRaw(xPos, 2.28, sPos),
+      xPos - 0.045,
+      xPos + 0.045,
+      0.02,
+      2.28,
+      sPos - 0.045,
+      sPos + 0.045,
       '#94A3B8',
-      Math.max(0.8, top.scale * 0.08)
+      '#64748B',
+      '#CBD5E1'
     );
 
-    const hw = 0.42;
+    const depthHalf = 0.035;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - hw,
+      xPos + hw,
+      2.7 - hw,
+      2.7 + hw,
+      sPos - depthHalf,
+      sPos + depthHalf,
+      '#334155',
+      '#64748B',
+      '#475569',
+      '#1E293B',
+      1.0
+    );
+
     const frontFacing = this.isSignalFrontFacing(cam, sPos, faceDir);
-    if (!frontFacing) {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xPos - hw, 2.7 - hw, sPos),
-          cam.projectRaw(xPos + hw, 2.7 - hw, sPos),
-          cam.projectRaw(xPos + hw, 2.7 + hw, sPos),
-          cam.projectRaw(xPos - hw, 2.7 + hw, sPos),
-        ],
-        '#334155',
-        '#1E293B',
-        1.2
-      );
-      return;
-    }
+    if (!frontFacing) return;
 
     const tex = this.getWorldSignTexture(`TIV:${limitKmh}`, 128, 128, (c, w, h) => {
       c.fillStyle = '#0F172A';
@@ -4613,7 +4731,8 @@ export class CabViewRenderer {
       c.textBaseline = 'middle';
       c.fillText(String(limitKmh), w * 0.5, h * 0.52);
     });
-    this.drawTexturedQuadCross(ctx, cam, tex, sPos, xPos - hw, xPos + hw, 2.7 - hw, 2.7 + hw, 1);
+    const faceS = sPos + faceDir * (depthHalf + 0.005);
+    this.drawTexturedQuadCross(ctx, cam, tex, faceS, xPos - hw, xPos + hw, 2.7 - hw, 2.7 + hw, 1);
   }
 
   private drawTrackSign(ctx: CanvasRenderingContext2D, cam: Camera3D, sign: TrackSign) {
@@ -4628,33 +4747,42 @@ export class CabViewRenderer {
     const hh =
       sign.kind === 'TIROIR_STOP' || sign.kind === 'STOP_45M' ? 0.29 : 0.34;
 
-    this.drawClippedLine(
+    this.drawWorldBox(
       ctx,
       cam,
-      cam.projectRaw(xPos, 0, sign.s),
-      cam.projectRaw(xPos, heightM - hh, sign.s),
+      xPos - 0.04,
+      xPos + 0.04,
+      0.02,
+      heightM - hh,
+      sign.s - 0.04,
+      sign.s + 0.04,
       '#94A3B8',
-      Math.max(0.8, top.scale * 0.07)
+      '#64748B',
+      '#CBD5E1'
+    );
+
+    const depthHalf = 0.032;
+    const plateHalfW = sign.kind === 'SWITCH_AHEAD' ? hw * 0.85 : hw;
+    const plateHalfH = sign.kind === 'SWITCH_AHEAD' ? hh * 0.85 : hh;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - plateHalfW,
+      xPos + plateHalfW,
+      heightM - plateHalfH,
+      heightM + plateHalfH,
+      sign.s - depthHalf,
+      sign.s + depthHalf,
+      '#334155',
+      '#64748B',
+      '#475569',
+      '#1E293B',
+      1.0
     );
 
     const faceDir: 1 | -1 = sign.faceDir ?? (sign.kind === 'TIROIR_STOP' ? 1 : -1);
     const frontFacing = this.isSignalFrontFacing(cam, sign.s, faceDir);
-    if (!frontFacing) {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xPos - hw, heightM - hh, sign.s),
-          cam.projectRaw(xPos + hw, heightM - hh, sign.s),
-          cam.projectRaw(xPos + hw, heightM + hh, sign.s),
-          cam.projectRaw(xPos - hw, heightM + hh, sign.s),
-        ],
-        '#334155',
-        '#1E293B',
-        1.2
-      );
-      return;
-    }
+    if (!frontFacing) return;
 
     const tex =
       sign.kind === 'GONG'
@@ -4729,11 +4857,12 @@ export class CabViewRenderer {
                 c.fillText('AIG', 0, 2);
               });
 
+    const faceS = sign.s + faceDir * (depthHalf + 0.005);
     this.drawTexturedQuadCross(
       ctx,
       cam,
       tex,
-      sign.s,
+      faceS,
       xPos - hw,
       xPos + hw,
       heightM - hh,
@@ -4772,149 +4901,368 @@ export class CabViewRenderer {
       }
     };
 
-    addItem(middleS, platformX, 0.2, () => {
-      const slices = 8;
-      for (let i = 0; i < slices; i++) {
-        const s0 = sStart + (span * i) / slices;
-        const s1 = sStart + (span * (i + 1)) / slices;
+    // 1. Rampes PMR d'accès + Tablier béton du quai avec bande podotactile & muret extérieur
+    addItem(
+      sStart - 2.5,
+      platformX,
+      0.18,
+      () => {
         this.drawClippedQuad(
           ctx,
           cam,
           [
-            cam.projectRaw(xTrackEdge, 0.38, s1),
-            cam.projectRaw(xOuterEdge, 0.38, s1),
-            cam.projectRaw(xOuterEdge, 0.38, s0),
-            cam.projectRaw(xTrackEdge, 0.38, s0),
+            cam.projectRaw(xTrackEdge, 0.04, sStart - 5),
+            cam.projectRaw(xOuterEdge, 0.04, sStart - 5),
+            cam.projectRaw(xOuterEdge, 0.38, sStart),
+            cam.projectRaw(xTrackEdge, 0.38, sStart),
           ],
-          this.shadeHex(i % 2 === 0 ? '#C9D0D3' : '#D8DEDF', dayFactor)
+          this.shadeHex('#B8C0C4', dayFactor)
         );
-      }
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xTrackEdge, 0.4, sEnd),
-          cam.projectRaw(xTrackEdge + dirSign * 0.42, 0.4, sEnd),
-          cam.projectRaw(xTrackEdge + dirSign * 0.42, 0.4, sStart),
-          cam.projectRaw(xTrackEdge, 0.4, sStart),
-        ],
-        '#E7B93F'
-      );
-    });
-
-    const shelterStart = sStart + span * 0.32;
-    const shelterEnd = sStart + span * 0.72;
-    const shelterInnerX = xTrackEdge + dirSign * 0.85;
-    const shelterOuterX = xOuterEdge - dirSign * 0.15;
-    addItem((shelterStart + shelterEnd) * 0.5, platformX, 2.8, () => {
-      for (const supportS of [shelterStart, (shelterStart + shelterEnd) * 0.5, shelterEnd]) {
-        for (const x of [shelterInnerX, shelterOuterX]) {
-          this.drawClippedLine(
-            ctx,
-            cam,
-            cam.projectRaw(x, 0.4, supportS),
-            cam.projectRaw(x, 2.75, supportS),
-            '#475569',
-            2.2
-          );
-        }
-      }
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(shelterInnerX - dirSign * 0.35, 2.82, shelterEnd),
-          cam.projectRaw(shelterOuterX + dirSign * 0.35, 2.82, shelterEnd),
-          cam.projectRaw(shelterOuterX + dirSign * 0.35, 2.82, shelterStart),
-          cam.projectRaw(shelterInnerX - dirSign * 0.35, 2.82, shelterStart),
-        ],
-        '#647C7C',
-        '#334155',
-        1
-      );
-    });
-
-    const benchS = (shelterStart + shelterEnd) * 0.5;
-    const benchX = shelterOuterX - dirSign * 0.35;
-    addItem(benchS, benchX, 0.65, () => {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(benchX - 0.25, 0.82, benchS + 1.4),
-          cam.projectRaw(benchX + 0.25, 0.82, benchS + 1.4),
-          cam.projectRaw(benchX + 0.25, 0.82, benchS - 1.4),
-          cam.projectRaw(benchX - 0.25, 0.82, benchS - 1.4),
-        ],
-        '#755A42'
-      );
-    });
-
-    const boardS = sStart + span * 0.8;
-    const boardX = xOuterEdge - dirSign * 0.5;
-    addItem(boardS, boardX, 2.15, () => {
-      const arrivals = sielInfo
-        ? (sielInfo.combinedArrivals && sielInfo.combinedArrivals.length > 0
-            ? sielInfo.combinedArrivals
-            : sielInfo.dir1Label.toLowerCase().includes(destinationLabel.toLowerCase())
-              ? sielInfo.dir1Arrivals
-              : sielInfo.dir2Arrivals
-          ).slice(0, 4)
-        : [];
-      const boardTexture = this.getSielBoardTexture(
-        sielInfo?.stationName ?? st.name,
-        destinationLabel,
-        arrivals,
-        sielInfo?.clockLabel ?? '08H00',
-        sielInfo?.lineDisruptionMessage ?? null,
-        timeMs
-      );
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(boardX - dirSign * 0.86, 1.25, boardS),
-          cam.projectRaw(boardX + dirSign * 0.86, 1.25, boardS),
-          cam.projectRaw(boardX + dirSign * 0.86, 2.95, boardS),
-          cam.projectRaw(boardX - dirSign * 0.86, 2.95, boardS),
-        ],
-        '#0B2447',
-        '#00A88F',
-        1.5
-      );
-      this.drawTexturedQuadCross(
-        ctx,
-        cam,
-        boardTexture,
-        boardS,
-        boardX - dirSign * 0.78,
-        boardX + dirSign * 0.78,
-        1.38,
-        2.82,
-        2
-      );
-    });
-
-    const signX = (xTrackEdge + xOuterEdge) * 0.5;
-    for (const signS of [sStart + 9, sEnd - 9]) {
-      addItem(signS, signX, 2.3, () => {
-        this.drawClippedLine(
+      },
+      3.5
+    );
+    addItem(
+      sEnd + 2.5,
+      platformX,
+      0.18,
+      () => {
+        this.drawClippedQuad(
           ctx,
           cam,
-          cam.projectRaw(signX, 0.38, signS),
-          cam.projectRaw(signX, 2.45, signS),
+          [
+            cam.projectRaw(xTrackEdge, 0.38, sEnd),
+            cam.projectRaw(xOuterEdge, 0.38, sEnd),
+            cam.projectRaw(xOuterEdge, 0.04, sEnd + 5),
+            cam.projectRaw(xTrackEdge, 0.04, sEnd + 5),
+          ],
+          this.shadeHex('#B8C0C4', dayFactor)
+        );
+      },
+      3.5
+    );
+
+    addItem(
+      middleS,
+      platformX,
+      0.2,
+      () => {
+        const slices = 8;
+        for (let i = 0; i < slices; i++) {
+          const s0 = sStart + (span * i) / slices;
+          const s1 = sStart + (span * (i + 1)) / slices;
+          this.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(xTrackEdge, 0.38, s1),
+              cam.projectRaw(xOuterEdge, 0.38, s1),
+              cam.projectRaw(xOuterEdge, 0.38, s0),
+              cam.projectRaw(xTrackEdge, 0.38, s0),
+            ],
+            this.shadeHex(i % 2 === 0 ? '#C9D0D3' : '#D8DEDF', dayFactor)
+          );
+        }
+        // Joue verticale côté voie ferrée
+        this.drawClippedQuad4(
+          ctx,
+          cam,
+          cam.projectRaw(xTrackEdge, 0.38, sEnd),
+          cam.projectRaw(xTrackEdge, 0.03, sEnd),
+          cam.projectRaw(xTrackEdge, 0.03, sStart),
+          cam.projectRaw(xTrackEdge, 0.38, sStart),
+          '#252C34'
+        );
+        // Bande podotactile jaune de sécurité
+        this.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xTrackEdge, 0.4, sEnd),
+            cam.projectRaw(xTrackEdge + dirSign * 0.42, 0.4, sEnd),
+            cam.projectRaw(xTrackEdge + dirSign * 0.42, 0.4, sStart),
+            cam.projectRaw(xTrackEdge, 0.4, sStart),
+          ],
+          '#E7B93F'
+        );
+        // Bordure basse extérieure 3D (ouvert aux extrémités sStart..sStart+3.5 & sEnd-3.5..sEnd)
+        this.drawWorldBox(
+          ctx,
+          cam,
+          xOuterEdge - dirSign * 0.12,
+          xOuterEdge + dirSign * 0.1,
+          0.38,
+          0.66,
+          sStart + 3.5,
+          sEnd - 3.5,
+          this.shadeHex('#94A3B8', dayFactor),
+          this.shadeHex('#64748B', dayFactor),
+          this.shadeHex('#CBD5E1', dayFactor)
+        );
+      },
+      3.5
+    );
+
+    // 2. Abri voyageur Transilien décalé vers l'extérieur (2.80..5.10m, large passage libre devant) + vraie 3D
+    const shelterStart = sStart + span * 0.3;
+    const shelterEnd = sStart + span * 0.7;
+    const shelterInnerX = xTrackEdge + dirSign * 1.45;
+    const shelterOuterX = xOuterEdge - dirSign * 0.25;
+    addItem(
+      (shelterStart + shelterEnd) * 0.5,
+      (shelterInnerX + shelterOuterX) * 0.5,
+      1.6,
+      () => {
+        // Paroi vitrée arrière 3D
+        this.drawWorldBox(
+          ctx,
+          cam,
+          shelterOuterX - 0.035,
+          shelterOuterX + 0.035,
+          0.46,
+          2.68,
+          shelterStart,
+          shelterEnd,
+          'rgba(148, 197, 233, 0.36)',
+          'rgba(71, 85, 105, 0.72)',
+          '#334155',
           '#475569',
+          0.9
+        );
+        // Poteaux porteurs 3D
+        for (const supportS of [shelterStart, (shelterStart + shelterEnd) * 0.5, shelterEnd]) {
+          for (const px of [shelterInnerX, shelterOuterX]) {
+            this.drawWorldBox(
+              ctx,
+              cam,
+              px - 0.06,
+              px + 0.06,
+              0.38,
+              2.74,
+              supportS - 0.06,
+              supportS + 0.06,
+              '#475569',
+              '#334155',
+              '#64748B'
+            );
+          }
+        }
+        // Dalle de toiture 3D épaisse (0.14 m)
+        this.drawWorldBox(
+          ctx,
+          cam,
+          Math.min(shelterInnerX - dirSign * 0.28, shelterOuterX + dirSign * 0.22),
+          Math.max(shelterInnerX - dirSign * 0.28, shelterOuterX + dirSign * 0.22),
+          2.72,
+          2.86,
+          shelterStart - 0.25,
+          shelterEnd + 0.25,
+          '#475569',
+          '#334155',
+          '#647C7C',
+          '#1E293B',
+          0.9
+        );
+      },
+      0.5
+    );
+
+    // 3. Banc bois 3D avec piètement et dossier + Poubelle 3D sous/près de l'abri
+    const benchS = (shelterStart + shelterEnd) * 0.5;
+    const benchX = shelterOuterX - dirSign * 0.46;
+    addItem(benchS, benchX, 0.65, () => {
+      for (const legS of [benchS - 1.05, benchS + 1.05]) {
+        this.drawWorldBox(
+          ctx,
+          cam,
+          benchX - 0.16,
+          benchX + 0.16,
+          0.38,
+          0.78,
+          legS - 0.06,
+          legS + 0.06,
+          '#334155',
+          '#1E293B',
+          '#475569'
+        );
+      }
+      this.drawWorldBox(
+        ctx,
+        cam,
+        benchX - 0.24,
+        benchX + 0.24,
+        0.78,
+        0.86,
+        benchS - 1.45,
+        benchS + 1.45,
+        '#755A42',
+        '#5C432F',
+        '#8F7054'
+      );
+      this.drawWorldBox(
+        ctx,
+        cam,
+        benchX + dirSign * 0.17 - 0.04,
+        benchX + dirSign * 0.17 + 0.04,
+        0.9,
+        1.22,
+        benchS - 1.45,
+        benchS + 1.45,
+        '#755A42',
+        '#5C432F',
+        '#8F7054'
+      );
+    });
+
+    const binS = shelterEnd + 1.25;
+    const binX = shelterOuterX - dirSign * 0.52;
+    addItem(binS, binX, 0.85, () => {
+      this.drawWorldBox(
+        ctx,
+        cam,
+        binX - 0.21,
+        binX + 0.21,
+        0.38,
+        1.22,
+        binS - 0.21,
+        binS + 0.21,
+        '#1E293B',
+        '#0F172A',
+        '#334155'
+      );
+      this.drawWorldBox(
+        ctx,
+        cam,
+        binX - 0.22,
+        binX + 0.22,
+        1.22,
+        1.32,
+        binS - 0.22,
+        binS + 0.22,
+        '#00A88F',
+        '#0F766E',
+        '#2DD4BF'
+      );
+    });
+
+    // 4. Écran SNCF INFOGARE 3D bien centré dans le quai (boardX = 4.20m) sur double piètement acier
+    const boardS = sStart + span * 0.8;
+    const boardX = xOuterEdge - dirSign * 1.15;
+    addItem(boardS, boardX, 2.0, () => {
+      const bProj = cam.project(boardX, 2.1, boardS);
+      if (!bProj || bProj.scale * 0.45 < 1.5) return;
+
+      for (const lx of [boardX - 0.54, boardX + 0.54]) {
+        this.drawWorldBox(
+          ctx,
+          cam,
+          lx - 0.055,
+          lx + 0.055,
+          0.38,
+          1.28,
+          boardS - 0.055,
+          boardS + 0.055,
+          '#475569',
+          '#334155',
+          '#64748B'
+        );
+      }
+
+      const depthHalf = 0.11;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        boardX - 0.86,
+        boardX + 0.86,
+        1.26,
+        2.94,
+        boardS - depthHalf,
+        boardS + depthHalf,
+        '#0B2447',
+        '#19376D',
+        '#334155',
+        '#00A88F',
+        1.2
+      );
+
+      if (bProj.rz <= 145) {
+        const arrivals = sielInfo
+          ? (sielInfo.combinedArrivals && sielInfo.combinedArrivals.length > 0
+              ? sielInfo.combinedArrivals
+              : sielInfo.dir1Label.toLowerCase().includes(destinationLabel.toLowerCase())
+                ? sielInfo.dir1Arrivals
+                : sielInfo.dir2Arrivals
+            ).slice(0, 4)
+          : [];
+        const boardTexture = this.getSielBoardTexture(
+          sielInfo?.stationName ?? st.name,
+          destinationLabel,
+          arrivals,
+          sielInfo?.clockLabel ?? '08H00',
+          sielInfo?.lineDisruptionMessage ?? null,
+          timeMs
+        );
+        const lcdFaceS = cam.camS < boardS ? boardS - depthHalf - 0.006 : boardS + depthHalf + 0.006;
+        this.drawTexturedQuadCross(
+          ctx,
+          cam,
+          boardTexture,
+          lcdFaceS,
+          boardX - 0.78,
+          boardX + 0.78,
+          1.38,
+          2.82,
           2
         );
+      }
+    });
+
+    // 5. Plaques de gare SNCF Transilien 3D décalées sur la bordure extérieure (x = 4.99m, jamais au milieu du quai)
+    const signX = xOuterEdge - dirSign * 0.36;
+    for (const signS of [sStart + 9, sEnd - 9]) {
+      addItem(signS, signX, 2.3, () => {
+        for (const ps of [signS - 1.15, signS + 1.15]) {
+          this.drawWorldBox(
+            ctx,
+            cam,
+            signX - 0.055,
+            signX + 0.055,
+            0.38,
+            2.12,
+            ps - 0.055,
+            ps + 0.055,
+            '#334155',
+            '#1E293B',
+            '#475569'
+          );
+        }
+        const halfThickX = 0.06;
+        this.drawWorldBox(
+          ctx,
+          cam,
+          signX - halfThickX,
+          signX + halfThickX,
+          2.08,
+          2.76,
+          signS - 1.48,
+          signS + 1.48,
+          '#0B2447',
+          '#19376D',
+          '#334155',
+          '#1E3A8A',
+          1.0
+        );
+        const bendSign = cam.curveLookup(signS - cam.camS);
+        const texFaceX =
+          cam.camX < signX + bendSign ? signX - halfThickX - 0.006 : signX + halfThickX + 0.006;
         this.drawTexturedQuadVertical(
           ctx,
           cam,
-          this.getStationBannerTexture(st.name, destinationLabel),
-          signX,
-          signS - 1.45,
-          signS + 1.45,
-          2.08,
-          2.72,
+          getT14StationSignTexture(st.name, destinationLabel),
+          texFaceX,
+          signS - 1.44,
+          signS + 1.44,
+          2.1,
+          2.74,
           2
         );
       });
@@ -5555,22 +5903,37 @@ export class CabViewRenderer {
       );
     }
 
-    // (c) Bancs en pierre claire intégrés le long de l'abri (symétriques dans l'abri)
+    // (c) Bancs en pierre claire 3D avec socle intégrés le long de l'abri (symétriques dans l'abri)
     for (const benchS of [shStart + 4.5, shStart + 11.5, shStart + 18.5]) {
       const benchX = shBackX - dirSign * 0.48;
       addItem(benchS, benchX, 0.65, () => {
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(benchX - dirSign * 0.28, 0.82, benchS + 1.6),
-            cam.projectRaw(benchX + dirSign * 0.28, 0.82, benchS + 1.6),
-            cam.projectRaw(benchX + dirSign * 0.28, 0.82, benchS - 1.6),
-            cam.projectRaw(benchX - dirSign * 0.28, 0.82, benchS - 1.6),
-          ],
+          benchX - 0.19,
+          benchX + 0.19,
+          0.38,
+          0.7,
+          benchS - 1.38,
+          benchS + 1.38,
+          this.shadeHex('#94A3B8', dayFactor),
+          this.shadeHex('#64748B', dayFactor),
+          this.shadeHex('#94A3B8', dayFactor)
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          benchX - 0.28,
+          benchX + 0.28,
+          0.7,
+          0.83,
+          benchS - 1.6,
+          benchS + 1.6,
+          this.shadeHex('#BFB8AD', dayFactor),
+          this.shadeHex('#A8A29E', dayFactor),
           this.shadeHex('#CFC8BE', dayFactor),
           '#64748B',
-          1.1
+          0.9
         );
       });
     }
@@ -5579,31 +5942,35 @@ export class CabViewRenderer {
     const binS = isRightPlat ? shEnd + 1.1 : shStart - 1.1;
     const binX = shBackX - dirSign * 0.95;
     addItem(binS, binX, 0.85, () => {
-      this.drawClippedQuad(
+      this.drawWorldBox(
         ctx,
         cam,
-        [
-          cam.projectRaw(binX - 0.22, 0.38, binS),
-          cam.projectRaw(binX + 0.22, 0.38, binS),
-          cam.projectRaw(binX + 0.22, 1.32, binS),
-          cam.projectRaw(binX - 0.22, 1.32, binS),
-        ],
-        this.shadeHex('#262B31', dayFactor)
+        binX - 0.22,
+        binX + 0.22,
+        0.38,
+        1.19,
+        binS - 0.22,
+        binS + 0.22,
+        this.shadeHex('#262B31', dayFactor),
+        this.shadeHex('#1A1E24', dayFactor),
+        '#334155'
       );
-      this.drawClippedQuad(
+      this.drawWorldBox(
         ctx,
         cam,
-        [
-          cam.projectRaw(binX - 0.23, 1.19, binS),
-          cam.projectRaw(binX + 0.23, 1.19, binS),
-          cam.projectRaw(binX + 0.23, 1.32, binS),
-          cam.projectRaw(binX - 0.23, 1.32, binS),
-        ],
-        '#94A3B8'
+        binX - 0.23,
+        binX + 0.23,
+        1.19,
+        1.32,
+        binS - 0.23,
+        binS + 0.23,
+        '#94A3B8',
+        '#64748B',
+        '#CBD5E1'
       );
     });
 
-    // (e) Afficheur dynamique SIEL suspendu au centre de chaque abri (toujours devant la verrière, jamais masqué)
+    // (e) Afficheur dynamique SIEL 3D suspendu au centre de chaque abri (double face & caisson épais)
     const sielS = (shStart + shEnd) * 0.5;
     const sielX = shFrontX - dirSign * 0.45;
     addItem(
@@ -5614,42 +5981,49 @@ export class CabViewRenderer {
         const bCenter = cam.project(sielX, 2.68, sielS);
         if (!bCenter || bCenter.scale * 0.58 < 2) return;
 
-        const strutW = Math.max(0.7, bCenter.scale * 0.025);
         for (const ox of [-0.45, 0.45]) {
-          this.drawClippedLine(
+          this.drawWorldBox(
             ctx,
             cam,
-            cam.projectRaw(sielX + ox, 3.38, sielS),
-            cam.projectRaw(sielX + ox, 2.98, sielS),
+            sielX + ox - 0.03,
+            sielX + ox + 0.03,
+            2.98,
+            3.38,
+            sielS - 0.03,
+            sielS + 0.03,
             '#374151',
-            strutW
+            '#1F2937',
+            '#4B5563'
           );
         }
 
-        // Caisson opaque d'encadrement derrière la dalle SIEL
-        this.drawClippedQuad(
+        const depthHalf = 0.11;
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(sielX - 0.9, 2.36, sielS),
-            cam.projectRaw(sielX + 0.9, 2.36, sielS),
-            cam.projectRaw(sielX + 0.9, 3.0, sielS),
-            cam.projectRaw(sielX - 0.9, 3.0, sielS),
-          ],
+          sielX - 0.9,
+          sielX + 0.9,
+          2.36,
+          3.0,
+          sielS - depthHalf,
+          sielS + depthHalf,
           '#0B1117',
+          '#1E293B',
+          '#334155',
           '#475569',
-          1.2
+          1.0
         );
 
+        const sielFaceS = cam.camS < sielS ? sielS - depthHalf - 0.006 : sielS + depthHalf + 0.006;
         if (bCenter.rz > 140 || !sielInfo) {
           this.drawClippedQuad(
             ctx,
             cam,
             [
-              cam.projectRaw(sielX - 0.87, 2.39, sielS),
-              cam.projectRaw(sielX + 0.87, 2.39, sielS),
-              cam.projectRaw(sielX + 0.87, 2.97, sielS),
-              cam.projectRaw(sielX - 0.87, 2.97, sielS),
+              cam.projectRaw(sielX - 0.87, 2.39, sielFaceS),
+              cam.projectRaw(sielX + 0.87, 2.39, sielFaceS),
+              cam.projectRaw(sielX + 0.87, 2.97, sielFaceS),
+              cam.projectRaw(sielX - 0.87, 2.97, sielFaceS),
             ],
             '#0F172A'
           );
@@ -5676,7 +6050,7 @@ export class CabViewRenderer {
           ctx,
           cam,
           sielTex,
-          sielS,
+          sielFaceS,
           sielX - 0.87,
           sielX + 0.87,
           2.39,
@@ -5687,12 +6061,26 @@ export class CabViewRenderer {
       -0.3
     );
 
-    // (f) Grand Totem vertical T9 Île-de-France Mobilités 3D (symétrie centrale)
+    // (f) Grand Totem vertical T9 Île-de-France Mobilités 3D (monolithe épais)
     const totemS = isRightPlat ? sEnd - 8.2 : sStart + 8.2;
     const totemX = xOuterEdge - dirSign * 0.62;
     addItem(totemS, totemX, 3.0, () => {
       const b = cam.project(totemX, 3.0, totemS);
       if (!b || b.scale * 0.52 < 1.2) return;
+      const depthHalf = 0.16;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        totemX - 0.26,
+        totemX + 0.26,
+        0.38,
+        6.1,
+        totemS - depthHalf,
+        totemS + depthHalf,
+        '#24333C',
+        '#1A252C',
+        '#334155'
+      );
       const tex = this.getWorldSignTexture(`TOTEM:${dirSign}`, 64, 360, (c, w, h) => {
         c.fillStyle = '#24333C';
         c.fillRect(0, 0, w, h);
@@ -5706,11 +6094,12 @@ export class CabViewRenderer {
         c.textBaseline = 'middle';
         c.fillText('T9', w * 0.5, h * 0.87);
       });
+      const totemFaceS = cam.camS < totemS ? totemS - depthHalf - 0.006 : totemS + depthHalf + 0.006;
       this.drawTexturedQuadCross(
         ctx,
         cam,
         tex,
-        totemS,
+        totemFaceS,
         totemX - 0.26,
         totemX + 0.26,
         0.38,
@@ -5766,20 +6155,41 @@ export class CabViewRenderer {
       });
     }
 
-    // (h) Repère lumineux de précision d'arrêt "ARRÊT 45m" en 3D (symétrie centrale)
+    // (h) Repère lumineux de précision d'arrêt "ARRÊT 45m" en 3D épaisse (symétrie centrale)
     if (Math.abs(cam.camS - st.s) < 155) {
       const stopMarkS = isRightPlat ? sEnd - 6 : sStart + 6;
       const stopMarkX = xTrackEdge + dirSign * 0.32;
       addItem(stopMarkS, stopMarkX, 1.4, () => {
         const pTop = cam.project(stopMarkX, 1.55, stopMarkS);
         if (!pTop || pTop.scale * 0.56 < 2) return;
-        this.drawClippedLine(
+        this.drawWorldBox(
           ctx,
           cam,
-          cam.projectRaw(stopMarkX, 0.34, stopMarkS),
-          cam.projectRaw(stopMarkX, 1.4, stopMarkS),
+          stopMarkX - 0.035,
+          stopMarkX + 0.035,
+          0.34,
+          1.4,
+          stopMarkS - 0.035,
+          stopMarkS + 0.035,
           '#FACC15',
-          Math.max(0.8, pTop.scale * 0.06)
+          '#CA8A04',
+          '#FEF08A'
+        );
+        const depthHalf = 0.04;
+        this.drawWorldBox(
+          ctx,
+          cam,
+          stopMarkX - 0.28,
+          stopMarkX + 0.28,
+          1.4,
+          1.7,
+          stopMarkS - depthHalf,
+          stopMarkS + depthHalf,
+          '#0B1117',
+          '#1E293B',
+          '#334155',
+          '#FACC15',
+          0.9
         );
         const tex45 = this.getWorldSignTexture('PLAT:45M', 160, 88, (c, w, h) => {
           c.fillStyle = '#0B1117';
@@ -5793,11 +6203,12 @@ export class CabViewRenderer {
           c.textBaseline = 'middle';
           c.fillText('45m', w * 0.5, h * 0.52);
         });
+        const faceS = cam.camS < stopMarkS ? stopMarkS - depthHalf - 0.005 : stopMarkS + depthHalf + 0.005;
         this.drawTexturedQuadCross(
           ctx,
           cam,
           tex45,
-          stopMarkS,
+          faceS,
           stopMarkX - 0.28,
           stopMarkX + 0.28,
           1.4,
@@ -5807,29 +6218,46 @@ export class CabViewRenderer {
       });
     }
 
-    // (i) Grand panneau d'identification T9 texturé en bout de quai (symétrie centrale stricte)
+    // (i) Grand panneau d'identification T9 texturé en 3D en bout de quai (symétrie centrale stricte)
     const signZ = isRightPlat ? sEnd - 3.6 : sStart + 3.6;
     const signX0 = xTrackEdge + dirSign * 0.38;
     const signX1 = xTrackEdge + dirSign * 2.98;
     addItem(signZ, (signX0 + signX1) * 0.5, 2.4, () => {
       for (const pxPost of [signX0 + dirSign * 0.25, signX1 - dirSign * 0.25]) {
-        const pMid = cam.project(pxPost, 1.4, signZ);
-        if (pMid) {
-          this.drawClippedLine(
-            ctx,
-            cam,
-            cam.projectRaw(pxPost, 0.38, signZ),
-            cam.projectRaw(pxPost, 2.42, signZ),
-            '#374151',
-            Math.max(0.8, pMid.scale * 0.08)
-          );
-        }
+        this.drawWorldBox(
+          ctx,
+          cam,
+          pxPost - 0.045,
+          pxPost + 0.045,
+          0.38,
+          2.42,
+          signZ - 0.045,
+          signZ + 0.045,
+          '#374151',
+          '#1F2937',
+          '#4B5563'
+        );
       }
+      const depthHalf = 0.06;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        Math.min(signX0, signX1),
+        Math.max(signX0, signX1),
+        2.38,
+        2.94,
+        signZ - depthHalf,
+        signZ + depthHalf,
+        '#0F172A',
+        '#1E293B',
+        '#334155'
+      );
+      const signFaceS = cam.camS < signZ ? signZ - depthHalf - 0.006 : signZ + depthHalf + 0.006;
       this.drawTexturedQuadCross(
         ctx,
         cam,
         this.getStationBannerTexture(st.name, destinationLabel),
-        signZ,
+        signFaceS,
         signX0,
         signX1,
         2.38,
@@ -6062,47 +6490,41 @@ export class CabViewRenderer {
     if (!mastTop || mastTop.scale * 0.66 < 2) return;
 
     const hw = 0.33;
-    this.drawClippedLine(
+    this.drawWorldBox(
       ctx,
       cam,
-      cam.projectRaw(xPos, 0, sw.s),
-      cam.projectRaw(xPos, 3.35 - hw, sw.s),
+      xPos - 0.065,
+      xPos + 0.065,
+      0.02,
+      3.35 - hw,
+      sw.s - 0.065,
+      sw.s + 0.065,
       '#94A3B8',
-      Math.max(0.9, mastTop.scale * 0.14)
+      '#64748B',
+      '#CBD5E1'
+    );
+
+    const depthHalf = 0.12;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - hw,
+      xPos + hw,
+      3.35 - hw,
+      3.35 + hw,
+      sw.s - depthHalf,
+      sw.s + depthHalf,
+      '#090D12',
+      '#1E293B',
+      '#334155',
+      '#94A3B8',
+      1.1
     );
 
     const frontFacing = this.isSignalFrontFacing(cam, sw.s, faceDir);
-    if (!frontFacing) {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xPos - hw, 3.35 - hw, sw.s),
-          cam.projectRaw(xPos + hw, 3.35 - hw, sw.s),
-          cam.projectRaw(xPos + hw, 3.35 + hw, sw.s),
-          cam.projectRaw(xPos - hw, 3.35 + hw, sw.s),
-        ],
-        '#1E293B',
-        '#475569',
-        1.4
-      );
-      return;
-    }
+    if (!frontFacing) return;
 
-    this.drawClippedQuad(
-      ctx,
-      cam,
-      [
-        cam.projectRaw(xPos - hw, 3.35 - hw, sw.s),
-        cam.projectRaw(xPos + hw, 3.35 - hw, sw.s),
-        cam.projectRaw(xPos + hw, 3.35 + hw, sw.s),
-        cam.projectRaw(xPos - hw, 3.35 + hw, sw.s),
-      ],
-      '#090D12',
-      '#94A3B8',
-      1.4
-    );
-
+    const faceS = sw.s + faceDir * (depthHalf + 0.006);
     const aspectColor =
       sw.aspect === 'RED_HORIZONTAL'
         ? '#EF4444'
@@ -6119,16 +6541,16 @@ export class CabViewRenderer {
     const diagSign = faceDir === -1 ? -1 : 1;
     const pA =
       sw.aspect === 'RED_HORIZONTAL'
-        ? cam.projectRaw(xPos - barHalf, 3.35, sw.s)
+        ? cam.projectRaw(xPos - barHalf, 3.35, faceS)
         : sw.aspect === 'GREEN_VERTICAL'
-          ? cam.projectRaw(xPos, 3.35 - barHalf, sw.s)
-          : cam.projectRaw(xPos - diagSign * barHalf * 0.85, 3.35 - barHalf * 0.85, sw.s);
+          ? cam.projectRaw(xPos, 3.35 - barHalf, faceS)
+          : cam.projectRaw(xPos - diagSign * barHalf * 0.85, 3.35 - barHalf * 0.85, faceS);
     const pB =
       sw.aspect === 'RED_HORIZONTAL'
-        ? cam.projectRaw(xPos + barHalf, 3.35, sw.s)
+        ? cam.projectRaw(xPos + barHalf, 3.35, faceS)
         : sw.aspect === 'GREEN_VERTICAL'
-          ? cam.projectRaw(xPos, 3.35 + barHalf, sw.s)
-          : cam.projectRaw(xPos + diagSign * barHalf * 0.85, 3.35 + barHalf * 0.85, sw.s);
+          ? cam.projectRaw(xPos, 3.35 + barHalf, faceS)
+          : cam.projectRaw(xPos + diagSign * barHalf * 0.85, 3.35 + barHalf * 0.85, faceS);
     const boxPx = mastTop.scale * hw * 2;
     this.drawClippedLine(ctx, cam, pA, pB, aspectGlow, Math.max(2.6, boxPx * 0.34));
     this.drawClippedLine(ctx, cam, pA, pB, aspectColor, Math.max(1.2, boxPx * 0.16));
@@ -6147,54 +6569,63 @@ export class CabViewRenderer {
     if (!mastTop || mastTop.scale * 0.78 < 2) return;
 
     const hw = 0.39;
-    this.drawClippedLine(
+    this.drawWorldBox(
       ctx,
       cam,
-      cam.projectRaw(xPos, 0.03, sPos),
-      cam.projectRaw(xPos, 2.35 - hw, sPos),
+      xPos - 0.06,
+      xPos + 0.06,
+      0.03,
+      2.35 - hw,
+      sPos - 0.06,
+      sPos + 0.06,
       '#64748B',
-      Math.max(0.8, mastTop.scale * 0.12)
+      '#475569',
+      '#94A3B8'
+    );
+
+    const depthHalf = 0.12;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - hw,
+      xPos + hw,
+      2.35 - hw,
+      2.35 + hw,
+      sPos - depthHalf,
+      sPos + depthHalf,
+      '#090D12',
+      '#1E293B',
+      '#334155',
+      '#94A3B8',
+      1.1
+    );
+
+    const tagDepthHalf = 0.06;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - 0.56,
+      xPos + 0.56,
+      2.35 - hw - 0.36,
+      2.35 - hw - 0.04,
+      sPos - tagDepthHalf,
+      sPos + tagDepthHalf,
+      '#0F172A',
+      '#1E293B',
+      '#334155'
     );
 
     const frontFacing = this.isSignalFrontFacing(cam, sPos, faceDir);
-    if (!frontFacing) {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xPos - hw, 2.35 - hw, sPos),
-          cam.projectRaw(xPos + hw, 2.35 - hw, sPos),
-          cam.projectRaw(xPos + hw, 2.35 + hw, sPos),
-          cam.projectRaw(xPos - hw, 2.35 + hw, sPos),
-        ],
-        '#1E293B',
-        '#475569',
-        1.2
-      );
-      return;
-    }
+    if (!frontFacing) return;
 
-    this.drawClippedQuad(
-      ctx,
-      cam,
-      [
-        cam.projectRaw(xPos - hw, 2.35 - hw, sPos),
-        cam.projectRaw(xPos + hw, 2.35 - hw, sPos),
-        cam.projectRaw(xPos + hw, 2.35 + hw, sPos),
-        cam.projectRaw(xPos - hw, 2.35 + hw, sPos),
-      ],
-      '#090D12',
-      '#94A3B8',
-      1.4
-    );
-
+    const faceS = sPos + faceDir * (depthHalf + 0.006);
     const barHalf = hw * 0.62;
     const pA = shuntOpen
-      ? cam.projectRaw(xPos - barHalf * 0.85, 2.35 - barHalf * 0.85, sPos)
-      : cam.projectRaw(xPos - barHalf, 2.35, sPos);
+      ? cam.projectRaw(xPos - barHalf * 0.85, 2.35 - barHalf * 0.85, faceS)
+      : cam.projectRaw(xPos - barHalf, 2.35, faceS);
     const pB = shuntOpen
-      ? cam.projectRaw(xPos + barHalf * 0.85, 2.35 + barHalf * 0.85, sPos)
-      : cam.projectRaw(xPos + barHalf, 2.35, sPos);
+      ? cam.projectRaw(xPos + barHalf * 0.85, 2.35 + barHalf * 0.85, faceS)
+      : cam.projectRaw(xPos + barHalf, 2.35, faceS);
     const boxPx = mastTop.scale * hw * 2;
     this.drawClippedLine(
       ctx,
@@ -6226,11 +6657,12 @@ export class CabViewRenderer {
       c.textBaseline = 'middle';
       c.fillText(shuntOpen ? `${branchTag} · LIBRE` : `${branchTag} · FERMÉ`, w * 0.5, h * 0.54, w - 12);
     });
+    const tagFaceS = sPos + faceDir * (tagDepthHalf + 0.006);
     this.drawTexturedQuadCross(
       ctx,
       cam,
       tagTex,
-      sPos,
+      tagFaceS,
       xPos - 0.56,
       xPos + 0.56,
       2.35 - hw - 0.36,
@@ -6251,61 +6683,70 @@ export class CabViewRenderer {
     if (!mastTop || mastTop.scale * 0.8 < 2) return;
 
     const hw = 0.4;
-    this.drawClippedLine(
+    this.drawWorldBox(
       ctx,
       cam,
-      cam.projectRaw(xPos, 0.03, sPos),
-      cam.projectRaw(xPos, 2.55 - hw, sPos),
+      xPos - 0.06,
+      xPos + 0.06,
+      0.03,
+      2.55 - hw,
+      sPos - 0.06,
+      sPos + 0.06,
       '#64748B',
-      Math.max(0.8, mastTop.scale * 0.12)
+      '#475569',
+      '#94A3B8'
+    );
+
+    const depthHalf = 0.12;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - hw,
+      xPos + hw,
+      2.55 - hw,
+      2.55 + hw,
+      sPos - depthHalf,
+      sPos + depthHalf,
+      '#090D12',
+      '#1E293B',
+      '#334155',
+      '#94A3B8',
+      1.1
+    );
+
+    const tagDepthHalf = 0.06;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - 0.64,
+      xPos + 0.64,
+      2.55 - hw - 0.36,
+      2.55 - hw - 0.04,
+      sPos - tagDepthHalf,
+      sPos + tagDepthHalf,
+      '#0F172A',
+      '#1E293B',
+      '#334155'
     );
 
     const frontFacing = this.isSignalFrontFacing(cam, sPos, faceDir);
-    if (!frontFacing) {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xPos - hw, 2.55 - hw, sPos),
-          cam.projectRaw(xPos + hw, 2.55 - hw, sPos),
-          cam.projectRaw(xPos + hw, 2.55 + hw, sPos),
-          cam.projectRaw(xPos - hw, 2.55 + hw, sPos),
-        ],
-        '#1E293B',
-        '#475569',
-        1.2
-      );
-      return;
-    }
+    if (!frontFacing) return;
 
-    this.drawClippedQuad(
-      ctx,
-      cam,
-      [
-        cam.projectRaw(xPos - hw, 2.55 - hw, sPos),
-        cam.projectRaw(xPos + hw, 2.55 - hw, sPos),
-        cam.projectRaw(xPos + hw, 2.55 + hw, sPos),
-        cam.projectRaw(xPos - hw, 2.55 + hw, sPos),
-      ],
-      '#090D12',
-      '#94A3B8',
-      1.4
-    );
-
+    const faceS = sPos + faceDir * (depthHalf + 0.006);
     const isGreen = aspect === 'GREEN_VERTICAL';
     const isOrange = aspect === 'ORANGE_DIAGONAL';
     const barHalf = hw * 0.64;
     const diagSign = faceDir === -1 ? -1 : 1;
     const pA = isGreen
-      ? cam.projectRaw(xPos, 2.55 - barHalf, sPos)
+      ? cam.projectRaw(xPos, 2.55 - barHalf, faceS)
       : isOrange
-        ? cam.projectRaw(xPos - diagSign * barHalf * 0.85, 2.55 - barHalf * 0.85, sPos)
-        : cam.projectRaw(xPos - barHalf, 2.55, sPos);
+        ? cam.projectRaw(xPos - diagSign * barHalf * 0.85, 2.55 - barHalf * 0.85, faceS)
+        : cam.projectRaw(xPos - barHalf, 2.55, faceS);
     const pB = isGreen
-      ? cam.projectRaw(xPos, 2.55 + barHalf, sPos)
+      ? cam.projectRaw(xPos, 2.55 + barHalf, faceS)
       : isOrange
-        ? cam.projectRaw(xPos + diagSign * barHalf * 0.85, 2.55 + barHalf * 0.85, sPos)
-        : cam.projectRaw(xPos + barHalf, 2.55, sPos);
+        ? cam.projectRaw(xPos + diagSign * barHalf * 0.85, 2.55 + barHalf * 0.85, faceS)
+        : cam.projectRaw(xPos + barHalf, 2.55, faceS);
     const boxPx = mastTop.scale * hw * 2;
     this.drawClippedLine(
       ctx,
@@ -6341,11 +6782,12 @@ export class CabViewRenderer {
         w - 12
       );
     });
+    const tagFaceS = sPos + faceDir * (tagDepthHalf + 0.006);
     this.drawTexturedQuadCross(
       ctx,
       cam,
       tagTex,
-      sPos,
+      tagFaceS,
       xPos - 0.64,
       xPos + 0.64,
       2.55 - hw - 0.36,
@@ -6362,31 +6804,63 @@ export class CabViewRenderer {
     timeMs: number
   ) {
     const pulse = 0.55 + 0.45 * Math.sin(timeMs * 0.0045);
-    const bL = cam.project(centerX - 1.05, 0.05, sBuf);
-    const bR = cam.project(centerX + 1.05, 0.05, sBuf);
-    const bTopL = cam.project(centerX - 0.9, 1.05, sBuf);
-    const bTopR = cam.project(centerX + 0.9, 1.05, sBuf);
-    if (bL && bR && bTopL && bTopR) {
-      ctx.fillStyle = '#DC2626';
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(bL.x, bL.y);
-      ctx.lineTo(bTopL.x, bTopL.y);
-      ctx.lineTo(bTopR.x, bTopR.y);
-      ctx.lineTo(bR.x, bR.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    const pAnchor = cam.project(centerX, 0.5, sBuf);
+    if (!pAnchor) return;
 
+    this.drawWorldBox(
+      ctx,
+      cam,
+      centerX - 1.0,
+      centerX + 1.0,
+      0.04,
+      1.02,
+      sBuf - 0.45,
+      sBuf + 0.45,
+      '#DC2626',
+      '#991B1B',
+      '#B91C1C',
+      '#FACC15',
+      1.2
+    );
+    this.drawWorldBox(
+      ctx,
+      cam,
+      centerX - 1.08,
+      centerX + 1.08,
+      0.76,
+      0.98,
+      sBuf - 0.5,
+      sBuf + 0.5,
+      '#DC2626',
+      '#991B1B',
+      '#FACC15'
+    );
+    for (const bx of [centerX - 0.54, centerX + 0.54]) {
+      this.drawWorldBox(
+        ctx,
+        cam,
+        bx - 0.14,
+        bx + 0.14,
+        0.44,
+        0.68,
+        sBuf - 0.58,
+        sBuf + 0.58,
+        '#1E293B',
+        '#0F172A',
+        '#334155'
+      );
+    }
+
+    const lampFaceS = cam.camS < sBuf ? sBuf - 0.51 : sBuf + 0.51;
+    const lampL = cam.project(centerX - 0.42, 0.87, lampFaceS);
+    const lampR = cam.project(centerX + 0.42, 0.87, lampFaceS);
+    if (lampL && lampR) {
+      const r = Math.max(1.2, lampL.scale * 0.12);
       ctx.fillStyle = pulse > 0.35 ? '#FF3B30' : '#7F1D1D';
-      const r = bL.scale * 0.14;
-      if (r >= 1.2) {
-        ctx.beginPath();
-        ctx.arc(bTopL.x + (bTopR.x - bTopL.x) * 0.28, (bL.y + bTopL.y) * 0.5, r, 0, Math.PI * 2);
-        ctx.arc(bTopL.x + (bTopR.x - bTopL.x) * 0.72, (bL.y + bTopL.y) * 0.5, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.beginPath();
+      ctx.arc(lampL.x, lampL.y, r, 0, Math.PI * 2);
+      ctx.arc(lampR.x, lampR.y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -6449,29 +6923,33 @@ export class CabViewRenderer {
 
       const sTower = st.s + 26;
       pushTermItem(sTower, 17.5, 6, () => {
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(16.95, 0, sTower),
-            cam.projectRaw(18.05, 0, sTower),
-            cam.projectRaw(18.05, 13.5, sTower),
-            cam.projectRaw(16.95, 13.5, sTower),
-          ],
-          '#475569'
+          16.95,
+          18.05,
+          0,
+          13.5,
+          sTower - 0.55,
+          sTower + 0.55,
+          '#475569',
+          '#334155',
+          '#64748B'
         );
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(16.2, 13.5, sTower),
-            cam.projectRaw(18.8, 13.5, sTower),
-            cam.projectRaw(18.8, 16.2, sTower),
-            cam.projectRaw(16.2, 16.2, sTower),
-          ],
+          16.2,
+          18.8,
+          13.5,
+          16.2,
+          sTower - 1.3,
+          sTower + 1.3,
           '#0F172A',
+          '#1E293B',
+          '#334155',
           '#38BDF8',
-          1.2
+          1.1
         );
         const tCab = cam.project(17.5, 16.2, sTower);
         if (tCab) {
@@ -6493,25 +6971,28 @@ export class CabViewRenderer {
 
       const sTerm = st.s + 8;
       pushTermItem(sTerm, 10.7, 3.2, () => {
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(5.6, 0.2, sTerm),
-            cam.projectRaw(15.8, 0.2, sTerm),
-            cam.projectRaw(15.8, 6.4, sTerm),
-            cam.projectRaw(5.6, 6.4, sTerm),
-          ],
-          '#1E293B'
+          5.6,
+          15.8,
+          0.2,
+          6.4,
+          sTerm,
+          sTerm + 7.5,
+          '#1E293B',
+          '#0F172A',
+          '#334155'
         );
+        const glassS = cam.camS < sTerm ? sTerm - 0.01 : sTerm + 7.51;
         this.drawClippedQuad(
           ctx,
           cam,
           [
-            cam.projectRaw(6.2, 1.15, sTerm),
-            cam.projectRaw(15.2, 1.15, sTerm),
-            cam.projectRaw(15.2, 4.65, sTerm),
-            cam.projectRaw(6.2, 4.65, sTerm),
+            cam.projectRaw(6.2, 1.15, glassS),
+            cam.projectRaw(15.2, 1.15, glassS),
+            cam.projectRaw(15.2, 4.65, glassS),
+            cam.projectRaw(6.2, 4.65, glassS),
           ],
           'rgba(56, 189, 248, 0.35)'
         );
@@ -6524,7 +7005,7 @@ export class CabViewRenderer {
           c.textBaseline = 'middle';
           c.fillText('AÉROPORT ORLY 4 · T9', w * 0.5, h * 0.52);
         });
-        this.drawTexturedQuadCross(ctx, cam, termTex, sTerm, 5.6, 15.8, 5.3, 6.4, 2);
+        this.drawTexturedQuadCross(ctx, cam, termTex, glassS, 5.6, 15.8, 5.3, 6.4, 2);
       });
     } else if (st.id === 'place-ditalie') {
       const sMon = isDestinationTerminus ? st.s + 24 : st.s - 22;
@@ -6545,27 +7026,31 @@ export class CabViewRenderer {
             ctx.fill();
           }
         }
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(monX - 0.58, 0.14, sMon),
-            cam.projectRaw(monX + 0.58, 0.14, sMon),
-            cam.projectRaw(monX + 0.58, 11.2, sMon),
-            cam.projectRaw(monX - 0.58, 11.2, sMon),
-          ],
-          '#D6CFC4'
+          monX - 0.58,
+          monX + 0.58,
+          0.14,
+          10.75,
+          sMon - 0.58,
+          sMon + 0.58,
+          '#D6CFC4',
+          '#B8B0A4',
+          '#E7E0D5'
         );
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(monX - 0.82, 10.75, sMon),
-            cam.projectRaw(monX + 0.82, 10.75, sMon),
-            cam.projectRaw(monX + 0.82, 11.25, sMon),
-            cam.projectRaw(monX - 0.82, 11.25, sMon),
-          ],
-          '#78716C'
+          monX - 0.82,
+          monX + 0.82,
+          10.75,
+          11.25,
+          sMon - 0.82,
+          sMon + 0.82,
+          '#78716C',
+          '#57534E',
+          '#A8A29E'
         );
         const colTop = cam.project(monX, 11.55, sMon);
         if (colTop && colTop.scale * 0.52 > 1.5) {
@@ -6578,86 +7063,112 @@ export class CabViewRenderer {
 
       const sMetro = isDestinationTerminus ? st.s + 10 : st.s - 12;
       pushTermItem(sMetro, 8.0, 1.0, () => {
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(6.8, 0.04, sMetro + 4.8),
-            cam.projectRaw(9.5, 0.04, sMetro + 4.8),
-            cam.projectRaw(9.5, 0.04, sMetro),
-            cam.projectRaw(6.8, 0.04, sMetro),
-          ],
-          '#0F172A'
+          6.8,
+          9.5,
+          0.02,
+          0.16,
+          sMetro,
+          sMetro + 4.8,
+          '#0F172A',
+          '#1E293B',
+          '#334155'
         );
-        const poleBase = cam.project(6.45, 0.04, sMetro);
+        this.drawWorldBox(
+          ctx,
+          cam,
+          6.45 - 0.055,
+          6.45 + 0.055,
+          0.04,
+          2.1,
+          sMetro - 0.055,
+          sMetro + 0.055,
+          '#475569',
+          '#334155',
+          '#64748B'
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          6.45 - 0.25,
+          6.45 + 0.25,
+          2.1,
+          2.6,
+          sMetro - 0.05,
+          sMetro + 0.05,
+          '#1E293B',
+          '#334155',
+          '#475569',
+          '#FACC15',
+          1.0
+        );
         const poleTop = cam.project(6.45, 2.35, sMetro);
-        if (poleBase && poleTop) {
-          const mScale = poleTop.scale;
-          const mr = mScale * 0.25;
-          if (mr >= 1.5) {
-            ctx.strokeStyle = '#475569';
-            ctx.lineWidth = Math.max(0.8, mScale * 0.06);
-            ctx.beginPath();
-            ctx.moveTo(poleBase.x, poleBase.y);
-            ctx.lineTo(poleTop.x, poleTop.y);
-            ctx.stroke();
-            ctx.fillStyle = '#1E293B';
-            ctx.strokeStyle = '#FACC15';
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.arc(poleTop.x, poleTop.y, mr, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            if (mr >= 6.5) {
-              ctx.fillStyle = '#FACC15';
-              ctx.font = `800 ${Math.round(mr * 1.15)}px "Outfit", sans-serif`;
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText('M', poleTop.x, poleTop.y + 0.5);
-            }
+        if (poleTop) {
+          const mr = poleTop.scale * 0.25;
+          if (mr >= 6.5) {
+            ctx.fillStyle = '#FACC15';
+            ctx.font = `800 ${Math.round(mr * 1.15)}px "Outfit", sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('M', poleTop.x, poleTop.y + 0.5);
           }
         }
       });
     } else {
       const sMetro = isDestinationTerminus ? st.s + 10 : st.s - 20;
       pushTermItem(sMetro, 7.8, 1.0, () => {
-        this.drawClippedQuad(
+        this.drawWorldBox(
           ctx,
           cam,
-          [
-            cam.projectRaw(6.6, 0.04, sMetro + 4.8),
-            cam.projectRaw(9.4, 0.04, sMetro + 4.8),
-            cam.projectRaw(9.4, 0.04, sMetro),
-            cam.projectRaw(6.6, 0.04, sMetro),
-          ],
-          '#0F172A'
+          6.6,
+          9.4,
+          0.02,
+          0.16,
+          sMetro,
+          sMetro + 4.8,
+          '#0F172A',
+          '#1E293B',
+          '#334155'
         );
-        const poleBase = cam.project(6.35, 0.04, sMetro);
+        this.drawWorldBox(
+          ctx,
+          cam,
+          6.35 - 0.055,
+          6.35 + 0.055,
+          0.04,
+          2.02,
+          sMetro - 0.055,
+          sMetro + 0.055,
+          '#475569',
+          '#334155',
+          '#64748B'
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          6.35 - 0.24,
+          6.35 + 0.24,
+          2.01,
+          2.49,
+          sMetro - 0.05,
+          sMetro + 0.05,
+          '#1E293B',
+          '#334155',
+          '#475569',
+          '#FACC15',
+          1.0
+        );
         const poleTop = cam.project(6.35, 2.25, sMetro);
-        if (poleBase && poleTop) {
-          const mScale = poleTop.scale;
-          const mr = mScale * 0.24;
-          if (mr >= 1.5) {
-            ctx.strokeStyle = '#475569';
-            ctx.lineWidth = Math.max(0.8, mScale * 0.06);
-            ctx.beginPath();
-            ctx.moveTo(poleBase.x, poleBase.y);
-            ctx.lineTo(poleTop.x, poleTop.y);
-            ctx.stroke();
-            ctx.fillStyle = '#1E293B';
-            ctx.strokeStyle = '#FACC15';
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.arc(poleTop.x, poleTop.y, mr, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            if (mr >= 6.5) {
-              ctx.fillStyle = '#FACC15';
-              ctx.font = `800 ${Math.round(mr * 1.15)}px "Outfit", sans-serif`;
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText('M', poleTop.x, poleTop.y + 0.5);
-            }
+        if (poleTop) {
+          const mr = poleTop.scale * 0.24;
+          if (mr >= 6.5) {
+            ctx.fillStyle = '#FACC15';
+            ctx.font = `800 ${Math.round(mr * 1.15)}px "Outfit", sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('M', poleTop.x, poleTop.y + 0.5);
           }
         }
       });
@@ -6679,47 +7190,56 @@ export class CabViewRenderer {
     if (!mastTop || mastTop.scale * 0.72 < 2) return;
 
     const hw = 0.36;
-    this.drawClippedLine(
+    this.drawWorldBox(
       ctx,
       cam,
-      cam.projectRaw(xPos, 0.03, sig.s),
-      cam.projectRaw(xPos, 2.85 - hw, sig.s),
+      xPos - 0.06,
+      xPos + 0.06,
+      0.03,
+      2.85 - hw,
+      sig.s - 0.06,
+      sig.s + 0.06,
       '#64748B',
-      Math.max(0.85, mastTop.scale * 0.13)
+      '#475569',
+      '#94A3B8'
+    );
+
+    const depthHalf = 0.12;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - hw,
+      xPos + hw,
+      2.85 - hw,
+      2.85 + hw,
+      sig.s - depthHalf,
+      sig.s + depthHalf,
+      '#090D12',
+      '#1E293B',
+      '#334155',
+      '#94A3B8',
+      1.1
+    );
+
+    const tagDepthHalf = 0.06;
+    this.drawWorldBox(
+      ctx,
+      cam,
+      xPos - 0.64,
+      xPos + 0.64,
+      2.85 - hw - 0.36,
+      2.85 - hw - 0.04,
+      sig.s - tagDepthHalf,
+      sig.s + tagDepthHalf,
+      '#0F172A',
+      '#1E293B',
+      '#334155'
     );
 
     const frontFacing = this.isSignalFrontFacing(cam, sig.s, faceDir);
-    if (!frontFacing) {
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xPos - hw, 2.85 - hw, sig.s),
-          cam.projectRaw(xPos + hw, 2.85 - hw, sig.s),
-          cam.projectRaw(xPos + hw, 2.85 + hw, sig.s),
-          cam.projectRaw(xPos - hw, 2.85 + hw, sig.s),
-        ],
-        '#1E293B',
-        '#475569',
-        1.2
-      );
-      return;
-    }
+    if (!frontFacing) return;
 
-    this.drawClippedQuad(
-      ctx,
-      cam,
-      [
-        cam.projectRaw(xPos - hw, 2.85 - hw, sig.s),
-        cam.projectRaw(xPos + hw, 2.85 - hw, sig.s),
-        cam.projectRaw(xPos + hw, 2.85 + hw, sig.s),
-        cam.projectRaw(xPos - hw, 2.85 + hw, sig.s),
-      ],
-      '#090D12',
-      '#94A3B8',
-      1.4
-    );
-
+    const faceS = sig.s + faceDir * (depthHalf + 0.006);
     const isDepot = sig.aspect === 'TO_DEPOT';
     const isLine = sig.aspect === 'TO_LINE';
     const aspectColor = isDepot ? '#F97316' : isLine ? '#22C55E' : '#EF4444';
@@ -6730,15 +7250,15 @@ export class CabViewRenderer {
         : 'rgba(239, 68, 68, 0.30)';
     const barHalf = hw * 0.64;
     const pA = isDepot
-      ? cam.projectRaw(xPos + (faceDir === -1 ? -1 : 1) * barHalf * 0.85, 2.85 - barHalf * 0.85, sig.s)
+      ? cam.projectRaw(xPos + (faceDir === -1 ? -1 : 1) * barHalf * 0.85, 2.85 - barHalf * 0.85, faceS)
       : isLine
-        ? cam.projectRaw(xPos, 2.85 - barHalf, sig.s)
-        : cam.projectRaw(xPos - barHalf, 2.85, sig.s);
+        ? cam.projectRaw(xPos, 2.85 - barHalf, faceS)
+        : cam.projectRaw(xPos - barHalf, 2.85, faceS);
     const pB = isDepot
-      ? cam.projectRaw(xPos + (faceDir === -1 ? 1 : -1) * barHalf * 0.85, 2.85 + barHalf * 0.85, sig.s)
+      ? cam.projectRaw(xPos + (faceDir === -1 ? 1 : -1) * barHalf * 0.85, 2.85 + barHalf * 0.85, faceS)
       : isLine
-        ? cam.projectRaw(xPos, 2.85 + barHalf, sig.s)
-        : cam.projectRaw(xPos + barHalf, 2.85, sig.s);
+        ? cam.projectRaw(xPos, 2.85 + barHalf, faceS)
+        : cam.projectRaw(xPos + barHalf, 2.85, faceS);
     const boxPx = mastTop.scale * hw * 2;
     this.drawClippedLine(ctx, cam, pA, pB, aspectGlow, Math.max(2.6, boxPx * 0.34));
     this.drawClippedLine(ctx, cam, pA, pB, aspectColor, Math.max(1.4, boxPx * 0.17));
@@ -6755,11 +7275,12 @@ export class CabViewRenderer {
       c.textBaseline = 'middle';
       c.fillText(isDepot ? 'DÉPÔT T9' : isLine ? 'TIROIR' : 'OCCUPÉ', w * 0.5, h * 0.54, w - 12);
     });
+    const tagFaceS = sig.s + faceDir * (tagDepthHalf + 0.006);
     this.drawTexturedQuadCross(
       ctx,
       cam,
       tagTex,
-      sig.s,
+      tagFaceS,
       xPos - 0.64,
       xPos + 0.64,
       2.85 - hw - 0.36,
@@ -11205,30 +11726,38 @@ export class CabViewRenderer {
       if (ix.kind === 'INTERSECTION') {
         const roadPoleTop = cam.project(xPost, 3.6, sPost);
         if (roadPoleTop && roadPoleTop.scale > 4.5) {
-          const rScale = roadPoleTop.scale;
-          this.drawClippedLine(
+          this.drawWorldBox(
             ctx,
             cam,
-            cam.projectRaw(xPost, 0, sPost),
-            cam.projectRaw(xPost, 3.6, sPost),
+            xPost - 0.06,
+            xPost + 0.06,
+            0.02,
+            2.76,
+            sPost - 0.06,
+            sPost + 0.06,
             '#334155',
-            Math.max(0.8, rScale * 0.12)
+            '#1E293B',
+            '#475569'
           );
-          this.drawClippedQuad(
+          const depthHalf = 0.11;
+          this.drawWorldBox(
             ctx,
             cam,
-            [
-              cam.projectRaw(xPost - 0.34, 4.44, sPost),
-              cam.projectRaw(xPost + 0.34, 4.44, sPost),
-              cam.projectRaw(xPost + 0.34, 2.76, sPost),
-              cam.projectRaw(xPost - 0.34, 2.76, sPost),
-            ],
-            frontFacing ? '#0B1117' : '#1E293B',
-            frontFacing ? undefined : '#475569',
-            frontFacing ? 0 : 1.0
+            xPost - 0.34,
+            xPost + 0.34,
+            2.76,
+            4.44,
+            sPost - depthHalf,
+            sPost + depthHalf,
+            '#0B1117',
+            '#1E293B',
+            '#334155',
+            '#475569',
+            0.9
           );
           if (!frontFacing) return;
 
+          const faceS = sPost + faceDir * (depthHalf + 0.006);
           const roadRed = ix.phase !== 'ROAD_GREEN' && ix.phase !== 'ROAD_AMBER';
           const roadAmber = ix.phase === 'ROAD_AMBER';
           const roadGreen = ix.phase === 'ROAD_GREEN';
@@ -11238,7 +11767,7 @@ export class CabViewRenderer {
             [3.12, roadGreen ? '#10B981' : '#143326'],
           ];
           for (const [ly, col] of lenses) {
-            const pl = cam.project(xPost, ly, sPost);
+            const pl = cam.project(xPost, ly, faceS);
             if (pl) {
               ctx.fillStyle = col;
               ctx.beginPath();
@@ -11251,33 +11780,41 @@ export class CabViewRenderer {
         const px = xPost * 0.52;
         const pedTop = cam.project(px, 2.75, sPost);
         if (pedTop && pedTop.scale > 5.0) {
-          const pScale = pedTop.scale;
-          this.drawClippedLine(
+          this.drawWorldBox(
             ctx,
             cam,
-            cam.projectRaw(px, 0, sPost),
-            cam.projectRaw(px, 2.75, sPost),
+            px - 0.045,
+            px + 0.045,
+            0.02,
+            2.25,
+            sPost - 0.045,
+            sPost + 0.045,
             '#475569',
-            Math.max(0.8, pScale * 0.085)
+            '#334155',
+            '#64748B'
           );
-          this.drawClippedQuad(
+          const depthHalf = 0.09;
+          this.drawWorldBox(
             ctx,
             cam,
-            [
-              cam.projectRaw(px - 0.23, 3.25, sPost),
-              cam.projectRaw(px + 0.23, 3.25, sPost),
-              cam.projectRaw(px + 0.23, 2.25, sPost),
-              cam.projectRaw(px - 0.23, 2.25, sPost),
-            ],
-            frontFacing ? '#090D12' : '#1E293B'
+            px - 0.23,
+            px + 0.23,
+            2.25,
+            3.25,
+            sPost - depthHalf,
+            sPost + depthHalf,
+            '#090D12',
+            '#1E293B',
+            '#334155'
           );
           if (!frontFacing) return;
+          const faceS = sPost + faceDir * (depthHalf + 0.006);
           const pedGreen = ix.phase === 'ROAD_GREEN';
           for (const [ly, col] of [
             [2.96, !pedGreen ? '#EF4444' : '#3F1D1D'],
             [2.54, pedGreen ? '#10B981' : '#143326'],
           ] as const) {
-            const pl = cam.project(px, ly, sPost);
+            const pl = cam.project(px, ly, faceS);
             if (pl) {
               ctx.fillStyle = col;
               ctx.beginPath();
@@ -11305,99 +11842,103 @@ export class CabViewRenderer {
       const mScale = mastTop.scale;
       if (mScale * 0.56 < 2) return;
 
-      this.drawClippedLine(
+      this.drawWorldBox(
         ctx,
         cam,
-        cam.projectRaw(xMast, 0, sMast),
-        cam.projectRaw(xMast, 3.85, sMast),
+        xMast - 0.075,
+        xMast + 0.075,
+        0.02,
+        3.85,
+        sMast - 0.075,
+        sMast + 0.075,
         '#94A3B8',
-        Math.max(0.8, mScale * 0.14)
+        '#64748B',
+        '#CBD5E1'
       );
+
+      // Caisson principal R17 (0.26m d'épaisseur) + caisson SAC (0.20m) + indicateur aiguille
+      const r17HalfD = 0.13;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        xMast - 0.28,
+        xMast + 0.28,
+        3.12,
+        4.44,
+        sMast - r17HalfD,
+        sMast + r17HalfD,
+        '#090D12',
+        '#1E293B',
+        '#334155',
+        '#64748B',
+        1.0
+      );
+      const sacHalfD = 0.1;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        xMast - 0.28,
+        xMast + 0.28,
+        2.42,
+        3.06,
+        sMast - sacHalfD,
+        sMast + sacHalfD,
+        '#090D12',
+        '#1E293B',
+        '#334155',
+        '#64748B',
+        1.0
+      );
+      if (ix.hasSwitchIndicator) {
+        this.drawWorldBox(
+          ctx,
+          cam,
+          xMast - 0.28,
+          xMast + 0.28,
+          1.94,
+          2.36,
+          sMast - 0.08,
+          sMast + 0.08,
+          '#090D12',
+          '#1E293B',
+          '#334155',
+          '#64748B',
+          1.0
+        );
+      }
 
       const frontFacing = this.isSignalFrontFacing(cam, sMast, faceDir);
       if (!frontFacing) {
-        this.drawClippedQuad(
-          ctx,
-          cam,
-          [
-            cam.projectRaw(xMast - 0.28, 4.44, sMast),
-            cam.projectRaw(xMast + 0.28, 4.44, sMast),
-            cam.projectRaw(xMast + 0.28, 3.12, sMast),
-            cam.projectRaw(xMast - 0.28, 3.12, sMast),
-          ],
-          '#1E293B',
-          '#475569',
-          1.2
-        );
-        this.drawClippedQuad(
-          ctx,
-          cam,
-          [
-            cam.projectRaw(xMast - 0.28, 3.06, sMast),
-            cam.projectRaw(xMast + 0.28, 3.06, sMast),
-            cam.projectRaw(xMast + 0.28, 2.42, sMast),
-            cam.projectRaw(xMast - 0.28, 2.42, sMast),
-          ],
-          '#1E293B',
-          '#475569',
-          1.2
-        );
+        const backS = sMast - faceDir * (r17HalfD + 0.004);
         this.drawClippedLine(
           ctx,
           cam,
-          cam.projectRaw(xMast - 0.18, 4.15, sMast),
-          cam.projectRaw(xMast + 0.18, 4.15, sMast),
-          '#334155',
+          cam.projectRaw(xMast - 0.18, 4.15, backS),
+          cam.projectRaw(xMast + 0.18, 4.15, backS),
+          '#475569',
           Math.max(1, mScale * 0.08)
         );
         this.drawClippedLine(
           ctx,
           cam,
-          cam.projectRaw(xMast - 0.18, 3.55, sMast),
-          cam.projectRaw(xMast + 0.18, 3.55, sMast),
-          '#334155',
+          cam.projectRaw(xMast - 0.18, 3.55, backS),
+          cam.projectRaw(xMast + 0.18, 3.55, backS),
+          '#475569',
           Math.max(1, mScale * 0.08)
         );
-        if (ix.hasSwitchIndicator) {
-          this.drawClippedQuad(
-            ctx,
-            cam,
-            [
-              cam.projectRaw(xMast - 0.28, 2.36, sMast),
-              cam.projectRaw(xMast + 0.28, 2.36, sMast),
-              cam.projectRaw(xMast + 0.28, 1.94, sMast),
-              cam.projectRaw(xMast - 0.28, 1.94, sMast),
-            ],
-            '#1E293B',
-            '#475569',
-            1.2
-          );
-        }
         return;
       }
 
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xMast - 0.28, 4.44, sMast),
-          cam.projectRaw(xMast + 0.28, 4.44, sMast),
-          cam.projectRaw(xMast + 0.28, 3.12, sMast),
-          cam.projectRaw(xMast - 0.28, 3.12, sMast),
-        ],
-        '#090D12',
-        '#64748B',
-        1.2
-      );
+      const faceS = sMast + faceDir * (r17HalfD + 0.006);
       if (r17Aspect === 'HORIZONTAL') {
         this.drawClippedQuad(
           ctx,
           cam,
           [
-            cam.projectRaw(xMast - 0.22, 4.3, sMast),
-            cam.projectRaw(xMast + 0.22, 4.3, sMast),
-            cam.projectRaw(xMast + 0.22, 4.08, sMast),
-            cam.projectRaw(xMast - 0.22, 4.08, sMast),
+            cam.projectRaw(xMast - 0.22, 4.3, faceS),
+            cam.projectRaw(xMast + 0.22, 4.3, faceS),
+            cam.projectRaw(xMast + 0.22, 4.08, faceS),
+            cam.projectRaw(xMast - 0.22, 4.08, faceS),
           ],
           'rgba(255, 255, 255, 0.24)'
         );
@@ -11405,10 +11946,10 @@ export class CabViewRenderer {
           ctx,
           cam,
           [
-            cam.projectRaw(xMast - 0.19, 4.26, sMast),
-            cam.projectRaw(xMast + 0.19, 4.26, sMast),
-            cam.projectRaw(xMast + 0.19, 4.12, sMast),
-            cam.projectRaw(xMast - 0.19, 4.12, sMast),
+            cam.projectRaw(xMast - 0.19, 4.26, faceS),
+            cam.projectRaw(xMast + 0.19, 4.26, faceS),
+            cam.projectRaw(xMast + 0.19, 4.12, faceS),
+            cam.projectRaw(xMast - 0.19, 4.12, faceS),
           ],
           '#FFFFFF'
         );
@@ -11417,15 +11958,15 @@ export class CabViewRenderer {
           ctx,
           cam,
           [
-            cam.projectRaw(xMast - 0.18, 4.24, sMast),
-            cam.projectRaw(xMast + 0.18, 4.24, sMast),
-            cam.projectRaw(xMast + 0.18, 4.14, sMast),
-            cam.projectRaw(xMast - 0.18, 4.14, sMast),
+            cam.projectRaw(xMast - 0.18, 4.24, faceS),
+            cam.projectRaw(xMast + 0.18, 4.24, faceS),
+            cam.projectRaw(xMast + 0.18, 4.14, faceS),
+            cam.projectRaw(xMast - 0.18, 4.14, faceS),
           ],
           'rgba(255, 255, 255, 0.1)'
         );
       }
-      const pDisc = cam.project(xMast, 3.78, sMast);
+      const pDisc = cam.project(xMast, 3.78, faceS);
       if (pDisc) {
         const dScale = pDisc.scale;
         if (r17Aspect === 'DISC') {
@@ -11444,10 +11985,10 @@ export class CabViewRenderer {
           ctx,
           cam,
           [
-            cam.projectRaw(xMast - 0.09, 3.58, sMast),
-            cam.projectRaw(xMast + 0.09, 3.58, sMast),
-            cam.projectRaw(xMast + 0.09, 3.18, sMast),
-            cam.projectRaw(xMast - 0.09, 3.18, sMast),
+            cam.projectRaw(xMast - 0.09, 3.58, faceS),
+            cam.projectRaw(xMast + 0.09, 3.58, faceS),
+            cam.projectRaw(xMast + 0.09, 3.18, faceS),
+            cam.projectRaw(xMast - 0.09, 3.18, faceS),
           ],
           'rgba(255, 255, 255, 0.24)'
         );
@@ -11455,10 +11996,10 @@ export class CabViewRenderer {
           ctx,
           cam,
           [
-            cam.projectRaw(xMast - 0.065, 3.54, sMast),
-            cam.projectRaw(xMast + 0.065, 3.54, sMast),
-            cam.projectRaw(xMast + 0.065, 3.22, sMast),
-            cam.projectRaw(xMast - 0.065, 3.22, sMast),
+            cam.projectRaw(xMast - 0.065, 3.54, faceS),
+            cam.projectRaw(xMast + 0.065, 3.54, faceS),
+            cam.projectRaw(xMast + 0.065, 3.22, faceS),
+            cam.projectRaw(xMast - 0.065, 3.22, faceS),
           ],
           '#FFFFFF'
         );
@@ -11467,10 +12008,10 @@ export class CabViewRenderer {
           ctx,
           cam,
           [
-            cam.projectRaw(xMast - 0.055, 3.52, sMast),
-            cam.projectRaw(xMast + 0.055, 3.52, sMast),
-            cam.projectRaw(xMast + 0.055, 3.24, sMast),
-            cam.projectRaw(xMast - 0.055, 3.24, sMast),
+            cam.projectRaw(xMast - 0.055, 3.52, faceS),
+            cam.projectRaw(xMast + 0.055, 3.52, faceS),
+            cam.projectRaw(xMast + 0.055, 3.24, faceS),
+            cam.projectRaw(xMast - 0.055, 3.24, faceS),
           ],
           'rgba(255, 255, 255, 0.1)'
         );
@@ -11511,9 +12052,23 @@ export class CabViewRenderer {
         c.textBaseline = 'middle';
         c.fillText('!', cw * 0.72, ch * 0.54);
       });
-      this.drawTexturedQuadCross(ctx, cam, sacTex, sMast, xMast - 0.28, xMast + 0.28, 2.42, 3.06, 1);
+      const sacFaceS = sMast + faceDir * (sacHalfD + 0.006);
+      this.drawTexturedQuadCross(ctx, cam, sacTex, sacFaceS, xMast - 0.28, xMast + 0.28, 2.42, 3.06, 1);
 
       if ((ix.faultTimer ?? 0) > 0) {
+        this.drawWorldBox(
+          ctx,
+          cam,
+          xMast - 0.32,
+          xMast + 0.32,
+          4.5,
+          4.8,
+          sMast - 0.08,
+          sMast + 0.08,
+          '#7F1D1D',
+          '#450A0A',
+          '#991B1B'
+        );
         const hsBlink = Math.floor(timeMs / 240) % 2 === 0;
         const hsTex = this.getWorldSignTexture(`HS:${hsBlink ? 1 : 0}`, 128, 60, (c, cw, ch) => {
           c.fillStyle = hsBlink ? '#DC2626' : '#7F1D1D';
@@ -11527,7 +12082,7 @@ export class CabViewRenderer {
           c.textBaseline = 'middle';
           c.fillText('HS', cw * 0.5, ch * 0.54);
         });
-        this.drawTexturedQuadCross(ctx, cam, hsTex, sMast, xMast - 0.32, xMast + 0.32, 4.5, 4.8, 1);
+        this.drawTexturedQuadCross(ctx, cam, hsTex, sMast + faceDir * 0.086, xMast - 0.32, xMast + 0.32, 4.5, 4.8, 1);
       }
 
       if (ix.hasSwitchIndicator) {
@@ -11543,7 +12098,7 @@ export class CabViewRenderer {
           c.textBaseline = 'middle';
           c.fillText(switchArrow, cw * 0.5, ch * 0.52);
         });
-        this.drawTexturedQuadCross(ctx, cam, swTex, sMast, xMast - 0.28, xMast + 0.28, 1.94, 2.36, 1);
+        this.drawTexturedQuadCross(ctx, cam, swTex, sMast + faceDir * 0.086, xMast - 0.28, xMast + 0.28, 1.94, 2.36, 1);
       }
 
       if (rainIntensity > 0.3 && daylight < 0.85 && mastBase.rz < 95) {
@@ -11575,35 +12130,44 @@ export class CabViewRenderer {
         pushIxItem(ts, tx, 2.0, () => {
           const tt = cam.project(tx, 3.65, ts);
           if (tt && tt.scale * 0.48 >= 2) {
-            this.drawClippedLine(
+            this.drawWorldBox(
               ctx,
               cam,
-              cam.projectRaw(tx, 0, ts),
-              cam.projectRaw(tx, 3.65, ts),
+              tx - 0.055,
+              tx + 0.055,
+              0.02,
+              3.2,
+              ts - 0.055,
+              ts + 0.055,
               '#64748B',
-              Math.max(0.8, tt.scale * 0.11)
+              '#475569',
+              '#94A3B8'
             );
-            this.drawClippedQuad(
+            this.drawWorldBox(
               ctx,
               cam,
-              [
-                cam.projectRaw(tx, 4.1, ts - 0.24),
-                cam.projectRaw(tx, 4.1, ts + 0.24),
-                cam.projectRaw(tx, 3.2, ts + 0.24),
-                cam.projectRaw(tx, 3.2, ts - 0.24),
-              ],
+              tx - 0.11,
+              tx + 0.11,
+              3.2,
+              4.1,
+              ts - 0.24,
+              ts + 0.24,
+              '#1E293B',
               '#090D12',
+              '#334155',
               '#00A88F',
-              1.2
+              1.0
             );
+            const bendT = cam.curveLookup(ts - cam.camS);
+            const faceTx = cam.camX < tx + bendT ? tx - 0.115 : tx + 0.115;
             this.drawClippedQuad(
               ctx,
               cam,
               [
-                cam.projectRaw(tx, 3.96, ts - 0.16),
-                cam.projectRaw(tx, 3.96, ts + 0.16),
-                cam.projectRaw(tx, 3.84, ts + 0.16),
-                cam.projectRaw(tx, 3.84, ts - 0.16),
+                cam.projectRaw(faceTx, 3.96, ts - 0.16),
+                cam.projectRaw(faceTx, 3.96, ts + 0.16),
+                cam.projectRaw(faceTx, 3.84, ts + 0.16),
+                cam.projectRaw(faceTx, 3.84, ts - 0.16),
               ],
               t3aSignalAspect === 'HORIZONTAL' ? '#FFFFFF' : 'rgba(255,255,255,0.12)'
             );
@@ -11611,10 +12175,10 @@ export class CabViewRenderer {
               ctx,
               cam,
               [
-                cam.projectRaw(tx, 3.55, ts - 0.06),
-                cam.projectRaw(tx, 3.55, ts + 0.06),
-                cam.projectRaw(tx, 3.28, ts + 0.06),
-                cam.projectRaw(tx, 3.28, ts - 0.06),
+                cam.projectRaw(faceTx, 3.55, ts - 0.06),
+                cam.projectRaw(faceTx, 3.55, ts + 0.06),
+                cam.projectRaw(faceTx, 3.28, ts + 0.06),
+                cam.projectRaw(faceTx, 3.28, ts - 0.06),
               ],
               t3aSignalAspect === 'VERTICAL' ? '#FFFFFF' : 'rgba(255,255,255,0.12)'
             );
@@ -11670,10 +12234,8 @@ export class CabViewRenderer {
       ctx.lineTo(pBase.x - w * 0.5, pBase.y);
       ctx.closePath();
       ctx.fill();
-      // Bande blanche réfléchissante
       ctx.fillStyle = '#F8FAFC';
       ctx.fillRect(pBase.x - w * 0.28, pTop.y + h * 0.42, w * 0.56, Math.max(1, h * 0.18));
-      // Gyrophare de chantier clignotant tous les 32 m
       if (Math.round((sCone - wz.startS) / 16) % 2 === 0 && Math.floor(timeMs / 420) % 2 === 0) {
         ctx.fillStyle = '#FBBF24';
         ctx.beginPath();
@@ -11682,18 +12244,35 @@ export class CabViewRenderer {
       }
     }
 
-    // Panneau temporaire TIV Chantier en 3D fixe au début de la zone
+    // Panneau temporaire TIV Chantier en 3D fixe avec épaisseur au début de la zone
     if (Math.abs(sCone - wz.startS) < 2) {
       const pt = cam.project(2.55, 2.15, wz.startS);
       if (pt && pt.scale * 0.45 >= 2) {
-        const sScale = pt.scale;
-        this.drawClippedLine(
+        this.drawWorldBox(
           ctx,
           cam,
-          cam.projectRaw(2.55, 0.04, wz.startS),
-          cam.projectRaw(2.55, 2.15, wz.startS),
+          2.55 - 0.04,
+          2.55 + 0.04,
+          0.04,
+          1.7,
+          wz.startS - 0.04,
+          wz.startS + 0.04,
           '#94A3B8',
-          Math.max(0.8, sScale * 0.08)
+          '#64748B',
+          '#CBD5E1'
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          2.1,
+          3.0,
+          1.7,
+          2.6,
+          wz.startS - 0.03,
+          wz.startS + 0.03,
+          '#334155',
+          '#64748B',
+          '#475569'
         );
         const tivTex = this.getWorldSignTexture(`WZTIV:${wz.limitKmh}`, 128, 128, (c, cw, ch) => {
           c.clearRect(0, 0, cw, ch);
@@ -11710,7 +12289,8 @@ export class CabViewRenderer {
           c.textBaseline = 'middle';
           c.fillText(String(wz.limitKmh), cw * 0.5, ch * 0.53);
         });
-        this.drawTexturedQuadCross(ctx, cam, tivTex, wz.startS, 2.1, 3.0, 1.7, 2.6, 1);
+        const wzFaceS = cam.camS < wz.startS ? wz.startS - 0.036 : wz.startS + 0.036;
+        this.drawTexturedQuadCross(ctx, cam, tivTex, wzFaceS, 2.1, 3.0, 1.7, 2.6, 1);
       }
     }
   }
