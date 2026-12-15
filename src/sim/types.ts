@@ -69,6 +69,7 @@ export interface SandboxSettings {
   incidentFrequency?: 'OFF' | 'LOW' | 'NORMAL' | 'HIGH';
   stationVoiceEnabled?: boolean;
   minStationDwellSec?: 6 | 10 | 15 | 22;
+  fastClockEnabled?: boolean;
 }
 
 export interface StationArrivalEntry {
@@ -649,6 +650,7 @@ export interface AnnouncementBanner {
 
 export interface TelemetryStats {
   simTimeSec: number;
+  clockTimeSec: number;
   elapsedRunSec: number;
   distanceKm: number;
   totalDwellSec: number;

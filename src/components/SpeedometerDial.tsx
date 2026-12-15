@@ -97,7 +97,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
     };
   }, []);
 
-  const maxSpeed = isDualis ? 90 : 80;
+  const maxSpeed = 100;
   const clamped = Math.min(maxSpeed, Math.max(0, displaySpeed));
   // Arc from -220 deg to +40 deg (260 deg span)
   const startAngle = -220;
@@ -121,9 +121,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
     return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArc} 1 ${p2.x} ${p2.y}`;
   };
 
-  const ticks = isDualis
-    ? [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]
-    : [0, 10, 20, 30, 40, 50, 60, 70, 80];
+  const ticks = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
   const effortPct = Math.min(100, (Math.abs(displayTraction) / 110) * 100);
   const roundedTraction = Math.round(displayTraction);
 
@@ -191,7 +189,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
             const ang = startAngle + (val / maxSpeed) * spanAngle;
             const pOuter = polarToCartesian(70, 70, 56, ang);
             const pInner = polarToCartesian(70, 70, 48, ang);
-            const pTxt = polarToCartesian(70, 70, 38, ang);
+            const pTxt = polarToCartesian(70, 70, 37.5, ang);
             return (
               <g key={val}>
                 <line
@@ -206,7 +204,7 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
                   x={pTxt.x}
                   y={pTxt.y}
                   fill={val > limitKmh ? '#FCA5A5' : '#CBD5E1'}
-                  fontSize="8.5"
+                  fontSize="7.8"
                   fontWeight="600"
                   fontFamily="JetBrains Mono, monospace"
                   textAnchor="middle"

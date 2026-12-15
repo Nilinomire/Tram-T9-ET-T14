@@ -114,6 +114,7 @@ export class TramSimulationEngine {
     incidentFrequency: 'NORMAL',
     stationVoiceEnabled: true,
     minStationDwellSec: 10,
+    fastClockEnabled: false,
   };
   public lineId: LineId = 'T9';
   public isSingleTrack = false;
@@ -229,11 +230,14 @@ export class TramSimulationEngine {
   private openSignalStrandedCooldownSec = 160;
   private strandedCheckRolledIds = new Set<string>();
   private stationDoorFailCount = 0;
+  private doorOpenDurationAtStopSec = 0;
   private pendingLockOnClose = true;
   private doorLeftIdleTimers = [0, 0, 0, 0, 0, 0];
   private doorRightIdleTimers = [0, 0, 0, 0, 0, 0];
   private doorLeftBusyTimers = [0, 0, 0, 0, 0, 0];
   private doorRightBusyTimers = [0, 0, 0, 0, 0, 0];
+  private doorCloseSignalDelayLeft = [0, 0, 0, 0, 0, 0];
+  private doorCloseSignalDelayRight = [0, 0, 0, 0, 0, 0];
   private readonly doorLeftAutoDelays = [2.3, 2.6, 2.4, 2.8, 2.5, 2.7];
   private readonly doorRightAutoDelays = [2.4, 2.7, 2.3, 2.9, 2.5, 2.6];
   private doorDemandCooldownSec = 0;
@@ -532,6 +536,7 @@ export class TramSimulationEngine {
   private createInitialTelemetry(totalStations: number): TelemetryStats {
     return {
       simTimeSec: 0,
+      clockTimeSec: 0,
       elapsedRunSec: 0,
       distanceKm: 0,
       totalDwellSec: 0,
@@ -550,8 +555,25 @@ export class TramSimulationEngine {
     };
   }
 
+  public getClockMultiplier(): number {
+    return this.sandbox.fastClockEnabled ? 6 : 1;
+  }
+
+  public simSecToClockSec(targetSimSec: number): number {
+    return (
+      this.telemetry.clockTimeSec +
+      (targetSimSec - this.telemetry.simTimeSec) * this.getClockMultiplier()
+    );
+  }
+
+  public getEffectiveHeadwayPhysicalSec(): number {
+    return Math.max(25, (this.getEffectiveHeadwayMinutes() * 60) / this.getClockMultiplier());
+  }
+
   public getCurrentHourDecimal(): number {
-    return ((((this.startMinuteOfDay * 60 + this.telemetry.simTimeSec) / 3600) % 24) + 24) % 24;
+    return (
+      (((this.startMinuteOfDay * 60 + this.telemetry.clockTimeSec) / 3600) % 24 + 24) % 24
+    );
   }
 
   public getEffectiveHeadwayMinutes(): number {
@@ -608,7 +630,7 @@ export class TramSimulationEngine {
     this.telemetry = this.createInitialTelemetry(this.stations.length - startStationIdx);
     this.telemetry.stationsServed = 1;
 
-    const initHwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const initHwSec = this.getEffectiveHeadwayPhysicalSec();
     if (this.isSingleTrack) {
       const firstDep = this.stations[0]?.scheduledDepartureSec ?? 0;
       const lastArr = this.stations[this.stations.length - 1]?.scheduledArrivalSec ?? 826;
@@ -661,11 +683,14 @@ export class TramSimulationEngine {
     this.openSignalStrandedCooldownSec =
       realismLevel === 'INTENSE' ? 150 : realismLevel === 'CALM' ? 340 : 250;
     this.stationDoorFailCount = 0;
+    this.doorOpenDurationAtStopSec = 0;
     this.pendingLockOnClose = true;
     this.doorLeftIdleTimers = Array(this.getDoorCount()).fill(0);
     this.doorRightIdleTimers = Array(this.getDoorCount()).fill(0);
     this.doorLeftBusyTimers = Array(this.getDoorCount()).fill(0);
     this.doorRightBusyTimers = Array(this.getDoorCount()).fill(0);
+    this.doorCloseSignalDelayLeft = Array(this.getDoorCount()).fill(0);
+    this.doorCloseSignalDelayRight = Array(this.getDoorCount()).fill(0);
     this.doorDemandCooldownSec = 0;
     this.doorAutoChimeCooldownSec = 0;
     this.lastCrossingJointS = -9999;
@@ -864,13 +889,21 @@ export class TramSimulationEngine {
     startStationIdx = 0,
     startMinuteOfDay = 480,
     realismLevel: RealismLevel = 'REALISTIC',
-    opts?: { sandboxEnabled?: boolean; initialRole?: PlayerRole; lineId?: LineId }
+    opts?: {
+      sandboxEnabled?: boolean;
+      initialRole?: PlayerRole;
+      lineId?: LineId;
+      fastClockEnabled?: boolean;
+    }
   ) {
     const chosenLine = opts?.lineId ?? this.lineId;
     this.lineId = chosenLine;
     this.sandbox.enabled = opts?.sandboxEnabled ?? true;
     this.sandbox.unlimitedMode = true;
     this.sandbox.timeScale = 1;
+    if (opts?.fastClockEnabled !== undefined) {
+      this.sandbox.fastClockEnabled = opts.fastClockEnabled;
+    }
     this.playerRole = opts?.initialRole ?? 'DRIVER';
     this.sandbox.aiPlayerTramAutopilot = this.playerRole === 'PASSENGER';
 
@@ -1581,15 +1614,22 @@ export class TramSimulationEngine {
       return this.cachedPlayerDelaySec;
     }
     const rawDelay = this.computeRawPlayerScheduleDelaySec();
+    const clockMult = this.getClockMultiplier();
+    const rawClockDelay = rawDelay * clockMult;
     let result: number;
     if (this.evacuatedEmptyRun) {
-      result = this.roundDelayToMinuteSec(rawDelay);
+      result = this.roundDelayToMinuteSec(rawClockDelay);
     } else {
-      const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+      const hwSec = this.getEffectiveHeadwayPhysicalSec();
+      const depHoleThresh = clockMult > 1 ? 15 : 55;
       if (this.tram.terminusPhase === 'NONE' || this.tram.terminusPhase === 'RETURN_READY') {
         const track: 1 | 2 = this.tram.activeCab === 'B' ? 2 : 1;
         const { gapFrontSec } = this.computeHeadwayNeighbors(track, 'PLAYER', this.tram.s);
-        result = this.computeEffectiveSpacingDelaySec(rawDelay, gapFrontSec, hwSec);
+        const spacingExcessClockSec =
+          gapFrontSec !== null && gapFrontSec > hwSec + depHoleThresh
+            ? (gapFrontSec - hwSec) * clockMult
+            : -Infinity;
+        result = this.roundDelayToMinuteSec(Math.max(rawClockDelay, spacingExcessClockSec));
       } else if (
         this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM' ||
         this.tram.terminusPhase === 'IN_TIROIR' ||
@@ -1600,13 +1640,15 @@ export class TramSimulationEngine {
             ? this.lastTrack2DepartSimSec
             : this.lastTrack1DepartSimSec;
         const sinceLastDep = nowSec - lastDep;
-        if (sinceLastDep > hwSec + 55) {
-          result = this.roundDelayToMinuteSec(Math.max(rawDelay, sinceLastDep - hwSec));
+        if (sinceLastDep > hwSec + depHoleThresh) {
+          result = this.roundDelayToMinuteSec(
+            Math.max(rawClockDelay, (sinceLastDep - hwSec) * clockMult)
+          );
         } else {
-          result = this.roundDelayToMinuteSec(rawDelay);
+          result = this.roundDelayToMinuteSec(rawClockDelay);
         }
       } else {
-        result = this.roundDelayToMinuteSec(rawDelay);
+        result = this.roundDelayToMinuteSec(rawClockDelay);
       }
     }
     this.cachedPlayerDelaySec = result;
@@ -2859,26 +2901,21 @@ export class TramSimulationEngine {
       this.pendingLockOnClose = true;
     }
     this.tram.doorCloseSlowed = !forced && crowdStress > 0.72;
-    this.tram.doorTimer = forced
-      ? 2.2
-      : wasForcedReclose
-        ? crowdStress > 0.85
-          ? 3.7
-          : 2.9
-        : this.tram.doorCloseSlowed
-          ? 4.3 + Math.min(1.5, crowdStress * 1.1)
-          : 3.0;
+    this.tram.doorTimer = forced ? 2.2 : 6.0;
+    const signalDelaySec = forced ? 0.55 : 3.0;
 
     let anyClosingStarted = false;
     const applySide = (s: DoorSide) => {
       const states = s === 'LEFT' ? this.tram.doorLeftStates : this.tram.doorRightStates;
       const requests = s === 'LEFT' ? this.tram.doorLeftRequests : this.tram.doorRightRequests;
       const idle = s === 'LEFT' ? this.doorLeftIdleTimers : this.doorRightIdleTimers;
+      const sigDelay = s === 'LEFT' ? this.doorCloseSignalDelayLeft : this.doorCloseSignalDelayRight;
       for (let d = 0; d < this.getDoorCount(); d++) {
         requests[d] = false;
         idle[d] = 0;
         if (states[d] === 'OPEN' || states[d] === 'OPENING') {
           states[d] = 'CLOSING';
+          sigDelay[d] = signalDelaySec;
           anyClosingStarted = true;
         }
       }
@@ -2919,12 +2956,14 @@ export class TramSimulationEngine {
         const requests = side === 'LEFT' ? this.tram.doorLeftRequests : this.tram.doorRightRequests;
         const busy = side === 'LEFT' ? this.doorLeftBusyTimers : this.doorRightBusyTimers;
         const idle = side === 'LEFT' ? this.doorLeftIdleTimers : this.doorRightIdleTimers;
+        const sigDelay = side === 'LEFT' ? this.doorCloseSignalDelayLeft : this.doorCloseSignalDelayRight;
         for (let d = 0; d < this.getDoorCount(); d++) {
           if (!iso[d] && (states[d] === 'CLOSED' || states[d] === 'CLOSING')) {
             states[d] = 'OPENING';
             requests[d] = false;
             busy[d] = 1.2;
             idle[d] = 0;
+            sigDelay[d] = 0;
             openedAny = true;
           }
         }
@@ -3022,6 +3061,7 @@ export class TramSimulationEngine {
     const busy = effSide === 'LEFT' ? this.doorLeftBusyTimers : this.doorRightBusyTimers;
     const idle = effSide === 'LEFT' ? this.doorLeftIdleTimers : this.doorRightIdleTimers;
     const requests = effSide === 'LEFT' ? this.tram.doorLeftRequests : this.tram.doorRightRequests;
+    const sigDelay = effSide === 'LEFT' ? this.doorCloseSignalDelayLeft : this.doorCloseSignalDelayRight;
 
     let anyOpened = false;
     for (let d = 0; d < this.getDoorCount(); d++) {
@@ -3030,6 +3070,7 @@ export class TramSimulationEngine {
         sideStates[d] = 'OPENING';
         busy[d] = 1.25;
         idle[d] = 0;
+        sigDelay[d] = 0;
         requests[d] = false;
         anyOpened = true;
       }
@@ -3071,6 +3112,7 @@ export class TramSimulationEngine {
       this.tram.doorManualFixNeeded = false;
       this.tram.doorManualPhase = 'NONE';
       this.stationDoorFailCount = 0;
+      this.doorOpenDurationAtStopSec = 0;
       this.tram.forceCloseAttempts = 0;
       audioEngine.playSwitchClick(true);
       if (platform) {
@@ -3183,11 +3225,13 @@ export class TramSimulationEngine {
     const requests = side === 'LEFT' ? this.tram.doorLeftRequests : this.tram.doorRightRequests;
     const busy = side === 'LEFT' ? this.doorLeftBusyTimers : this.doorRightBusyTimers;
     const idle = side === 'LEFT' ? this.doorLeftIdleTimers : this.doorRightIdleTimers;
+    const sigDelay = side === 'LEFT' ? this.doorCloseSignalDelayLeft : this.doorCloseSignalDelayRight;
 
     if (this.tram.doorOpenMode === 'AUTO') {
       for (let d = 0; d < this.getDoorCount(); d++) {
         requests[d] = false;
         idle[d] = 0;
+        sigDelay[d] = 0;
         if (!isoArr[d]) {
           sideStates[d] = 'OPENING';
           busy[d] = 1.25;
@@ -3239,6 +3283,8 @@ export class TramSimulationEngine {
       this.tram.doorRightRequests[d] = false;
       this.doorLeftIdleTimers[d] = 0;
       this.doorRightIdleTimers[d] = 0;
+      this.doorCloseSignalDelayLeft[d] = 0;
+      this.doorCloseSignalDelayRight[d] = 0;
       if (!this.tram.isolatedLeftDoors[d]) {
         this.tram.doorLeftStates[d] = 'OPENING';
         this.doorLeftBusyTimers[d] = 1.25;
@@ -3351,24 +3397,37 @@ export class TramSimulationEngine {
     const closedEarlyOrCrowded =
       this.tram.blockedDoorIndex !== null ||
       this.tram.stationDwellProgress < 0.82 ||
-      this.tram.passengerCount >= 245 ||
+      this.tram.passengerCount >= Math.round(this.tram.maxPassengers * 0.82) ||
       (atStation !== null && !isArrivalTermStop && atStation.platformPassengers > 8);
 
     this.tram.forceCloseAttempts += 1;
     const attempt = this.tram.forceCloseAttempts;
 
-    const jamChance =
-      this.sandbox.aiPlayerTramAutopilot
-        ? 0
-        : attempt >= 3
-          ? this.tram.blockedDoorIndex !== null || closedEarlyOrCrowded
-            ? 0.85
-            : 0.45
-          : this.tram.blockedDoorIndex !== null
-            ? 0.62
-            : closedEarlyOrCrowded
-              ? 0.52
-              : 0.14;
+    const loadNorm = Math.min(
+      1,
+      Math.max(
+        this.tram.passengerCount / 300,
+        (this.tram.passengerCount / Math.max(1, this.tram.maxPassengers)) * 0.92
+      )
+    );
+    const expLoad = (Math.exp(4.2 * loadNorm) - 1) / (Math.exp(4.2) - 1);
+    const openDurFactor = Math.min(
+      0.22,
+      Math.max(0, (this.doorOpenDurationAtStopSec - 8) / 38) * 0.22
+    );
+    const baseForceRisk = Math.min(
+      0.92,
+      (this.tram.blockedDoorIndex !== null ? 0.34 : 0.14) +
+        0.38 * expLoad +
+        openDurFactor +
+        (closedEarlyOrCrowded ? 0.12 : 0)
+    );
+    const attemptFactor = attempt <= 1 ? 1.0 : attempt === 2 ? 0.62 : 0.36;
+    const jamChance = this.sandbox.aiPlayerTramAutopilot
+      ? 0
+      : attempt >= 3
+        ? Math.max(this.tram.blockedDoorIndex !== null || closedEarlyOrCrowded ? 0.16 : 0.08, Math.min(0.42, baseForceRisk * attemptFactor))
+        : Math.min(0.88, baseForceRisk * attemptFactor);
 
     if (Math.random() < jamChance) {
       this.stationDoorFailCount = attempt;
@@ -4197,7 +4256,7 @@ export class TramSimulationEngine {
   }
 
   private getT14HalfCycleSec(): number {
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const firstDep = this.stations[0]?.scheduledDepartureSec ?? 0;
     const lastArr = this.stations[this.stations.length - 1]?.scheduledArrivalSec ?? 826;
     const oneWaySec = Math.max(600, lastArr - firstDep);
@@ -5398,7 +5457,9 @@ export class TramSimulationEngine {
   }
 
   private seedInitialStationPassengers(startStationIdx: number) {
-    const headwaySec = this.getHeadwayMinutes() * 60;
+    const clockMult = this.getClockMultiplier();
+    const headwayClockSec = this.getHeadwayMinutes() * 60;
+    const headwayPhysicalSec = this.getEffectiveHeadwayPhysicalSec();
     const hour = this.getCurrentHourDecimal();
     const todFactor =
       (hour >= 7 && hour < 9) || (hour >= 16 && hour < 20)
@@ -5411,14 +5472,14 @@ export class TramSimulationEngine {
       const st = this.stations[i];
       if (i === this.stations.length - 1) {
         st.platformPassengers = 0;
-        st.lastServedSimSec = -headwaySec * 0.5;
-        st.lastServedOppSimSec = -headwaySec * 0.5;
+        st.lastServedSimSec = -headwayPhysicalSec * 0.5;
+        st.lastServedOppSimSec = -headwayPhysicalSec * 0.5;
         this.refreshStationDynamicMeta(st);
         continue;
       }
 
       // Temps écoulé depuis le passage du tram IA précédent sur cette station (Voie 1 & Voie 2)
-      let bestGapSec = headwaySec * (0.65 + (i % 3) * 0.12);
+      let bestGapSec = headwayPhysicalSec * (0.65 + (i % 3) * 0.12);
       for (const ahead of this.aheadTrams) {
         if (ahead.s >= st.s) {
           const distPast = ahead.s - st.s;
@@ -5428,7 +5489,7 @@ export class TramSimulationEngine {
           }
         }
       }
-      let bestOppGapSec = headwaySec * (0.58 + ((i + 1) % 3) * 0.14);
+      let bestOppGapSec = headwayPhysicalSec * (0.58 + ((i + 1) % 3) * 0.14);
       const oppStopS = st.s - 45;
       for (const opp of this.oppositeTrams) {
         if (opp.s <= oppStopS) {
@@ -5442,15 +5503,15 @@ export class TramSimulationEngine {
 
       if (i === startStationIdx) {
         // Quai de départ : pleine période d'intervalle accumulée prête à monter
-        const intervals30s = Math.max(4, (headwaySec / 30) * 0.92);
+        const intervals30s = Math.max(4, (headwayClockSec / 30) * 0.92);
         st.platformPassengers = Math.round(st.paxPer30Sec * intervals30s * todFactor);
-        st.lastServedSimSec = -headwaySec;
+        st.lastServedSimSec = -headwayPhysicalSec;
         st.lastServedOppSimSec = -bestOppGapSec;
         this.refreshStationDynamicMeta(st);
         continue;
       }
 
-      const intervals30s = Math.max(0.15, bestGapSec / 30);
+      const intervals30s = Math.max(0.15, (bestGapSec * clockMult) / 30);
       st.platformPassengers = Math.min(
         320,
         Math.round(st.paxPer30Sec * intervals30s * todFactor * (0.9 + Math.random() * 0.2))
@@ -5805,7 +5866,10 @@ export class TramSimulationEngine {
   }
 
   private stepSimulation(dt: number, worldAiDt = dt, tramAiDt = worldAiDt) {
+    const clockMult = this.getClockMultiplier();
+    const clockDt = dt * clockMult;
     this.telemetry.simTimeSec += dt;
+    this.telemetry.clockTimeSec += clockDt;
     this.telemetry.elapsedRunSec += dt;
     this.collisionCooldownSec = Math.max(0, this.collisionCooldownSec - dt);
     this.aiIncidentCooldownSec = Math.max(0, this.aiIncidentCooldownSec - dt);
@@ -5846,9 +5910,9 @@ export class TramSimulationEngine {
 
     const isFastScale = this.sandbox.timeScale >= 12;
 
-    // 1. Dynamic weather cycle (désactivé aux vitesses rapides >= x12 pour optimiser horloge, trams et SIEL)
+    // 1. Dynamic weather cycle (synchronisé avec l'horloge du jeu ×clockMult)
     if (!isFastScale && this.weather.mode === 'DYNAMIC') {
-      this.weather.nextChangeInSec -= dt;
+      this.weather.nextChangeInSec -= clockDt;
       if (this.weather.nextChangeInSec <= 0) {
         this.dynamicWeatherIdx = (this.dynamicWeatherIdx + 1) % DYNAMIC_SEQUENCE.length;
         const nextW = DYNAMIC_SEQUENCE[this.dynamicWeatherIdx];
@@ -5867,7 +5931,7 @@ export class TramSimulationEngine {
       }
 
       const targetProf = WEATHER_PROFILES[this.targetWeather];
-      const blendRate = Math.min(1, dt * 0.08);
+      const blendRate = Math.min(1, clockDt * 0.08);
       this.weather.adhesionMu += (targetProf.mu - this.weather.adhesionMu) * blendRate;
       this.weather.visibilityM += (targetProf.vis - this.weather.visibilityM) * blendRate;
       this.weather.rainIntensity += (targetProf.rain - this.weather.rainIntensity) * blendRate;
@@ -6619,7 +6683,7 @@ export class TramSimulationEngine {
 
     // 2c. Accumulation dynamique des voyageurs sur tous les quais (cadence groupée pour x4/x6/x8)
     if (worldAiDt > 0) {
-      this.updateStationPassengers(worldAiDt);
+      this.updateStationPassengers(worldAiDt * clockMult);
     }
 
     // 3. Door state machine, crowd dwell & passenger obstruction incident + auto-clear delay
@@ -6885,6 +6949,7 @@ export class TramSimulationEngine {
         }
       }
       if (this.tram.doorState === 'OPEN' || this.tram.doorState === 'OPENING') {
+        this.doorOpenDurationAtStopSec += dt;
         if (atStation) {
           const boardingDone =
             isArrivalTermStop || this.evacuatedEmptyRun
@@ -6899,6 +6964,8 @@ export class TramSimulationEngine {
         } else {
           this.tram.stationDwellProgress = 1;
         }
+      } else if (this.tram.doorState === 'CLOSED') {
+        this.doorOpenDurationAtStopSec = 0;
       }
       if (this.tram.doorState === 'CLOSING') {
         const prevTimer = this.tram.doorTimer;
@@ -6910,16 +6977,28 @@ export class TramSimulationEngine {
             !isArrivalTermStop &&
             atStation.platformPassengers > 6 &&
             this.tram.passengerCount < this.tram.maxPassengers - 5);
+        const loadNorm = Math.min(
+          1,
+          Math.max(
+            this.tram.passengerCount / 300,
+            (this.tram.passengerCount / Math.max(1, this.tram.maxPassengers)) * 0.92
+          )
+        );
+        const expLoad = (Math.exp(4.2 * loadNorm) - 1) / (Math.exp(4.2) - 1);
+        const openDurFactor = Math.min(
+          0.26,
+          Math.max(0, (this.doorOpenDurationAtStopSec - 8) / 38) * 0.26
+        );
         const isOvercrowded =
-          this.tram.passengerCount >= 255 ||
+          this.tram.passengerCount >= Math.round(this.tram.maxPassengers * 0.85) ||
           (atStation !== null && atStation.platformPassengers >= 24);
 
         const canTriggerBlock =
           this.pendingLockOnClose &&
           this.sandbox.autoIncidentsEnabled &&
           !this.sandbox.aiPlayerTramAutopilot &&
-          prevTimer > 1.85 &&
-          this.tram.doorTimer <= 1.85 &&
+          prevTimer > 2.75 &&
+          this.tram.doorTimer <= 2.75 &&
           atStation &&
           atStation.id !== activeTermSt.id &&
           this.tram.blockedDoorIndex === null &&
@@ -6929,33 +7008,30 @@ export class TramSimulationEngine {
 
         if (canTriggerBlock && atStation) {
           this.doorBlockedTriggeredForStop.add(atStation.id);
-          let blockProb = 0.025;
-          if (closedTooEarly) {
-            blockProb =
-              atStation.crowdLevel === 'HIGH' || isOvercrowded
-                ? 0.78
-                : atStation.crowdLevel === 'MEDIUM'
-                  ? 0.5
-                  : 0.25;
-          } else if (isOvercrowded) {
-            blockProb = this.tram.passengerCount >= 280 ? 0.56 : 0.34;
-          } else {
-            blockProb =
-              atStation.crowdLevel === 'HIGH'
-                ? 0.09
-                : atStation.crowdLevel === 'MEDIUM'
-                  ? 0.035
-                  : 0.01;
-          }
+          const crowdBonus =
+            atStation.crowdLevel === 'HIGH'
+              ? 0.08
+              : atStation.crowdLevel === 'MEDIUM'
+                ? 0.03
+                : 0;
+          const earlyPenalty = closedTooEarly
+            ? atStation.crowdLevel === 'HIGH' || isOvercrowded
+              ? 0.32
+              : 0.18
+            : 0;
+          const blockProb = Math.min(
+            0.90,
+            Math.max(0.015, 0.015 + 0.54 * expLoad + openDurFactor + crowdBonus + earlyPenalty)
+          );
 
           if (Math.random() < blockProb) {
-            if (!closedTooEarly && isOvercrowded && this.stationDoorFailCount === 0 && Math.random() < 0.42) {
-              this.tram.doorTimer += 2.2;
+            if (!closedTooEarly && isOvercrowded && this.stationDoorFailCount === 0 && Math.random() < 0.35) {
+              this.tram.doorTimer += 1.8;
               this.tram.doorCloseSlowed = true;
               const slowBeepScale = this.getPlayerTramSpatialScale(95);
               if (slowBeepScale > 0.02) audioEngine.playDoorBlockedBeep(slowBeepScale);
               this.pushToast(
-                'Forte affluence : fermeture des portes ralentie mais maintenue (+2 s).',
+                'Forte affluence : fermeture des portes ralentie mais maintenue (+1,8 s).',
                 'WARNING'
               );
             } else {
@@ -7040,6 +7116,7 @@ export class TramSimulationEngine {
           const states = side === 'LEFT' ? this.tram.doorLeftStates : this.tram.doorRightStates;
           const busy = side === 'LEFT' ? this.doorLeftBusyTimers : this.doorRightBusyTimers;
           const idle = side === 'LEFT' ? this.doorLeftIdleTimers : this.doorRightIdleTimers;
+          const sigDelay = side === 'LEFT' ? this.doorCloseSignalDelayLeft : this.doorCloseSignalDelayRight;
           const delays = side === 'LEFT' ? this.doorLeftAutoDelays : this.doorRightAutoDelays;
           const iso = side === 'LEFT' ? this.tram.isolatedLeftDoors : this.tram.isolatedRightDoors;
           for (let d = 0; d < this.getDoorCount(); d++) {
@@ -7056,10 +7133,11 @@ export class TramSimulationEngine {
             idle[d] += dt;
             if (idle[d] >= delays[d]) {
               states[d] = 'CLOSING';
+              sigDelay[d] = 3.0;
               idle[d] = 0;
               this.tram.doorsLocked = false;
               if (this.doorAutoChimeCooldownSec <= 0) {
-                this.doorAutoChimeCooldownSec = 1.6;
+                this.doorAutoChimeCooldownSec = 3.2;
                 audioEngine.playDoorChime(true, this.getPlayerTramSpatialScale(95));
               }
             }
@@ -7129,20 +7207,22 @@ export class TramSimulationEngine {
       }
     }
 
-    // Animation indépendante de chacun des 12 vantaux doubles (6 gauche + 6 droite)
+    // Animation indépendante de chacun des 12 vantaux doubles (3s signal sonore + 3s fermeture effective)
     const doorStaggers = [0.0, 0.08, 0.14, 0.05, 0.18, 0.11];
     const hasBlockedDoor =
       this.tram.blockedDoorIndex !== null && this.tram.blockedDoorSide !== null;
 
     for (let d = 0; d < this.getDoorCount(); d++) {
       const openRate = 0.42 - doorStaggers[d] * 0.14;
-      const closeRate = (this.tram.doorCloseSlowed ? 0.34 : 0.54) - doorStaggers[d] * 0.12;
+      const closeRate = (this.tram.doorCloseSlowed ? 0.34 : 0.37) - doorStaggers[d] * 0.16;
 
       // Côté Gauche
       if (this.tram.isolatedLeftDoors[d]) {
         this.tram.doorLeftOpenings[d] = 0;
         this.tram.doorLeftStates[d] = 'CLOSED';
+        this.doorCloseSignalDelayLeft[d] = 0;
       } else if (hasBlockedDoor && this.tram.blockedDoorIndex === d && this.tram.blockedDoorSide === 'LEFT') {
+        this.doorCloseSignalDelayLeft[d] = 0;
         if (this.tram.doorLeftOpenings[d] > 0.84) {
           this.tram.doorLeftOpenings[d] = Math.max(0.84, this.tram.doorLeftOpenings[d] - dt * closeRate);
         } else if (this.tram.doorLeftOpenings[d] < 0.84) {
@@ -7152,6 +7232,7 @@ export class TramSimulationEngine {
       } else {
         const ls = this.tram.doorLeftStates[d];
         if (ls === 'OPENING') {
+          this.doorCloseSignalDelayLeft[d] = 0;
           this.tram.doorLeftOpenings[d] = Math.min(1, this.tram.doorLeftOpenings[d] + dt * openRate);
           if (this.tram.doorLeftOpenings[d] >= 0.995) {
             this.tram.doorLeftOpenings[d] = 1;
@@ -7159,16 +7240,22 @@ export class TramSimulationEngine {
             this.doorLeftIdleTimers[d] = 0;
           }
         } else if (ls === 'OPEN') {
+          this.doorCloseSignalDelayLeft[d] = 0;
           this.tram.doorLeftOpenings[d] = 1;
         } else if (ls === 'CLOSING') {
-          this.tram.doorLeftOpenings[d] = Math.max(0, this.tram.doorLeftOpenings[d] - dt * closeRate);
-          if (this.tram.doorLeftOpenings[d] <= 0.005) {
-            this.tram.doorLeftOpenings[d] = 0;
-            this.tram.doorLeftStates[d] = 'CLOSED';
-            this.tram.doorLeftRequests[d] = false;
-            this.doorLeftIdleTimers[d] = 0;
+          if (this.doorCloseSignalDelayLeft[d] > 0) {
+            this.doorCloseSignalDelayLeft[d] = Math.max(0, this.doorCloseSignalDelayLeft[d] - dt);
+          } else {
+            this.tram.doorLeftOpenings[d] = Math.max(0, this.tram.doorLeftOpenings[d] - dt * closeRate);
+            if (this.tram.doorLeftOpenings[d] <= 0.005) {
+              this.tram.doorLeftOpenings[d] = 0;
+              this.tram.doorLeftStates[d] = 'CLOSED';
+              this.tram.doorLeftRequests[d] = false;
+              this.doorLeftIdleTimers[d] = 0;
+            }
           }
         } else {
+          this.doorCloseSignalDelayLeft[d] = 0;
           this.tram.doorLeftOpenings[d] = 0;
         }
       }
@@ -7177,7 +7264,9 @@ export class TramSimulationEngine {
       if (this.tram.isolatedRightDoors[d]) {
         this.tram.doorRightOpenings[d] = 0;
         this.tram.doorRightStates[d] = 'CLOSED';
+        this.doorCloseSignalDelayRight[d] = 0;
       } else if (hasBlockedDoor && this.tram.blockedDoorIndex === d && this.tram.blockedDoorSide === 'RIGHT') {
+        this.doorCloseSignalDelayRight[d] = 0;
         if (this.tram.doorRightOpenings[d] > 0.84) {
           this.tram.doorRightOpenings[d] = Math.max(0.84, this.tram.doorRightOpenings[d] - dt * closeRate);
         } else if (this.tram.doorRightOpenings[d] < 0.84) {
@@ -7187,6 +7276,7 @@ export class TramSimulationEngine {
       } else {
         const rs = this.tram.doorRightStates[d];
         if (rs === 'OPENING') {
+          this.doorCloseSignalDelayRight[d] = 0;
           this.tram.doorRightOpenings[d] = Math.min(1, this.tram.doorRightOpenings[d] + dt * openRate);
           if (this.tram.doorRightOpenings[d] >= 0.995) {
             this.tram.doorRightOpenings[d] = 1;
@@ -7194,22 +7284,31 @@ export class TramSimulationEngine {
             this.doorRightIdleTimers[d] = 0;
           }
         } else if (rs === 'OPEN') {
+          this.doorCloseSignalDelayRight[d] = 0;
           this.tram.doorRightOpenings[d] = 1;
         } else if (rs === 'CLOSING') {
-          this.tram.doorRightOpenings[d] = Math.max(0, this.tram.doorRightOpenings[d] - dt * closeRate);
-          if (this.tram.doorRightOpenings[d] <= 0.005) {
-            this.tram.doorRightOpenings[d] = 0;
-            this.tram.doorRightStates[d] = 'CLOSED';
-            this.tram.doorRightRequests[d] = false;
-            this.doorRightIdleTimers[d] = 0;
+          if (this.doorCloseSignalDelayRight[d] > 0) {
+            this.doorCloseSignalDelayRight[d] = Math.max(0, this.doorCloseSignalDelayRight[d] - dt);
+          } else {
+            this.tram.doorRightOpenings[d] = Math.max(0, this.tram.doorRightOpenings[d] - dt * closeRate);
+            if (this.tram.doorRightOpenings[d] <= 0.005) {
+              this.tram.doorRightOpenings[d] = 0;
+              this.tram.doorRightStates[d] = 'CLOSED';
+              this.tram.doorRightRequests[d] = false;
+              this.doorRightIdleTimers[d] = 0;
+            }
           }
         } else {
+          this.doorCloseSignalDelayRight[d] = 0;
           this.tram.doorRightOpenings[d] = 0;
         }
       }
     }
 
     this.syncAggregateDoorState(atStation);
+    if (this.tram.doorState === 'CLOSED') {
+      this.doorOpenDurationAtStopSec = 0;
+    }
 
     // 4. Sanding reserve & effective adhesion
     if (this.tram.sandingActive && this.tram.speedMs > 0.2) {
@@ -7265,8 +7364,8 @@ export class TramSimulationEngine {
       trackBrakesOn = v > 0.35;
       brakeMode = 'EMERGENCY_TRACK';
     } else if (cmd > 0) {
-      const powerFactor = v > 10 ? Math.min(1, 10 / v) : 1;
-      targetForce = cmd * MAX_TRACTION_N * (0.65 + 0.35 * powerFactor);
+      const powerFactor = v > 12 ? Math.min(1, 12 / v) : 1;
+      targetForce = cmd * MAX_TRACTION_N * (0.50 + 0.50 * powerFactor);
     } else if (cmd < -0.02) {
       targetForce = cmd * MAX_SERVICE_BRAKE_N;
       if (canElectrical && speedKmhCur > 7.0) {
@@ -7339,8 +7438,9 @@ export class TramSimulationEngine {
       nextSpeed = 0;
       nextAccel = 0;
     }
-    if (nextSpeed > 21.0) {
-      nextSpeed = 21.0;
+    const maxPhysicalSpeedMs = 100 / 3.6;
+    if (nextSpeed > maxPhysicalSpeedMs) {
+      nextSpeed = maxPhysicalSpeedMs;
     }
 
     if (!this.wasMoving && nextSpeed > 0.15 && this.tram.powered) {
@@ -10618,7 +10718,7 @@ export class TramSimulationEngine {
   ): boolean {
     if (retiringToDepot) return false;
 
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const lastDep =
       forDirection === 'TRACK1_FROM_ORIGIN'
         ? this.lastTrack1DepartSimSec
@@ -10667,7 +10767,7 @@ export class TramSimulationEngine {
             );
       return (
         !anyReadyForOrlyDep ||
-        estDepSec - estArrSec <= Math.max(480, hwSec * 1.45) ||
+        estDepSec - estArrSec <= Math.max(this.sandbox.fastClockEnabled ? 85 : 480, hwSec * 1.45) ||
         estArrSec - lastDep >= hwSec * 0.25
       );
     }
@@ -10679,7 +10779,7 @@ export class TramSimulationEngine {
     if (!isTermEmpty) return false;
 
     return (
-      estDepSec - estArrSec <= Math.max(300, hwSec * 1.05) ||
+      estDepSec - estArrSec <= Math.max(this.sandbox.fastClockEnabled ? 55 : 300, hwSec * 1.05) ||
       estArrSec - lastDep >= hwSec * 0.35
     );
   }
@@ -10698,7 +10798,7 @@ export class TramSimulationEngine {
     forDirection: 'TRACK1_FROM_ORIGIN' | 'TRACK2_FROM_TERMINUS'
   ): number {
     const now = this.telemetry.simTimeSec;
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const earliestReadySec = now + 125;
     const termS = this.getLineTerminusS();
     const lastDep =
@@ -10742,12 +10842,13 @@ export class TramSimulationEngine {
     }
 
     existingSlots.sort((x, y) => x - y);
-    let cursor = Math.max(earliestReadySec, lastDep + Math.max(90, hwSec * 0.85));
+    const minDepotStep = Math.max(this.sandbox.fastClockEnabled ? 22 : 90, hwSec * 0.85);
+    let cursor = Math.max(earliestReadySec, lastDep + minDepotStep);
     for (const s of existingSlots) {
       if (s - cursor >= hwSec * 0.72) {
         break;
       }
-      cursor = Math.max(cursor, s + Math.max(90, hwSec * 0.85));
+      cursor = Math.max(cursor, s + minDepotStep);
     }
 
     const baseSlot =
@@ -10996,8 +11097,9 @@ export class TramSimulationEngine {
   }
 
   public formatClockHhMm(simTimeSec: number): string {
+    const clockSec = this.simSecToClockSec(simTimeSec);
     const totalSec =
-      ((Math.round(this.startMinuteOfDay * 60 + simTimeSec) % 86400) + 86400) % 86400;
+      ((Math.round(this.startMinuteOfDay * 60 + clockSec) % 86400) + 86400) % 86400;
     const h = Math.floor(totalSec / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     return `${String(h).padStart(2, '0')}h${String(m).padStart(2, '0')}`;
@@ -11040,7 +11142,7 @@ export class TramSimulationEngine {
 
   private getSielClockLabel(): string {
     const totalSec =
-      ((Math.round(this.startMinuteOfDay * 60 + this.telemetry.simTimeSec) % 86400) + 86400) %
+      ((Math.round(this.startMinuteOfDay * 60 + this.telemetry.clockTimeSec) % 86400) + 86400) %
       86400;
     const h = Math.floor(totalSec / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
@@ -11057,7 +11159,7 @@ export class TramSimulationEngine {
       return this.computeT14TerminusDepSec(forDirection, minLayoverSec);
     }
     const now = this.telemetry.simTimeSec;
-    const headwaySec = this.getEffectiveHeadwayMinutes() * 60;
+    const headwaySec = this.getEffectiveHeadwayPhysicalSec();
     const cabPos = this.getCabWorldPositions();
     const earliestReadySec = now + Math.max(10, minLayoverSec);
     let gapM = 99999;
@@ -11134,13 +11236,14 @@ export class TramSimulationEngine {
       }
     }
 
-    const severeDelaySec = Math.max(600, headwaySec * 1.85);
+    const severeFloor = this.sandbox.fastClockEnabled ? 100 : 600;
+    const severeDelaySec = Math.max(severeFloor, headwaySec * 1.85);
     const actualHoleSec = now - lastDepartSimSec;
     const severeDelayOrHole =
-      scheduleDelaySec >= 600 ||
+      scheduleDelaySec >= severeFloor ||
       actualHoleSec >= severeDelaySec ||
       estLeadGapSec >= severeDelaySec ||
-      (this.lineDisruption !== null && actualHoleSec >= Math.max(600, headwaySec * 1.6));
+      (this.lineDisruption !== null && actualHoleSec >= Math.max(severeFloor, headwaySec * 1.6));
     const heavySurge = depStation ? depStation.platformPassengers >= 42 : false;
     const earlyReliefCooldownUntil =
       forDirection === 'TRACK1_FROM_ORIGIN'
@@ -11177,12 +11280,16 @@ export class TramSimulationEngine {
         }
       }
 
-      const recoverySpacingSec = Math.max(48, Math.round(headwaySec * 0.36));
+      const recoverySpacingSec = Math.max(
+        this.sandbox.fastClockEnabled ? 20 : 48,
+        Math.round(headwaySec * 0.36)
+      );
       const leaderLeftRecently = latestReservedSlotSec >= now - 15 || actualHoleSec < headwaySec;
       const candidateSlot = leaderLeftRecently
         ? Math.max(earliestReadySec, latestReservedSlotSec + recoverySpacingSec)
         : earliestReadySec;
-      const roundedSlot = Math.max(earliestReadySec, Math.round(candidateSlot / 15) * 15);
+      const snapSec = this.sandbox.fastClockEnabled ? 5 : 15;
+      const roundedSlot = Math.max(earliestReadySec, Math.round(candidateSlot / snapSec) * snapSec);
       const isTrailingRecovery = roundedSlot - Math.max(lastDepartSimSec, latestReservedSlotSec) < headwaySec * 0.68;
 
       if (forDirection === 'TRACK1_FROM_ORIGIN') {
@@ -11220,11 +11327,15 @@ export class TramSimulationEngine {
       latestReservedSlotSec + headwaySec,
       cappedGridCursor
     );
-    let alignedSlot = Math.max(earliestReadySec, Math.round(nextGridSlot / 15) * 15);
+    const snapSec = this.sandbox.fastClockEnabled ? 5 : 15;
+    let alignedSlot = Math.max(earliestReadySec, Math.round(nextGridSlot / snapSec) * snapSec);
     if (queuedCount <= 1) {
       alignedSlot = Math.min(
         alignedSlot,
-        Math.max(earliestReadySec, now + Math.max(headwaySec * 1.45, 360))
+        Math.max(
+          earliestReadySec,
+          now + Math.max(headwaySec * 1.45, this.sandbox.fastClockEnabled ? 65 : 360)
+        )
       );
     }
     if (forDirection === 'TRACK1_FROM_ORIGIN') {
@@ -11260,14 +11371,16 @@ export class TramSimulationEngine {
     const firstDep = this.stations[0]?.scheduledDepartureSec ?? 0;
     const lastArr = this.stations[this.stations.length - 1]?.scheduledArrivalSec ?? 2400;
     const oneWaySec = Math.max(1200, lastArr - firstDep);
-    const hwSec = Math.max(120, this.getEffectiveHeadwayMinutes() * 60);
-    const totalCycleSec = oneWaySec * 2 + Math.max(420, hwSec * 1.8);
-    return Math.max(8, Math.min(28, Math.ceil(totalCycleSec / hwSec)));
+    const minHw = this.sandbox.fastClockEnabled ? 35 : 120;
+    const hwSec = Math.max(minHw, this.getEffectiveHeadwayPhysicalSec());
+    const totalCycleSec = oneWaySec * 2 + Math.max(this.sandbox.fastClockEnabled ? 120 : 420, hwSec * 1.8);
+    const maxFleet = this.sandbox.fastClockEnabled ? 34 : 28;
+    return Math.max(8, Math.min(maxFleet, Math.ceil(totalCycleSec / hwSec)));
   }
 
   private initOppositeTrams(playerStartS: number) {
     const destLabel = this.getCanonicalReverseDest();
-    const headwaySec = this.getEffectiveHeadwayMinutes() * 60;
+    const headwaySec = this.getEffectiveHeadwayPhysicalSec();
     const origDep = this.stations[0]?.scheduledDepartureSec ?? 0;
     const termArr = this.stations[this.stations.length - 1]?.scheduledArrivalSec ?? 2400;
     const totalRunSec = Math.max(1200, termArr - origDep);
@@ -11673,7 +11786,7 @@ export class TramSimulationEngine {
       }
 
       const phase = opp.turnaroundPhase ?? 'NONE';
-      const oppHwSec = this.getEffectiveHeadwayMinutes() * 60;
+      const oppHwSec = this.getEffectiveHeadwayPhysicalSec();
       const lastCalcOpp = this.schedDelayCalcAtSec.get(opp.id) ?? -999;
       if (opp.scheduleDelaySec === undefined || Math.abs(this.telemetry.simTimeSec - lastCalcOpp) >= 2.0) {
         this.schedDelayCalcAtSec.set(opp.id, this.telemetry.simTimeSec);
@@ -11737,9 +11850,11 @@ export class TramSimulationEngine {
             opp.plannedHoldSec = 0;
             opp.signalWaitSec = 0;
             const delayEst = (opp.delayTimer ?? 0) + (opp.scheduleLeadSec ?? 0);
-            const hwSecDep = this.getEffectiveHeadwayMinutes() * 60;
+            const hwSecDep = this.getEffectiveHeadwayPhysicalSec();
             const minSafeDep = this.telemetry.simTimeSec + 16;
-            const minAfterLastDep = this.lastTrack2DepartSimSec + Math.max(90, hwSecDep * 0.65);
+            const minAfterLastDep =
+              this.lastTrack2DepartSimSec +
+              Math.max(this.sandbox.fastClockEnabled ? 22 : 90, hwSecDep * 0.65);
             const hasEarlierOppSlot = this.oppositeTrams.some(
               (other) =>
                 other !== opp &&
@@ -11750,7 +11865,8 @@ export class TramSimulationEngine {
             const existingTooFar =
               opp.returnDepartureSimSec != null &&
               !hasEarlierOppSlot &&
-              opp.returnDepartureSimSec - this.telemetry.simTimeSec > Math.max(hwSecDep * 1.75, 420);
+              opp.returnDepartureSimSec - this.telemetry.simTimeSec >
+                Math.max(hwSecDep * 1.75, this.sandbox.fastClockEnabled ? 110 : 420);
             opp.returnDepartureSimSec =
               opp.returnDepartureSimSec != null && !existingTooFar
                 ? Math.max(opp.returnDepartureSimSec, minSafeDep, minAfterLastDep)
@@ -12943,7 +13059,8 @@ export class TramSimulationEngine {
         : hour >= 20 || hour < 6
           ? 0.68
           : 1.0;
-    const headwaySec = this.getHeadwayMinutes() * 60;
+    const headwaySec = this.getEffectiveHeadwayPhysicalSec();
+    const minRecentlyServedSec = this.sandbox.fastClockEnabled ? 18 : 75;
     const lineTerm = this.getLineTerminusStation();
     const disruptionFactor =
       this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' ||
@@ -12975,7 +13092,7 @@ export class TramSimulationEngine {
         );
         // Suivi rapproché derrière une rame IA -> très peu de monde ; absence de rame IA en amont -> forte affluence
         let aiFactor = 1.0;
-        if (aiCloseAhead || sinceServed < 75) {
+        if (aiCloseAhead || sinceServed < minRecentlyServedSec) {
           aiFactor = 0.25;
         } else if (!aiUpstreamPresent || sinceServed > headwaySec * 1.25) {
           aiFactor = 1.55;
@@ -13067,7 +13184,9 @@ export class TramSimulationEngine {
     if (this.lineDisruptionEvalAccum >= 2.0) {
       const stepSec = this.lineDisruptionEvalAccum;
       this.lineDisruptionEvalAccum = 0;
-      const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+      const clockMult = this.getClockMultiplier();
+      const hwSec = this.getEffectiveHeadwayPhysicalSec();
+      const clockHwSec = hwSec * clockMult;
       const now = this.telemetry.simTimeSec;
       const cabPos = this.getCabWorldPositions();
 
@@ -13106,27 +13225,27 @@ export class TramSimulationEngine {
 
       let delayedCount = 0;
       let maxTramDelaySec = Math.max(0, this.computeCurrentDelaySeconds());
-      if (maxTramDelaySec > Math.max(125, hwSec * 0.75)) delayedCount += 1;
+      if (maxTramDelaySec > Math.max(125, clockHwSec * 0.75)) delayedCount += 1;
       for (const a of this.aheadTrams) {
         if ((a.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
-        const d = now + a.scheduleLeadSec - getScheduledTimeAtPosition(this.stations, a.s) + a.delayTimer;
-        if (d > Math.max(125, hwSec * 0.75) || a.delayTimer > 12 || (a.closedStallSec ?? 0) >= 25) delayedCount += 1;
+        const d = (now + a.scheduleLeadSec - getScheduledTimeAtPosition(this.stations, a.s) + a.delayTimer) * clockMult;
+        if (d > Math.max(125, clockHwSec * 0.75) || a.delayTimer > 12 || (a.closedStallSec ?? 0) >= 25) delayedCount += 1;
         maxTramDelaySec = Math.max(maxTramDelaySec, d);
       }
       for (const o of this.oppositeTrams) {
         if ((o.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
-        const d = now + (o.scheduleLeadSec ?? 0) - this.getOppScheduleElapsedAt(o.s) + (o.delayTimer ?? 0);
-        if (d > Math.max(125, hwSec * 0.75) || (o.delayTimer ?? 0) > 12 || (o.closedStallSec ?? 0) >= 25) delayedCount += 1;
+        const d = (now + (o.scheduleLeadSec ?? 0) - this.getOppScheduleElapsedAt(o.s) + (o.delayTimer ?? 0)) * clockMult;
+        if (d > Math.max(125, clockHwSec * 0.75) || (o.delayTimer ?? 0) > 12 || (o.closedStallSec ?? 0) >= 25) delayedCount += 1;
         maxTramDelaySec = Math.max(maxTramDelaySec, d);
       }
 
-      const gapThresholdSec = Math.max(hwSec * 1.75, hwSec + 170);
+      const gapThresholdSec = Math.max(hwSec * 1.75, hwSec + (clockMult > 1 ? 35 : 170));
       const hardDisruptionCondition =
         this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' ||
         this.pccRegulation.mode === 'PROVISIONAL_TERMINUS' ||
         maxGapSec >= gapThresholdSec ||
         delayedCount >= 2 ||
-        maxTramDelaySec >= Math.max(210, hwSec * 1.35);
+        maxTramDelaySec >= Math.max(210, clockHwSec * 1.35);
 
       const trafficHealthy =
         this.pccRegulation.mode !== 'TRAFFIC_INTERRUPTED' &&
@@ -13547,7 +13666,7 @@ export class TramSimulationEngine {
    * la rame en tête au quai de départ part immédiatement, et la suivante ne s'enchaîne pas derrière.
    */
   private checkTerminusSaturationRelief(now: number) {
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const termS = this.getLineTerminusS();
     const cabPos = this.getCabWorldPositions();
 
@@ -13630,7 +13749,8 @@ export class TramSimulationEngine {
 
           // Règle 5 : Verrou anti-enchaînement pour la rame suivante
           const minNextSlot = now + hwSec;
-          this.track1EarlyReliefCooldownUntil = now + Math.max(150, Math.round(hwSec * 0.85));
+          this.track1EarlyReliefCooldownUntil =
+            now + Math.max(this.sandbox.fastClockEnabled ? 30 : 150, Math.round(hwSec * 0.85));
           this.nextTrack1SlotSimSec = Math.max(this.nextTrack1SlotSimSec, minNextSlot);
           for (const a of this.aheadTrams) {
             if (a !== leadAiDep && a.s <= 30 && a.turnaroundPhase && a.turnaroundPhase !== 'NONE') {
@@ -13736,7 +13856,8 @@ export class TramSimulationEngine {
 
           // Règle 5 : Verrou anti-enchaînement pour la rame suivante
           const minNextSlot = now + hwSec;
-          this.track2EarlyReliefCooldownUntil = now + Math.max(150, Math.round(hwSec * 0.85));
+          this.track2EarlyReliefCooldownUntil =
+            now + Math.max(this.sandbox.fastClockEnabled ? 30 : 150, Math.round(hwSec * 0.85));
           this.nextTrack2SlotSimSec = Math.max(this.nextTrack2SlotSimSec, minNextSlot);
           for (const o of this.oppositeTrams) {
             if (o !== leadAiDep && o.s >= termS - 65 && o.turnaroundPhase && o.turnaroundPhase !== 'NONE') {
@@ -13771,7 +13892,7 @@ export class TramSimulationEngine {
    */
   private equalizeHeadwaysWithPcc() {
     const now = this.telemetry.simTimeSec;
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const activeTermS = this.getLineTerminusS();
 
     interface SlotItem {
@@ -13787,7 +13908,10 @@ export class TramSimulationEngine {
     ) => {
       if (items.length < 2) return;
       items.sort((a, b) => a.depSec - b.depSec);
-      const minGapTrigger = Math.max(hwSec * 1.45, 220);
+      const fastClk = Boolean(this.sandbox.fastClockEnabled);
+      const minGapTrigger = Math.max(hwSec * 1.45, fastClk ? 45 : 220);
+      const minSafeFloor = fastClk ? 24 : 120;
+      const snapStep = fastClk ? 5 : 15;
 
       // Passe arrière-avant : ne jamais retarder la rame de tête déjà à quai de départ (i === 0)
       for (let i = 1; i < items.length - 1; i++) {
@@ -13798,19 +13922,22 @@ export class TramSimulationEngine {
         if (gapAfter <= minGapTrigger) continue;
 
         const prevAnchor = items[i - 1].depSec;
-        const minSafeAfterPrev = prevAnchor + Math.max(120, hwSec * 0.85);
+        const minSafeAfterPrev = prevAnchor + Math.max(minSafeFloor, hwSec * 0.85);
         const midTarget = (Math.max(now + 20, prevAnchor) + next.depSec) * 0.5;
-        const maxHoldCap = now + Math.min(420, Math.max(240, hwSec * 1.5));
+        const maxHoldCap = now + Math.min(fastClk ? 95 : 420, Math.max(fastClk ? 55 : 240, hwSec * 1.5));
         const clamped = Math.max(
           minSafeAfterPrev,
           Math.min(
-            next.depSec - Math.max(120, hwSec * 0.85),
+            next.depSec - Math.max(minSafeFloor, hwSec * 0.85),
             maxHoldCap,
             midTarget
           )
         );
-        const snapped = Math.max(curr.depSec, Math.round(clamped / 15) * 15);
-        if (snapped - curr.depSec >= 35 && next.depSec - snapped >= Math.max(120, hwSec * 0.72)) {
+        const snapped = Math.max(curr.depSec, Math.round(clamped / snapStep) * snapStep);
+        if (
+          snapped - curr.depSec >= (fastClk ? 12 : 35) &&
+          next.depSec - snapped >= Math.max(minSafeFloor, hwSec * 0.72)
+        ) {
           curr.depSec = snapped;
           curr.apply(snapped);
           this.logPccDecision(
@@ -14458,11 +14585,13 @@ export class TramSimulationEngine {
       this.aheadTrams.filter((a) => !a.retiringToOrlyDepot && (a.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT').length +
       this.oppositeTrams.filter((o) => !o.retiringToOrlyDepot && (o.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT').length;
     const totalPhysicalFleet = this.aheadTrams.length + this.oppositeTrams.length;
-    if (totalPhysicalFleet >= 28) return;
+    const maxPhysicalFleet = this.sandbox.fastClockEnabled ? 34 : 28;
+    if (totalPhysicalFleet >= maxPhysicalFleet) return;
 
     const targetFleet = this.getTargetTotalFleetCount();
     const now = this.telemetry.simTimeSec;
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
+    const fastClk = Boolean(this.sandbox.fastClockEnabled);
     const sinceOrlyDep =
       this.direction === 'SOUTHBOUND'
         ? now - this.lastTrack2DepartSimSec
@@ -14473,12 +14602,14 @@ export class TramSimulationEngine {
         : this.aheadTrams.filter((a) => !a.retiringToOrlyDepot && (a.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT').length);
 
     const needsScaleUp = activeFleet < targetFleet || orlyDirCount < Math.ceil(targetFleet * 0.45);
-    const hasMajorOrlyHole = sinceOrlyDep > Math.max(hwSec * 1.30, 220);
+    const hasMajorOrlyHole = sinceOrlyDep > Math.max(hwSec * 1.30, fastClk ? 50 : 220);
     if (!needsScaleUp && !hasMajorOrlyHole && this.orlyDepotDispatchesUsed >= 6) {
       return;
     }
 
-    const minHoleSec = needsScaleUp ? Math.max(hwSec * 0.65, 110) : Math.max(hwSec * 0.95, 165);
+    const minHoleSec = needsScaleUp
+      ? Math.max(hwSec * 0.65, fastClk ? 28 : 110)
+      : Math.max(hwSec * 0.95, fastClk ? 42 : 165);
 
     if (this.direction === 'SOUTHBOUND') {
       const orlyS = this.routeLengthM;
@@ -14620,8 +14751,8 @@ export class TramSimulationEngine {
       return;
     }
     const now = this.telemetry.simTimeSec;
-    const hwSec = this.getEffectiveHeadwayMinutes() * 60;
-    const delayThresh = Math.max(210, hwSec * 1.2);
+    const hwSec = this.getEffectiveHeadwayPhysicalSec();
+    const delayThresh = Math.max(this.sandbox.fastClockEnabled ? 65 : 210, hwSec * 1.2);
     const crossoverIds = ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules'];
 
     for (const a of this.aheadTrams) {
@@ -14644,7 +14775,7 @@ export class TramSimulationEngine {
           const dt = this.getOppScheduleElapsedAt(o.s) - this.getOppScheduleElapsedAt(candidate.s - 45);
           return Math.min(minSec, Math.max(0, dt));
         }, 9999);
-      if (oppGapSec >= Math.max(hwSec * 1.65, 420) && this.isTrack2TerminusDepartureClear(candidate.s, a.id)) {
+      if (oppGapSec >= Math.max(hwSec * 1.65, this.sandbox.fastClockEnabled ? 110 : 420) && this.isTrack2TerminusDepartureClear(candidate.s, a.id)) {
         this.aiProvisionalCooldownSec = 320;
         a.provisionalShortTurnS = candidate.s;
         a.shortTurnStationId = candidate.id;
@@ -14655,7 +14786,7 @@ export class TramSimulationEngine {
         this.logPccDecision(
           'PROVISIONAL',
           `Retournement IA · ${candidate.name}`,
-          `Rame ${a.id} limitée à ${candidate.name} (+${Math.round(d / 60)} min retard) pour couvrir Voie 2.`
+          `Rame ${a.id} limitée à ${candidate.name} (+${Math.round((d * this.getClockMultiplier()) / 60)} min retard) pour couvrir Voie 2.`
         );
         break;
       }
@@ -14668,7 +14799,7 @@ export class TramSimulationEngine {
       return;
     }
     const destLabel = this.getCanonicalForwardDest();
-    const headwaySec = this.getEffectiveHeadwayMinutes() * 60;
+    const headwaySec = this.getEffectiveHeadwayPhysicalSec();
     const origDep = this.stations[0]?.scheduledDepartureSec ?? 0;
     this.aheadTrams = [];
 
@@ -14805,7 +14936,7 @@ export class TramSimulationEngine {
     const provTermId = this.pccRegulation.provisionalTerminusId;
     const cabPos = this.getCabWorldPositions();
     const headwayMin = this.getEffectiveHeadwayMinutes();
-    const headwaySec = headwayMin * 60;
+    const headwaySec = this.getEffectiveHeadwayPhysicalSec();
     const track1DestLabel = this.getCanonicalForwardDest();
     const track2DestLabel = this.getCanonicalReverseDest();
 
@@ -14922,9 +15053,11 @@ export class TramSimulationEngine {
             ahead.plannedHoldSec = 0;
             ahead.signalWaitSec = 0;
             const delayEst = ahead.delayTimer + ahead.scheduleLeadSec;
-            const hwSecDep = this.getEffectiveHeadwayMinutes() * 60;
+            const hwSecDep = this.getEffectiveHeadwayPhysicalSec();
             const minSafeDep = this.telemetry.simTimeSec + 16;
-            const minAfterLastDep = this.lastTrack1DepartSimSec + Math.max(90, hwSecDep * 0.65);
+            const minAfterLastDep =
+              this.lastTrack1DepartSimSec +
+              Math.max(this.sandbox.fastClockEnabled ? 22 : 90, hwSecDep * 0.65);
             const hasEarlierAheadSlot = this.aheadTrams.some(
               (other) =>
                 other !== ahead &&
@@ -14935,7 +15068,8 @@ export class TramSimulationEngine {
             const existingTooFar =
               ahead.returnDepartureSimSec != null &&
               !hasEarlierAheadSlot &&
-              ahead.returnDepartureSimSec - this.telemetry.simTimeSec > Math.max(hwSecDep * 1.75, 420);
+              ahead.returnDepartureSimSec - this.telemetry.simTimeSec >
+                Math.max(hwSecDep * 1.75, this.sandbox.fastClockEnabled ? 110 : 420);
             ahead.returnDepartureSimSec =
               ahead.returnDepartureSimSec != null && !existingTooFar
                 ? Math.max(ahead.returnDepartureSimSec, minSafeDep, minAfterLastDep)
@@ -18400,7 +18534,7 @@ export class TramSimulationEngine {
   public getStationSielInfo(stationId: string): StationSielInfo {
     const sielBucket = Math.floor(this.telemetry.simTimeSec / 2);
     const disruptTag = this.lineDisruption?.active ? (this.lineDisruption.isRecovery ? 2 : 1) : 0;
-    const sielKey = `${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${Math.round(this.tram.s / 35)}`;
+    const sielKey = `${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${Math.round(this.tram.s / 35)}`;
     const cachedSiel = this.sielCache.get(stationId);
     if (cachedSiel && cachedSiel.bucket === sielBucket && cachedSiel.key === sielKey) {
       return cachedSiel.data;
@@ -18415,13 +18549,21 @@ export class TramSimulationEngine {
     const playerDestLabel = this.getPlayerDestinationInfo().label;
     const dir1Label = this.getCanonicalForwardDest();
     const dir2Label = this.getCanonicalReverseDest();
+    const clockMult = this.getClockMultiplier();
     const headwayMin = this.getEffectiveHeadwayMinutes();
-    const headwaySec = headwayMin * 60;
+    const headwaySec = this.getEffectiveHeadwayPhysicalSec();
     const now = this.telemetry.simTimeSec;
     const isBeyondProvisional = provTermS !== null && st.s > provTermS + 10;
     const isTrafficInterrupted = this.isTrafficInterruptedAt(st.s);
     const isPlannedHoldReason = (reason?: string | null) =>
       Boolean(reason && (reason.startsWith('Régulation SAEIV') || reason.startsWith('Régulation PCC')));
+    const toClockEtaMin = (etaSec: number, atQuai = false, approaching = false) => {
+      if (atQuai || approaching) return 0;
+      const clockEtaSec = etaSec * clockMult;
+      return clockEtaSec <= (clockMult > 1 ? 45 : 25)
+        ? 1
+        : Math.max(1, Math.round(clockEtaSec / 60));
+    };
 
     const computeRouteEtaSec = (
       fromS: number,
@@ -18457,10 +18599,12 @@ export class TramSimulationEngine {
       forceDelayed: boolean
     ): RawSielEntry => {
       const remDepSec = depSec - now;
+      const remDepClockSec = remDepSec * clockMult;
       const delayed = forceDelayed || isTrafficInterrupted || remDepSec < -40;
-      const departingImminent = !delayed && remDepSec <= 25;
+      const imminentPhysicalSec = clockMult > 1 ? 10 : 25;
+      const departingImminent = !delayed && remDepSec <= imminentPhysicalSec;
       const etaMinutes =
-        delayed || departingImminent ? 0 : Math.max(1, Math.round(remDepSec / 60));
+        delayed || departingImminent ? 0 : Math.max(1, Math.round(remDepClockSec / 60));
       return {
         etaMinutes,
         isPlayer,
@@ -18472,8 +18616,8 @@ export class TramSimulationEngine {
         tramId,
         _etaSec: Math.max(0, remDepSec),
         _distM: 0,
-        _isPlannedHold: remDepSec > 25,
-        _schedDelaySec: remDepSec < 0 ? -remDepSec : 0,
+        _isPlannedHold: remDepSec > imminentPhysicalSec,
+        _schedDelaySec: remDepSec < 0 ? -remDepSec * clockMult : 0,
       };
     };
 
@@ -18627,12 +18771,7 @@ export class TramSimulationEngine {
                   playerPaceScale
                 );
                 const etaSec = waitDep + travelEta + (atQuai ? 0 : totalHoldSec);
-                const etaMin =
-                  atQuai || approaching
-                    ? 0
-                    : etaSec <= 25
-                      ? 1
-                      : Math.max(1, Math.round(etaSec / 60));
+                const etaMin = toClockEtaMin(etaSec, atQuai, approaching);
                 const delayed =
                   !atQuai &&
                   (playerFaultDelayed ||
@@ -18701,12 +18840,7 @@ export class TramSimulationEngine {
                   playerPaceScale
                 );
                 const etaSec = waitDep + travelEta + (atQuai ? 0 : totalHoldSec);
-                const etaMin =
-                  atQuai || approaching
-                    ? 0
-                    : etaSec <= 25
-                      ? 1
-                      : Math.max(1, Math.round(etaSec / 60));
+                const etaMin = toClockEtaMin(etaSec, atQuai, approaching);
                 const delayed =
                   !atQuai &&
                   (playerFaultDelayed ||
@@ -18753,7 +18887,7 @@ export class TramSimulationEngine {
               const travelToSt = computeT14EtaSec(0, st.s, false, 12.5, 1.0);
               const etaSec = Math.max(0, cursorTimeSec + travelToSt - now);
               combinedRaw.push({
-                etaMinutes: etaSec <= 25 ? 1 : Math.max(1, Math.round(etaSec / 60)),
+                etaMinutes: toClockEtaMin(etaSec),
                 isPlayer: false,
                 atPlatform: false,
                 approaching: false,
@@ -18783,7 +18917,7 @@ export class TramSimulationEngine {
               const travelToSt = computeT14EtaSec(termS - tramLen, oppStopS, true, 12.5, 1.0);
               const etaSec = Math.max(0, cursorTimeSec + travelToSt - now);
               combinedRaw.push({
-                etaMinutes: etaSec <= 25 ? 1 : Math.max(1, Math.round(etaSec / 60)),
+                etaMinutes: toClockEtaMin(etaSec),
                 isPlayer: false,
                 atPlatform: false,
                 approaching: false,
@@ -18909,12 +19043,7 @@ export class TramSimulationEngine {
           const stallExtra =
             (a.closedStallSec ?? 0) >= 25 && a.delayTimer <= 0 ? 60 : 0;
           const etaSec = travelEta + dwellRem + (a.delayTimer || 0) + stallExtra;
-          const etaMin =
-            atQuai || approaching
-              ? 0
-              : etaSec <= 25
-                ? 1
-                : Math.max(1, Math.round(etaSec / 60));
+          const etaMin = toClockEtaMin(etaSec, atQuai, approaching);
           const hasPlannedHold =
             (a.plannedHoldSec ?? 0) > 1 ||
             regRem > 2 ||
@@ -18929,10 +19058,11 @@ export class TramSimulationEngine {
               realIncidentReason ||
               isTrafficInterrupted ||
               unexpectedStall);
-          const schedDelay = Math.max(
-            a.scheduleDelaySec ?? 0,
-            now + a.scheduleLeadSec - getScheduledTimeAtPosition(this.stations, a.s)
-          );
+          const schedDelay =
+            Math.max(
+              a.scheduleDelaySec ?? 0,
+              now + a.scheduleLeadSec - getScheduledTimeAtPosition(this.stations, a.s)
+            ) * clockMult;
           dir1Raw.push({
             etaMinutes: etaMin,
             isPlayer: false,
@@ -19067,12 +19197,7 @@ export class TramSimulationEngine {
             playerPlannedHold +
             this.radioIncidentHoldTimer +
             parkedExtraSec;
-          const etaMin =
-            playerAtQuai1 || approaching
-              ? 0
-              : etaSec <= 25
-                ? 1
-                : Math.max(1, Math.round(etaSec / 60));
+          const etaMin = toClockEtaMin(etaSec, playerAtQuai1, approaching);
           const curPlayerDelay = this.computeCurrentDelaySeconds();
           const delayed =
             !playerAtQuai1 &&
@@ -19123,8 +19248,8 @@ export class TramSimulationEngine {
         !first._isPlannedHold &&
         (first._schedDelaySec ?? 0) >= 120 &&
         (isOriginDep
-          ? now - this.lastTrack1DepartSimSec > headwaySec + 75
-          : first._distM > 180 && sinceLastTrack1 + first._etaSec > headwaySec + 90)
+          ? now - this.lastTrack1DepartSimSec > headwaySec + (clockMult > 1 ? 25 : 75)
+          : first._distM > 180 && sinceLastTrack1 + first._etaSec > headwaySec + (clockMult > 1 ? 25 : 90))
       ) {
         first.delayed = true;
       }
@@ -19135,7 +19260,7 @@ export class TramSimulationEngine {
           !second.departingImminent &&
           !second._isPlannedHold &&
           (second._schedDelaySec ?? 0) >= 120 &&
-          second._etaSec - first._etaSec > headwaySec + 90
+          second._etaSec - first._etaSec > headwaySec + (clockMult > 1 ? 25 : 90)
         ) {
           second.delayed = true;
         }
@@ -19150,8 +19275,8 @@ export class TramSimulationEngine {
         !isBeyondProvisional &&
         dir1Arrivals.length === 0 &&
         (isOriginDep
-          ? now - this.lastTrack1DepartSimSec > headwaySec + 60
-          : sinceLastTrack1 > headwaySec + 60);
+          ? now - this.lastTrack1DepartSimSec > headwaySec + (clockMult > 1 ? 18 : 60)
+          : sinceLastTrack1 > headwaySec + (clockMult > 1 ? 18 : 60));
       dir1Arrivals.push({
         etaMinutes: isBeyondProvisional ? 0 : Math.max(1, prevEta + headwayMin),
         isPlayer: false,
@@ -19238,12 +19363,7 @@ export class TramSimulationEngine {
           const stallExtra =
             (opp.closedStallSec ?? 0) >= 25 && (opp.delayTimer ?? 0) <= 0 ? 60 : 0;
           const etaSec = travelEta + dwellRem + (opp.delayTimer ?? 0) + stallExtra;
-          const etaMin =
-            atQuai || approaching
-              ? 0
-              : etaSec <= 25
-                ? 1
-                : Math.max(1, Math.round(etaSec / 60));
+          const etaMin = toClockEtaMin(etaSec, atQuai, approaching);
           const hasPlannedHold =
             (opp.plannedHoldSec ?? 0) > 1 ||
             regRem > 2 ||
@@ -19258,10 +19378,11 @@ export class TramSimulationEngine {
               realIncidentReason ||
               isTrafficInterrupted ||
               unexpectedStall);
-          const schedDelay = Math.max(
-            opp.scheduleDelaySec ?? 0,
-            now + (opp.scheduleLeadSec ?? 0) - this.getOppScheduleElapsedAt(opp.s)
-          );
+          const schedDelay =
+            Math.max(
+              opp.scheduleDelaySec ?? 0,
+              now + (opp.scheduleLeadSec ?? 0) - this.getOppScheduleElapsedAt(opp.s)
+            ) * clockMult;
           dir2Raw.push({
             etaMinutes: etaMin,
             isPlayer: false,
@@ -19396,12 +19517,7 @@ export class TramSimulationEngine {
             playerPaceScale
           );
           const etaSec = travelEta + playerPlannedHold + this.radioIncidentHoldTimer;
-          const etaMin =
-            playerAtQuai2 || approaching
-              ? 0
-              : etaSec <= 25
-                ? 1
-                : Math.max(1, Math.round(etaSec / 60));
+          const etaMin = toClockEtaMin(etaSec, playerAtQuai2, approaching);
           const curPlayerDelay = this.computeCurrentDelaySeconds();
           const delayed =
             !playerAtQuai2 &&
@@ -19444,8 +19560,8 @@ export class TramSimulationEngine {
         !first._isPlannedHold &&
         (first._schedDelaySec ?? 0) >= 120 &&
         (isTermDepPlatform
-          ? now - this.lastTrack2DepartSimSec > headwaySec + 75
-          : first._distM > 180 && sinceLastTrack2 + first._etaSec > headwaySec + 90)
+          ? now - this.lastTrack2DepartSimSec > headwaySec + (clockMult > 1 ? 25 : 75)
+          : first._distM > 180 && sinceLastTrack2 + first._etaSec > headwaySec + (clockMult > 1 ? 25 : 90))
       ) {
         first.delayed = true;
       }
@@ -19456,7 +19572,7 @@ export class TramSimulationEngine {
           !second.departingImminent &&
           !second._isPlannedHold &&
           (second._schedDelaySec ?? 0) >= 120 &&
-          second._etaSec - first._etaSec > headwaySec + 90
+          second._etaSec - first._etaSec > headwaySec + (clockMult > 1 ? 25 : 90)
         ) {
           second.delayed = true;
         }
@@ -19471,8 +19587,8 @@ export class TramSimulationEngine {
         !isBeyondProvisional &&
         dir2Arrivals.length === 0 &&
         (isTermDepPlatform
-          ? now - this.lastTrack2DepartSimSec > headwaySec + 60
-          : sinceLastTrack2 > headwaySec + 60);
+          ? now - this.lastTrack2DepartSimSec > headwaySec + (clockMult > 1 ? 18 : 60)
+          : sinceLastTrack2 > headwaySec + (clockMult > 1 ? 18 : 60));
       dir2Arrivals.push({
         etaMinutes: isBeyondProvisional ? 0 : Math.max(1, prevEta + headwayMin),
         isPlayer: false,
@@ -19680,7 +19796,7 @@ export class TramSimulationEngine {
 
   public setTimeOfDayMinute(minute: number) {
     const normMin = ((Math.round(minute) % 1440) + 1440) % 1440;
-    const elapsedMin = Math.floor(this.telemetry.simTimeSec / 60);
+    const elapsedMin = Math.floor(this.telemetry.clockTimeSec / 60);
     this.startMinuteOfDay = ((normMin - elapsedMin) % 1440 + 1440) % 1440;
     this.pushToast(
       `Heure du réseau réglée à ${String(Math.floor(normMin / 60)).padStart(2, '0')}h${String(normMin % 60).padStart(2, '0')}.`,

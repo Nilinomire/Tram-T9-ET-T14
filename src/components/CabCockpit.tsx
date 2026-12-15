@@ -65,6 +65,7 @@ interface CabCockpitProps {
   initialStartMinuteOfDay: number;
   realismLevel: RealismLevel;
   initialRole?: PlayerRole;
+  fastClockEnabled?: boolean;
   onExitToBriefing: () => void;
 }
 
@@ -86,6 +87,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   initialStartMinuteOfDay,
   realismLevel,
   initialRole = 'DRIVER',
+  fastClockEnabled = false,
   onExitToBriefing,
 }) => {
   const engineRef = useRef<TramSimulationEngine | null>(null);
@@ -97,7 +99,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       startStationIdx,
       initialStartMinuteOfDay,
       realismLevel,
-      { sandboxEnabled: true, initialRole, lineId: initialLineId }
+      { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
     );
     engineRef.current = eng;
   }
@@ -682,7 +684,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       startStationIdx,
       initialStartMinuteOfDay,
       realismLevel,
-      { sandboxEnabled: true, initialRole }
+      { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
     );
     setSnapshot(engine.getSnapshot());
   };
@@ -697,7 +699,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
   const serviceClockStr = formatServiceClock(
     startMinuteOfDay,
-    telemetry.simTimeSec,
+    telemetry.clockTimeSec,
     false
   );
 
@@ -744,6 +746,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           >
             <Clock className="h-3.5 w-3.5 text-sky-400" />
             <span>{serviceClockStr}</span>
+            {sandbox.fastClockEnabled && (
+              <span className="rounded bg-amber-500/25 px-1 text-[10px] text-amber-200">
+                H×6
+              </span>
+            )}
             <span className="rounded bg-[#0066CC]/35 px-1 text-[10px] text-sky-200">
               ×{sandbox.timeScale}
             </span>

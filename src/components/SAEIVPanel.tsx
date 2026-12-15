@@ -114,6 +114,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
     pendingPlayerPaceMode,
     pendingPlayerPaceApplyAtSimSec,
   } = snapshot;
+  const clockMult = snapshot.sandbox.fastClockEnabled ? 6 : 1;
 
   // Ouvre automatiquement l'écran SAEIV pleine largeur dès qu'un incident radio survient
   const activeIncidentId = activeRadioIncident?.id ?? null;
@@ -277,7 +278,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
           : tram.returnDepartureSimSec !== null
             ? Math.max(0, tram.returnDepartureSimSec - telemetry.simTimeSec)
             : 0;
-      if (tram.departureAuthorized || remSec <= 15) {
+      if (tram.departureAuthorized || remSec <= (clockMult > 1 ? 10 : 15)) {
         return {
           tone: 'emerald',
           header: 'DÉPART',
@@ -290,7 +291,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                 : 'Fermez portes (D)',
         };
       }
-      const depRemMin = Math.max(1, Math.round(remSec / 60));
+      const depRemMin = Math.max(1, Math.round((remSec * clockMult) / 60));
       return {
         tone: 'sky',
         header: 'DÉPART DANS',
@@ -474,7 +475,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                 : 'bg-slate-900/90 text-slate-300'
             }`}
           >
-            {formatServiceClock(startMinuteOfDay, st.scheduledArrivalSec, false)}
+            {formatServiceClock(
+              startMinuteOfDay,
+              telemetry.clockTimeSec + (st.scheduledArrivalSec - telemetry.simTimeSec) * clockMult,
+              false
+            )}
           </span>
           {isNext && (
             <span className="truncate font-mono-tabular text-[9px] font-semibold text-sky-300">
@@ -706,8 +711,10 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                   <div className="font-mono-tabular text-[10px] font-extrabold text-white">
                     {formatServiceClock(
                       startMinuteOfDay,
-                      tram.returnDepartureSimSec ??
-                        telemetry.simTimeSec + (tram.departureCountdownSec ?? 0),
+                      tram.returnDepartureSimSec !== null
+                        ? telemetry.clockTimeSec +
+                            (tram.returnDepartureSimSec - telemetry.simTimeSec) * clockMult
+                        : telemetry.clockTimeSec + (tram.departureCountdownSec ?? 0) * clockMult,
                       false
                     )}
                   </div>
@@ -719,10 +726,10 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                           : tram.returnDepartureSimSec !== null
                             ? Math.max(0, tram.returnDepartureSimSec - telemetry.simTimeSec)
                             : 0;
-                      if (tram.departureAuthorized || rem <= 15) {
+                      if (tram.departureAuthorized || rem <= (clockMult > 1 ? 10 : 15)) {
                         return 'DÉPART IMMINENT';
                       }
-                      return `Départ dans ${Math.max(1, Math.round(rem / 60))} min`;
+                      return `Départ dans ${Math.max(1, Math.round((rem * clockMult) / 60))} min`;
                     })()}
                   </div>
                 </div>
@@ -1112,7 +1119,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
           <div className="flex items-center justify-between gap-1 rounded border border-slate-800/80 bg-[#0D1520] px-1.5 py-1 font-mono-tabular text-[10px] text-slate-300">
             <Clock className="h-3 w-3 shrink-0 text-sky-400" />
             <span className="font-bold">
-              {formatServiceClock(startMinuteOfDay, telemetry.simTimeSec, true)}
+              {formatServiceClock(startMinuteOfDay, telemetry.clockTimeSec, true)}
             </span>
           </div>
         </div>

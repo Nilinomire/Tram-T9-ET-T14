@@ -14,6 +14,7 @@ export default function App() {
   const [startMinuteOfDay, setStartMinuteOfDay] = useState(480); // 08:00 par défaut
   const [realismLevel, setRealismLevel] = useState<RealismLevel>('REALISTIC');
   const [playerRole, setPlayerRole] = useState<PlayerRole>('DRIVER');
+  const [fastClockEnabled, setFastClockEnabled] = useState(false);
 
   const handleStart = () => {
     audioEngine.init();
@@ -31,6 +32,7 @@ export default function App() {
           initialStartMinuteOfDay={startMinuteOfDay}
           realismLevel={realismLevel}
           initialRole={playerRole}
+          fastClockEnabled={fastClockEnabled}
           onExitToBriefing={() => setInService(false)}
         />
       ) : (
@@ -42,6 +44,7 @@ export default function App() {
           startMinuteOfDay={startMinuteOfDay}
           realismLevel={realismLevel}
           playerRole={playerRole}
+          fastClockEnabled={fastClockEnabled}
           onChangeLine={setLineId}
           onChangeDirection={setDirection}
           onChangeWeather={setWeatherMode}
@@ -49,6 +52,7 @@ export default function App() {
           onChangeStartMinute={setStartMinuteOfDay}
           onChangeRealismLevel={setRealismLevel}
           onChangePlayerRole={setPlayerRole}
+          onChangeFastClock={setFastClockEnabled}
           onStart={handleStart}
         />
       )}

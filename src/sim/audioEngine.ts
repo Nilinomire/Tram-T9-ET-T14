@@ -1614,68 +1614,68 @@ class TramAudioEngine {
       endStop.start(now + 2.9);
       endStop.stop(now + 3.04);
     } else {
-      // 1. Signal sonore d'avertissement de fermeture (0.00s..1.15s)
-      const pulses = 4;
+      // 1. Signal sonore d'avertissement de fermeture (0.00s..2.95s = 3 secondes)
+      const pulses = 9;
       for (let i = 0; i < pulses; i++) {
-        const t = now + i * 0.27;
+        const t = now + i * 0.32;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(987.77, t);
-        osc.frequency.setValueAtTime(783.99, t + 0.12);
+        osc.frequency.setValueAtTime(783.99, t + 0.13);
         gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.17 * sc, t + 0.015);
-        gain.gain.setValueAtTime(0.15 * sc, t + 0.2);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+        gain.gain.linearRampToValueAtTime(0.16 * sc, t + 0.015);
+        gain.gain.setValueAtTime(0.14 * sc, t + 0.21);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.27);
         osc.connect(gain);
         gain.connect(this.masterGain);
         osc.start(t);
-        osc.stop(t + 0.26);
+        osc.stop(t + 0.28);
       }
 
-      // 2. Moteur + coulissement des vantaux jusqu'à 2.92s
+      // 2. Moteur + coulissement des vantaux (3.00s..5.95s = 3 secondes)
       const motor = this.ctx.createOscillator();
       const motorG = this.ctx.createGain();
       motor.type = 'sawtooth';
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.value = 340;
-      motor.frequency.setValueAtTime(155, now + 1.0);
-      motor.frequency.linearRampToValueAtTime(92, now + 2.88);
-      motorG.gain.setValueAtTime(0.001, now + 1.0);
-      motorG.gain.linearRampToValueAtTime(0.08 * sc, now + 1.25);
-      motorG.gain.setValueAtTime(0.07 * sc, now + 2.65);
-      motorG.gain.exponentialRampToValueAtTime(0.001, now + 2.92);
+      motor.frequency.setValueAtTime(155, now + 3.0);
+      motor.frequency.linearRampToValueAtTime(88, now + 5.92);
+      motorG.gain.setValueAtTime(0.001, now + 3.0);
+      motorG.gain.linearRampToValueAtTime(0.08 * sc, now + 3.25);
+      motorG.gain.setValueAtTime(0.07 * sc, now + 5.65);
+      motorG.gain.exponentialRampToValueAtTime(0.001, now + 5.95);
       motor.connect(filter);
       filter.connect(motorG);
       motorG.connect(this.masterGain);
-      motor.start(now + 1.0);
-      motor.stop(now + 2.94);
+      motor.start(now + 3.0);
+      motor.stop(now + 5.96);
 
-      // 3. Boom sourd + verrouillage mécanique net de la porte qui claque à ~2.92s
+      // 3. Boom sourd + verrouillage mécanique net de la porte qui claque à ~5.92s
       const boomSub = this.ctx.createOscillator();
       const boomSubG = this.ctx.createGain();
       boomSub.type = 'sine';
-      boomSub.frequency.setValueAtTime(78, now + 2.9);
-      boomSub.frequency.exponentialRampToValueAtTime(26, now + 3.12);
-      boomSubG.gain.setValueAtTime(0.42 * sc, now + 2.9);
-      boomSubG.gain.exponentialRampToValueAtTime(0.001, now + 3.14);
+      boomSub.frequency.setValueAtTime(78, now + 5.91);
+      boomSub.frequency.exponentialRampToValueAtTime(26, now + 6.12);
+      boomSubG.gain.setValueAtTime(0.42 * sc, now + 5.91);
+      boomSubG.gain.exponentialRampToValueAtTime(0.001, now + 6.14);
       boomSub.connect(boomSubG);
       boomSubG.connect(this.masterGain);
-      boomSub.start(now + 2.9);
-      boomSub.stop(now + 3.16);
+      boomSub.start(now + 5.91);
+      boomSub.stop(now + 6.16);
 
       const lockClack = this.ctx.createOscillator();
       const lockClackG = this.ctx.createGain();
       lockClack.type = 'triangle';
-      lockClack.frequency.setValueAtTime(155, now + 2.91);
-      lockClack.frequency.exponentialRampToValueAtTime(48, now + 2.99);
-      lockClackG.gain.setValueAtTime(0.24 * sc, now + 2.91);
-      lockClackG.gain.exponentialRampToValueAtTime(0.001, now + 3.01);
+      lockClack.frequency.setValueAtTime(155, now + 5.92);
+      lockClack.frequency.exponentialRampToValueAtTime(48, now + 6.0);
+      lockClackG.gain.setValueAtTime(0.24 * sc, now + 5.92);
+      lockClackG.gain.exponentialRampToValueAtTime(0.001, now + 6.02);
       lockClack.connect(lockClackG);
       lockClackG.connect(this.masterGain);
-      lockClack.start(now + 2.91);
-      lockClack.stop(now + 3.03);
+      lockClack.start(now + 5.92);
+      lockClack.stop(now + 6.04);
     }
   }
 

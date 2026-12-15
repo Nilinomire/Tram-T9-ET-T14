@@ -58,6 +58,7 @@ interface BriefingScreenProps {
   startMinuteOfDay: number;
   realismLevel: RealismLevel;
   playerRole: PlayerRole;
+  fastClockEnabled: boolean;
   onChangeLine: (l: LineId) => void;
   onChangeDirection: (d: Direction) => void;
   onChangeWeather: (w: WeatherMode) => void;
@@ -65,6 +66,7 @@ interface BriefingScreenProps {
   onChangeStartMinute: (min: number) => void;
   onChangeRealismLevel: (r: RealismLevel) => void;
   onChangePlayerRole: (r: PlayerRole) => void;
+  onChangeFastClock: (enabled: boolean) => void;
   onStart: () => void;
 }
 
@@ -143,6 +145,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   startMinuteOfDay,
   realismLevel,
   playerRole,
+  fastClockEnabled,
   onChangeLine,
   onChangeDirection,
   onChangeWeather,
@@ -150,6 +153,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   onChangeStartMinute,
   onChangeRealismLevel,
   onChangePlayerRole,
+  onChangeFastClock,
   onStart,
 }) => {
   const [showSettings, setShowSettings] = useState(false);
@@ -466,6 +470,39 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                 ? 'Fréquence T14 : environ 30 min en journée, renforcée aux heures de pointe.'
                 : 'Fréquences T9 : 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min)'}
             </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800/90 bg-[#0B1117] px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <span>Horloge rapide (10 s réelles = 1 min jeu)</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold ${
+                      fastClockEnabled
+                        ? 'bg-sky-500/25 text-sky-300'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {fastClockEnabled ? '×6 ACTIF' : '×1 RÉEL'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                  Accélère uniquement l’horloge, la météo, la fréquence des trams, le SAEIV et les écrans de station, sans changer la vitesse des rames ni la durée des portes.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={fastClockEnabled}
+                onClick={() => onChangeFastClock(!fastClockEnabled)}
+                className={`min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-bold transition ${
+                  fastClockEnabled
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {fastClockEnabled ? 'Activée' : 'Normale'}
+              </button>
+            </div>
           </div>
 
           {/* Weather & Rail Adhesion Selector */}
@@ -598,8 +635,8 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             >
               <Play className="h-5 w-5 fill-current" />
               {playerRole === 'PASSENGER'
-                ? `Explorer en voyageur (${formattedClock}) · ${departureStation.name}`
-                : `Prendre le service (${formattedClock}) · ${departureStation.name} → ${terminusStation.name}`}
+                ? `Explorer en voyageur (${formattedClock}${fastClockEnabled ? ' · ×6' : ''}) · ${departureStation.name}`
+                : `Prendre le service (${formattedClock}${fastClockEnabled ? ' · ×6' : ''}) · ${departureStation.name} → ${terminusStation.name}`}
             </button>
           </div>
         </section>

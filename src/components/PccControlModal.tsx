@@ -206,7 +206,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   } = snapshot;
 
   const totalSec =
-    ((Math.round(startMinuteOfDay * 60 + telemetry.simTimeSec) % 86400) + 86400) % 86400;
+    ((Math.round(startMinuteOfDay * 60 + telemetry.clockTimeSec) % 86400) + 86400) % 86400;
   const clockStr = `${String(Math.floor(totalSec / 3600)).padStart(2, '0')}:${String(
     Math.floor((totalSec % 3600) / 60)
   ).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;

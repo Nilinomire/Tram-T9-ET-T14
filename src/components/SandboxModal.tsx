@@ -114,7 +114,7 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
   const sliderMinute = currentMinuteOfDay < 300 ? currentMinuteOfDay + 1440 : currentMinuteOfDay;
   const formattedClock = formatServiceClock(
     snapshot.startMinuteOfDay,
-    snapshot.telemetry.simTimeSec,
+    snapshot.telemetry.clockTimeSec,
     false
   );
 
@@ -165,7 +165,8 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 <span className="font-mono-tabular rounded-md bg-[#0066CC]/25 px-2.5 py-0.5 text-xs font-bold text-sky-200">
-                  {formattedClock} · 1 tram / {snapshot.headwayMinutes} min
+                  {formattedClock}
+                  {snapshot.sandbox.fastClockEnabled ? ' (Horloge ×6)' : ''} · 1 tram / {snapshot.headwayMinutes} min
                 </span>
                 <div className="flex items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
                   {([1, 2, 4, 6, 8, 12, 16, 20] as const).map((scale) => (
