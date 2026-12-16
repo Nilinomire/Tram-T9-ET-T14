@@ -408,7 +408,8 @@ export class CabViewRenderer {
     arrivals: StationArrivalEntry[],
     clockLabel: string,
     lineDisruptionMessage: string | null,
-    timeMs: number
+    timeMs: number,
+    interruptedZone = false
   ): HTMLCanvasElement {
     const blinkOn = Math.floor(timeMs / 480) % 2 === 0 ? 1 : 0;
     const marqueeBucket = lineDisruptionMessage ? Math.floor(timeMs / 45) : 0;
@@ -418,7 +419,7 @@ export class CabViewRenderer {
           `${a.destinationLabel}:${a.etaMinutes}:${a.delayed ? 1 : 0}:${a.departingImminent ? 1 : 0}:${a.atPlatform ? 1 : 0}:${a.approaching ? 1 : 0}`
       )
       .join('|');
-    const key = `${this.lastEngine?.lineId ?? 'T9'}||${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${arrKey}`;
+    const key = `${this.lastEngine?.lineId ?? 'T9'}||${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${interruptedZone ? 1 : 0}||${arrKey}`;
     const cached = this.sielTexCache.get(key);
     if (cached) return cached;
 
@@ -439,7 +440,8 @@ export class CabViewRenderer {
           arrivals,
           clockLabel,
           lineDisruptionMessage,
-          timeMs
+          timeMs,
+          interruptedZone
         );
       } else {
         drawT9SielBoard(
@@ -452,7 +454,8 @@ export class CabViewRenderer {
           arrivals,
           clockLabel,
           lineDisruptionMessage,
-          timeMs
+          timeMs,
+          interruptedZone
         );
       }
     }
@@ -5235,7 +5238,8 @@ export class CabViewRenderer {
           arrivals,
           sielInfo?.clockLabel ?? '08H00',
           sielInfo?.lineDisruptionMessage ?? null,
-          timeMs
+          timeMs,
+          Boolean(sielInfo?.interruptedZone)
         );
         const lcdFaceS = cam.camS < boardS ? boardS - depthHalf - 0.006 : boardS + depthHalf + 0.006;
         this.drawTexturedQuadCross(
@@ -6080,7 +6084,8 @@ export class CabViewRenderer {
           platArrivals,
           sielInfo.clockLabel ?? '08H00',
           sielInfo.lineDisruptionMessage ?? null,
-          timeMs
+          timeMs,
+          Boolean(sielInfo.interruptedZone)
         );
         this.drawTexturedQuadCross(
           ctx,
@@ -9397,7 +9402,9 @@ export class CabViewRenderer {
         dist: pHead.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, headX, sHead, halfW, tramH, {
-            destText: `${engine.lineId} ${opp.destinationLabel}`,
+            destText: opp.inInterruptedZone
+              ? 'Sans voyageurs'
+              : `${engine.lineId} ${opp.destinationLabel}`,
             isHeadEnd: !isShuntingOut,
             headlightsOn: opp.headlights,
             powered: true,
@@ -9416,7 +9423,9 @@ export class CabViewRenderer {
         dist: pTail.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, tailX, sTail, halfW, tramH, {
-            destText: `${engine.lineId} ${opp.destinationLabel}`,
+            destText: opp.inInterruptedZone
+              ? 'Sans voyageurs'
+              : `${engine.lineId} ${opp.destinationLabel}`,
             isHeadEnd: isShuntingOut,
             headlightsOn: isShuntingOut && opp.headlights,
             powered: true,
@@ -9760,7 +9769,9 @@ export class CabViewRenderer {
         dist: pRear.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, rearX, sRear, halfW, tramH, {
-            destText: `${engine.lineId} ${ahead.destinationLabel}`,
+            destText: ahead.inInterruptedZone
+              ? 'Sans voyageurs'
+              : `${engine.lineId} ${ahead.destinationLabel}`,
             isHeadEnd: false,
             headlightsOn: false,
             powered: true,
@@ -9779,7 +9790,9 @@ export class CabViewRenderer {
         dist: pFront.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, frontX, sFront, halfW, tramH, {
-            destText: `${engine.lineId} ${ahead.destinationLabel}`,
+            destText: ahead.inInterruptedZone
+              ? 'Sans voyageurs'
+              : `${engine.lineId} ${ahead.destinationLabel}`,
             isHeadEnd: true,
             headlightsOn: true,
             powered: true,
@@ -13045,7 +13058,8 @@ function drawT9SielBoard(
   arrivals: StationArrivalEntry[],
   clockLabel: string,
   lineDisruptionMessage: string | null,
-  timeMs: number
+  timeMs: number,
+  interruptedZone = false
 ) {
   ctx.save();
   const radius = Math.min(7, h * 0.14);
@@ -13111,44 +13125,54 @@ function drawT9SielBoard(
 
   ctx.textBaseline = 'middle';
 
-  for (let r = 0; r < 2; r++) {
-    const arr = arrivals[r];
-    const ry = rowYs[r];
-    const destText = (arr?.destinationLabel || fallbackDest).slice(0, 22);
+  if (interruptedZone) {
+    const bannerFontPx = Math.max(8, Math.round(lh * 0.28));
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(lx + lw * 0.04, ly + lh * 0.1, lw * 0.92, lh * 0.48);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = `800 ${bannerFontPx}px "JetBrains Mono", monospace`;
+    ctx.fillText('TRAFIC INTERROMPU', lx + lw * 0.5, ly + lh * 0.34, lw * 0.86);
+  } else {
+    for (let r = 0; r < 2; r++) {
+      const arr = arrivals[r];
+      const ry = rowYs[r];
+      const destText = (arr?.destinationLabel || fallbackDest).slice(0, 22);
 
-    ctx.font = `700 ${ledFontPx}px "JetBrains Mono", monospace`;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#FBBF24';
-    ctx.fillText(destText, lx + lw * 0.015, ry, lw * 0.62);
+      ctx.font = `700 ${ledFontPx}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#FBBF24';
+      ctx.fillText(destText, lx + lw * 0.015, ry, lw * 0.62);
 
-    ctx.textAlign = 'right';
-    if (arr) {
-      if (arr.delayed) {
-        ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.86))}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = '#FB923C';
-        ctx.fillText('RETARDÉ', lx + lw * 0.985, ry, lw * 0.34);
-      } else if (arr.departingImminent) {
-        ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.68))}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = '#FDE047';
-        ctx.fillText('DÉP. IMM.', lx + lw * 0.985, ry, lw * 0.35);
-      } else if (arr.atPlatform) {
-        ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.86))}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = '#FBBF24';
-        ctx.fillText('ARRIVE', lx + lw * 0.985, ry, lw * 0.32);
-      } else if (arr.approaching) {
-        if (blinkOn) {
+      ctx.textAlign = 'right';
+      if (arr) {
+        if (arr.delayed) {
+          ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.86))}px "JetBrains Mono", monospace`;
+          ctx.fillStyle = '#FB923C';
+          ctx.fillText('RETARDÉ', lx + lw * 0.985, ry, lw * 0.34);
+        } else if (arr.departingImminent) {
+          ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.68))}px "JetBrains Mono", monospace`;
+          ctx.fillStyle = '#FDE047';
+          ctx.fillText('DÉP. IMM.', lx + lw * 0.985, ry, lw * 0.35);
+        } else if (arr.atPlatform) {
           ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.86))}px "JetBrains Mono", monospace`;
           ctx.fillStyle = '#FBBF24';
           ctx.fillText('ARRIVE', lx + lw * 0.985, ry, lw * 0.32);
+        } else if (arr.approaching) {
+          if (blinkOn) {
+            ctx.font = `800 ${Math.max(6, Math.round(ledFontPx * 0.86))}px "JetBrains Mono", monospace`;
+            ctx.fillStyle = '#FBBF24';
+            ctx.fillText('ARRIVE', lx + lw * 0.985, ry, lw * 0.32);
+          }
+        } else {
+          ctx.font = `800 ${Math.round(ledFontPx * 1.08)}px "JetBrains Mono", monospace`;
+          ctx.fillStyle = '#FBBF24';
+          ctx.fillText(`${arr.etaMinutes}`, lx + lw * 0.985, ry, lw * 0.25);
         }
       } else {
-        ctx.font = `800 ${Math.round(ledFontPx * 1.08)}px "JetBrains Mono", monospace`;
-        ctx.fillStyle = '#FBBF24';
-        ctx.fillText(`${arr.etaMinutes}`, lx + lw * 0.985, ry, lw * 0.25);
+        ctx.fillStyle = '#78350F';
+        ctx.fillText('--', lx + lw * 0.985, ry);
       }
-    } else {
-      ctx.fillStyle = '#78350F';
-      ctx.fillText('--', lx + lw * 0.985, ry);
     }
   }
 

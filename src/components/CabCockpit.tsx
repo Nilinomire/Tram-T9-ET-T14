@@ -2072,6 +2072,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.pccDebugTramAction(tramId, action);
             setSnapshot(engine.getSnapshot());
           }}
+          onDebugResetAllSignals={() => {
+            engine.pccDebugResetAllSignals();
+            setSnapshot(engine.getSnapshot());
+          }}
         />
       )}
 

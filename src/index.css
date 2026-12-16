@@ -69,6 +69,12 @@ canvas {
   -webkit-user-drag: none;
 }
 
+.cockpit-touch .saeiv-scroll,
+.cockpit-touch .saeiv-scroll *,
+.cockpit-touch .saeiv-scroll button {
+  touch-action: pan-y;
+}
+
 /* Scrollbar discrète et défilement tactile fluide pour les listes SAEIV */
 .saeiv-scroll {
   touch-action: pan-y;

@@ -94,7 +94,8 @@ export function drawT14InfogareBoard(
   arrivals: StationArrivalEntry[],
   clockLabel: string,
   lineDisruptionMessage: string | null,
-  timeMs: number
+  timeMs: number,
+  interruptedZone = false
 ) {
   ctx.save();
   const radius = Math.min(6, h * 0.1);
@@ -105,7 +106,7 @@ export function drawT14InfogareBoard(
   ctx.roundRect(bx, by, w, h, radius);
   ctx.fill();
 
-  ctx.strokeStyle = '#38BDF8';
+  ctx.strokeStyle = interruptedZone ? '#EF4444' : '#38BDF8';
   ctx.lineWidth = Math.max(0.8, h * 0.022);
   ctx.stroke();
 
@@ -141,73 +142,94 @@ export function drawT14InfogareBoard(
   ctx.textAlign = 'right';
   ctx.fillText(clockLabel, bx + w - 8, by + headerH * 0.54);
 
-  // 3. Tableau des départs LCD (Passages chronologiques multi-directions, jusqu'à 4 lignes)
+  // 3. Tableau des départs LCD (ou panneau TRAFIC INTERROMPU si la station est hors zone active)
   const tableY = by + headerH + 2;
   const tableH = h - headerH - h * 0.22;
-  const rowCount = Math.min(4, Math.max(2, arrivals.length));
-  const rowH = tableH / rowCount;
 
-  for (let r = 0; r < rowCount; r++) {
-    const arr = arrivals[r];
-    const ry = tableY + r * rowH;
-    const isOdd = r % 2 === 1;
+  if (interruptedZone) {
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.85)';
+    ctx.fillRect(bx + 6, tableY + 4, w - 12, Math.max(16, tableH - 8));
+    ctx.strokeStyle = '#F87171';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx + 6, tableY + 4, w - 12, Math.max(16, tableH - 8));
 
-    // Fond de ligne
-    ctx.fillStyle = isOdd ? 'rgba(25, 55, 109, 0.45)' : 'rgba(11, 36, 71, 0.65)';
-    ctx.fillRect(bx + 2, ry, w - 4, rowH - 1);
+    const titlePx = Math.max(11, Math.min(26, Math.round(tableH * 0.34)));
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = `800 ${titlePx}px "Outfit", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TRAFIC INTERROMPU', bx + w * 0.5, tableY + tableH * 0.4, w - 24);
 
-    const dest = arr?.destinationLabel || fallbackDest;
-    const missionCode = 'T14';
-    const voieLabel = 'V.1';
+    const subPx = Math.max(8, Math.min(14, Math.round(tableH * 0.18)));
+    ctx.fillStyle = '#FCA5A5';
+    ctx.font = `600 ${subPx}px "Outfit", sans-serif`;
+    ctx.fillText('Desserte suspendue sur ce tronçon', bx + w * 0.5, tableY + tableH * 0.72, w - 24);
+  } else {
+    const rowCount = Math.min(4, Math.max(2, arrivals.length));
+    const rowH = tableH / rowCount;
 
-    const fontPx = Math.max(7, Math.min(18, Math.round(rowH * (rowCount >= 4 ? 0.56 : 0.48))));
-    ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = T14_COLORS.lineAccent;
-    ctx.fillText(missionCode, bx + 6, ry + rowH * 0.54);
+    for (let r = 0; r < rowCount; r++) {
+      const arr = arrivals[r];
+      const ry = tableY + r * rowH;
+      const isOdd = r % 2 === 1;
 
-    // Voie
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `600 ${Math.max(6, Math.round(fontPx * 0.84))}px "Outfit", sans-serif`;
-    ctx.fillText(voieLabel, bx + w * 0.17, ry + rowH * 0.54);
+      // Fond de ligne
+      ctx.fillStyle = isOdd ? 'rgba(25, 55, 109, 0.45)' : 'rgba(11, 36, 71, 0.65)';
+      ctx.fillRect(bx + 2, ry, w - 4, rowH - 1);
 
-    // Destination
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${fontPx}px "Outfit", sans-serif`;
-    const cleanDest = dest.replace(/^Vers\s+/i, '');
-    ctx.fillText(cleanDest, bx + w * 0.28, ry + rowH * 0.54, w * 0.46);
+      const dest = arr?.destinationLabel || fallbackDest;
+      const missionCode = 'T14';
+      const voieLabel = 'V.1';
 
-    // Temps d'attente / Statut
-    ctx.textAlign = 'right';
-    if (arr) {
-      if (arr.departingImminent) {
-        ctx.fillStyle = '#34D399';
-        ctx.font = `800 ${Math.max(7, Math.round(fontPx * 0.92))}px "Outfit", sans-serif`;
-        ctx.fillText('Dép. imm.', bx + w - 8, ry + rowH * 0.54);
-      } else if (arr.atPlatform) {
-        ctx.fillStyle = '#34D399';
-        ctx.font = `800 ${fontPx}px "Outfit", sans-serif`;
-        ctx.fillText('À quai', bx + w - 8, ry + rowH * 0.54);
-      } else if (arr.approaching) {
-        ctx.fillStyle = '#FDE047';
-        ctx.font = `800 ${Math.max(7, Math.round(fontPx * 0.9))}px "Outfit", sans-serif`;
-        ctx.fillText('À l’approche', bx + w - 8, ry + rowH * 0.54);
-      } else if (arr.delayed) {
-        ctx.fillStyle = '#F87171';
-        ctx.font = `700 ${Math.max(6, Math.round(fontPx * 0.85))}px "Outfit", sans-serif`;
-        ctx.fillText(
-          arr.etaMinutes >= 2 ? `Ret. ${arr.etaMinutes} min` : 'Retardé',
-          bx + w - 8,
-          ry + rowH * 0.54
-        );
+      const fontPx = Math.max(7, Math.min(18, Math.round(rowH * (rowCount >= 4 ? 0.56 : 0.48))));
+      ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = T14_COLORS.lineAccent;
+      ctx.fillText(missionCode, bx + 6, ry + rowH * 0.54);
+
+      // Voie
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = `600 ${Math.max(6, Math.round(fontPx * 0.84))}px "Outfit", sans-serif`;
+      ctx.fillText(voieLabel, bx + w * 0.17, ry + rowH * 0.54);
+
+      // Destination
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${fontPx}px "Outfit", sans-serif`;
+      const cleanDest = dest.replace(/^Vers\s+/i, '');
+      ctx.fillText(cleanDest, bx + w * 0.28, ry + rowH * 0.54, w * 0.46);
+
+      // Temps d'attente / Statut
+      ctx.textAlign = 'right';
+      if (arr) {
+        if (arr.departingImminent) {
+          ctx.fillStyle = '#34D399';
+          ctx.font = `800 ${Math.max(7, Math.round(fontPx * 0.92))}px "Outfit", sans-serif`;
+          ctx.fillText('Dép. imm.', bx + w - 8, ry + rowH * 0.54);
+        } else if (arr.atPlatform) {
+          ctx.fillStyle = '#34D399';
+          ctx.font = `800 ${fontPx}px "Outfit", sans-serif`;
+          ctx.fillText('À quai', bx + w - 8, ry + rowH * 0.54);
+        } else if (arr.approaching) {
+          ctx.fillStyle = '#FDE047';
+          ctx.font = `800 ${Math.max(7, Math.round(fontPx * 0.9))}px "Outfit", sans-serif`;
+          ctx.fillText('À l’approche', bx + w - 8, ry + rowH * 0.54);
+        } else if (arr.delayed) {
+          ctx.fillStyle = '#F87171';
+          ctx.font = `700 ${Math.max(6, Math.round(fontPx * 0.85))}px "Outfit", sans-serif`;
+          ctx.fillText(
+            arr.etaMinutes >= 2 ? `Ret. ${arr.etaMinutes} min` : 'Retardé',
+            bx + w - 8,
+            ry + rowH * 0.54
+          );
+        } else {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;
+          ctx.fillText(`${arr.etaMinutes} min`, bx + w - 8, ry + rowH * 0.54);
+        }
       } else {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;
-        ctx.fillText(`${arr.etaMinutes} min`, bx + w - 8, ry + rowH * 0.54);
+        ctx.fillStyle = '#64748B';
+        ctx.fillText('--', bx + w - 8, ry + rowH * 0.54);
       }
-    } else {
-      ctx.fillStyle = '#64748B';
-      ctx.fillText('--', bx + w - 8, ry + rowH * 0.54);
     }
   }
 

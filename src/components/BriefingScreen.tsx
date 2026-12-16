@@ -168,6 +168,19 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
     return () => window.removeEventListener(HAPTIC_EVENT_NAME, syncHaptic);
   }, []);
 
+  const isFirstMorningOrlyStart = lineId === 'T9' && startMinuteOfDay <= 300;
+
+  React.useEffect(() => {
+    if (isFirstMorningOrlyStart) {
+      if (direction !== 'NORTHBOUND') {
+        onChangeDirection('NORTHBOUND');
+      }
+      if (startStationIdx !== 0) {
+        onChangeStartIdx(0);
+      }
+    }
+  }, [isFirstMorningOrlyStart, direction, startStationIdx, onChangeDirection, onChangeStartIdx]);
+
   const lineCfg = getLineConfig(lineId);
   const hourDecimal = (startMinuteOfDay / 60) % 24;
   const activeHeadwayMin = getHeadwayMinutesAtHourForLine(lineId, hourDecimal);
@@ -210,6 +223,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   ).toFixed(2);
 
   const handleSelectDirection = (nextDir: Direction) => {
+    if (isFirstMorningOrlyStart && nextDir !== 'NORTHBOUND') return;
     if (nextDir !== direction) {
       onChangeDirection(nextDir);
       onChangeStartIdx(0);
@@ -320,19 +334,32 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
                 type="button"
+                disabled={isFirstMorningOrlyStart}
                 onClick={() => handleSelectDirection('SOUTHBOUND')}
                 className={`flex min-h-[54px] flex-col items-start justify-center rounded-xl border px-4 py-2.5 text-left transition ${
-                  direction === 'SOUTHBOUND'
-                    ? 'border-white/40 text-white'
-                    : 'border-slate-800 bg-[#121B24] text-slate-300 hover:border-slate-700'
+                  isFirstMorningOrlyStart
+                    ? 'cursor-not-allowed border-slate-800/60 bg-[#0D131A] text-slate-500 opacity-55'
+                    : direction === 'SOUTHBOUND'
+                      ? 'border-white/40 text-white'
+                      : 'border-slate-800 bg-[#121B24] text-slate-300 hover:border-slate-700'
                 }`}
                 style={{
-                  backgroundColor: direction === 'SOUTHBOUND' ? lineCfg.colorHex + '40' : undefined,
-                  borderColor: direction === 'SOUTHBOUND' ? lineCfg.colorHex : undefined,
+                  backgroundColor:
+                    !isFirstMorningOrlyStart && direction === 'SOUTHBOUND'
+                      ? lineCfg.colorHex + '40'
+                      : undefined,
+                  borderColor:
+                    !isFirstMorningOrlyStart && direction === 'SOUTHBOUND'
+                      ? lineCfg.colorHex
+                      : undefined,
                 }}
               >
                 <div className="text-xs font-bold text-white">{lineCfg.southboundLabel}</div>
-                <div className="text-[11px] text-slate-300">Terminus : {lineCfg.southboundDestName}</div>
+                <div className="text-[11px] text-slate-300">
+                  {isFirstMorningOrlyStart
+                    ? 'Indisponible à 05h00 (sortie dépôt d’Orly)'
+                    : `Terminus : ${lineCfg.southboundDestName}`}
+                </div>
               </button>
               <button
                 type="button"
@@ -351,6 +378,11 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                 <div className="text-[11px] text-slate-300">Terminus : {lineCfg.northboundDestName}</div>
               </button>
             </div>
+            {isFirstMorningOrlyStart && (
+              <p className="text-[11px] font-medium text-sky-300">
+                Début de service à 05h00 : vous sortez seul en première rame depuis le dépôt d’Orly (direction Orly → Porte de Choisy), puis les autres rames sortent progressivement selon la fréquence.
+              </p>
+            )}
           </div>
 
 
@@ -370,21 +402,28 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
 
             <select
               id="departure-station-select"
-              value={safeStartIdx}
+              value={isFirstMorningOrlyStart ? 0 : safeStartIdx}
+              disabled={isFirstMorningOrlyStart}
               onChange={(e) => onChangeStartIdx(Number(e.target.value))}
-              className="min-h-[46px] w-full rounded-xl border border-slate-700 bg-[#121B24] px-3.5 py-2.5 text-sm font-medium text-white outline-none transition focus:border-sky-400"
+              className="min-h-[46px] w-full rounded-xl border border-slate-700 bg-[#121B24] px-3.5 py-2.5 text-sm font-medium text-white outline-none transition focus:border-sky-400 disabled:cursor-not-allowed disabled:opacity-65"
             >
-              {orderedStations.slice(0, -1).map((st, idx) => {
-                const distKm = (Math.abs(terminusStation.s - st.s) / 1000).toFixed(1);
-                const stopsLeft = orderedStations.length - idx;
-                const corr = st.connections.length > 0 ? ` [${st.connections.join(', ')}]` : '';
-                return (
-                  <option key={st.id} value={idx} className="bg-[#0B1117] text-slate-100">
-                    {String(idx + 1).padStart(2, '0')} · {st.name}
-                    {corr} — {stopsLeft} arrêts ({distKm} km)
-                  </option>
-                );
-              })}
+              {isFirstMorningOrlyStart ? (
+                <option value={0} className="bg-[#0B1117] text-slate-100">
+                  00 · Dépôt d’Orly → Aéroport d’Orly (Premier départ 05h00)
+                </option>
+              ) : (
+                orderedStations.slice(0, -1).map((st, idx) => {
+                  const distKm = (Math.abs(terminusStation.s - st.s) / 1000).toFixed(1);
+                  const stopsLeft = orderedStations.length - idx;
+                  const corr = st.connections.length > 0 ? ` [${st.connections.join(', ')}]` : '';
+                  return (
+                    <option key={st.id} value={idx} className="bg-[#0B1117] text-slate-100">
+                      {String(idx + 1).padStart(2, '0')} · {st.name}
+                      {corr} — {stopsLeft} arrêts ({distKm} km)
+                    </option>
+                  );
+                })
+              )}
             </select>
           </div>
 
@@ -432,7 +471,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             <input
               type="range"
               min={300}
-              max={1470}
+              max={1515}
               step={15}
               value={startMinuteOfDay}
               onChange={(e) => onChangeStartMinute(Number(e.target.value))}
@@ -468,7 +507,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             <div className="text-[10px] text-slate-400">
               {lineId === 'T14'
                 ? 'Fréquence T14 : environ 30 min en journée, renforcée aux heures de pointe.'
-                : 'Fréquences T9 : 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min)'}
+                : 'Service T9 : 05h00 sortie dépôt Orly · 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min · fin vers 01h30)'}
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800/90 bg-[#0B1117] px-3 py-2.5">
@@ -486,7 +525,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                   </span>
                 </div>
                 <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
-                  Accélère uniquement l’horloge, la météo, la fréquence des trams, le SAEIV et les écrans de station, sans changer la vitesse des rames ni la durée des portes.
+                  Accélère uniquement l’horloge (SAEIV / horaire), la météo et la fréquence horaire, tout en gardant les trams, les retards et les temps d’attente en station en minutes réelles.
                 </p>
               </div>
               <button

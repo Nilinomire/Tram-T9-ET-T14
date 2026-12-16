@@ -278,7 +278,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
           : tram.returnDepartureSimSec !== null
             ? Math.max(0, tram.returnDepartureSimSec - telemetry.simTimeSec)
             : 0;
-      if (tram.departureAuthorized || remSec <= (clockMult > 1 ? 10 : 15)) {
+      if (tram.departureAuthorized || remSec <= 15) {
         return {
           tone: 'emerald',
           header: 'DÉPART',
@@ -291,7 +291,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                 : 'Fermez portes (D)',
         };
       }
-      const depRemMin = Math.max(1, Math.round((remSec * clockMult) / 60));
+      const depRemMin = Math.max(1, Math.round(remSec / 60));
       return {
         tone: 'sky',
         header: 'DÉPART DANS',
@@ -477,7 +477,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
           >
             {formatServiceClock(
               startMinuteOfDay,
-              telemetry.clockTimeSec + (st.scheduledArrivalSec - telemetry.simTimeSec) * clockMult,
+              telemetry.clockTimeSec + (st.scheduledArrivalSec - telemetry.simTimeSec),
               false
             )}
           </span>
@@ -610,9 +610,9 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
         )}
 
         {/* ÉCRAN CENTRAL DYNAMIQUE */}
-        <div className="relative min-h-0 flex-1 overflow-hidden bg-[#091018]">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#091018]">
           {activeTab === 'MAP' && !(activeRadioIncident && incidentExpanded) && (
-            <div className="relative h-full w-full select-none">
+            <div className="relative h-full w-full flex-1 select-none">
               {/* Ligne thermomètre centrée (x ≈ 50%) avec points et flèche montante dynamique */}
               <svg
                 viewBox="0 0 100 100"
@@ -713,8 +713,8 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       startMinuteOfDay,
                       tram.returnDepartureSimSec !== null
                         ? telemetry.clockTimeSec +
-                            (tram.returnDepartureSimSec - telemetry.simTimeSec) * clockMult
-                        : telemetry.clockTimeSec + (tram.departureCountdownSec ?? 0) * clockMult,
+                            (tram.returnDepartureSimSec - telemetry.simTimeSec)
+                        : telemetry.clockTimeSec + (tram.departureCountdownSec ?? 0),
                       false
                     )}
                   </div>
@@ -726,10 +726,10 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                           : tram.returnDepartureSimSec !== null
                             ? Math.max(0, tram.returnDepartureSimSec - telemetry.simTimeSec)
                             : 0;
-                      if (tram.departureAuthorized || rem <= (clockMult > 1 ? 10 : 15)) {
+                      if (tram.departureAuthorized || rem <= 15) {
                         return 'DÉPART IMMINENT';
                       }
-                      return `Départ dans ${Math.max(1, Math.round((rem * clockMult) / 60))} min`;
+                      return `Départ dans ${Math.max(1, Math.round(rem / 60))} min`;
                     })()}
                   </div>
                 </div>
@@ -744,7 +744,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
           )}
 
           {activeTab === 'ANNOUNCEMENTS' && (
-            <div className="saeiv-scroll grid h-full grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain p-1.5 sm:grid-cols-3">
+            <div className="saeiv-scroll grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain touch-pan-y p-1.5 sm:grid-cols-3">
               {ANNOUNCEMENT_PRESETS.map((preset) => {
                 const justPlayed = lastPlayedId === preset.id;
                 return (
@@ -838,7 +838,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       ? 'border-sky-400/75 bg-sky-950/65 text-sky-100'
                       : 'border-emerald-400/75 bg-emerald-950/60 text-emerald-100';
                 return (
-                  <div className={`rounded-lg border px-2.5 py-2 text-[10px] shadow ${toneClasses}`}>
+                  <div className={`shrink-0 rounded-lg border px-2.5 py-2 text-[10px] shadow ${toneClasses}`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-display text-[11px] font-extrabold">
                         {saeivPaceNotice.title}
@@ -870,7 +870,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               })()}
 
               {!saeivPaceNotice && pendingPlayerPaceMode && pendingPlayerPaceApplyAtSimSec !== null && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-400/55 bg-sky-950/50 px-2.5 py-1.5 text-[10px] text-sky-100">
+                <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-sky-400/55 bg-sky-950/50 px-2.5 py-1.5 text-[10px] text-sky-100">
                   <span className="font-bold">
                     Consigne {pendingPlayerPaceMode === 'SLOW' ? '30 km/h' : 'Rattraper'} en préparation
                   </span>
@@ -883,7 +883,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               {/* Alerte perturbation automatique ligne T9 */}
               {lineDisruption?.active && (
                 <div
-                  className={`rounded-lg border px-2.5 py-1.5 text-[10px] ${
+                  className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-[10px] ${
                     lineDisruption.severity === 'CRITICAL'
                       ? 'border-rose-400/70 bg-rose-950/55 text-rose-100'
                       : 'border-amber-400/70 bg-amber-950/55 text-amber-100'
@@ -906,7 +906,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
 
               {/* Alerte service partiel après évacuation bagage oublié */}
               {evacuatedEmptyRun && provStation && (
-                <div className="rounded-lg border border-amber-400/65 bg-amber-950/50 px-2.5 py-1.5 text-[10px] text-amber-100">
+                <div className="shrink-0 rounded-lg border border-amber-400/65 bg-amber-950/50 px-2.5 py-1.5 text-[10px] text-amber-100">
                   <div className="font-bold text-amber-200">
                     SERVICE PARTIEL VIGIPIRATE · RAME ÉVACUÉE (HLP)
                   </div>
@@ -932,7 +932,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                     : `${remSec} s`;
 
                 return (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-red-400/70 bg-red-950/60 px-2.5 py-1.5">
+                  <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-red-400/70 bg-red-950/60 px-2.5 py-1.5">
                     <div className="min-w-0">
                       <div className="text-[10px] font-extrabold text-red-200">
                         {isTrafficInterrupted
@@ -960,7 +960,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
 
               {/* Interventions visibles en cours sur le terrain */}
               {visibleIncidents.length > 0 && !activeRadioIncident && (
-                <div className="rounded-lg border border-sky-500/45 bg-sky-950/35 px-2.5 py-1.5 text-[10px] text-sky-100">
+                <div className="shrink-0 rounded-lg border border-sky-500/45 bg-sky-950/35 px-2.5 py-1.5 text-[10px] text-sky-100">
                   <div className="font-bold text-sky-300">
                     INTERVENTION SUR SITE ({visibleIncidents.length})
                   </div>
@@ -980,7 +980,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               )}
 
               {/* Actions rapides conducteur <-> PCC */}
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid shrink-0 grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={onCallPcc}

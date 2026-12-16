@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  Camera,
   Check,
   Clock,
   FastForward,
@@ -49,6 +50,7 @@ interface PccControlModalProps {
   onToggleAutoRegulation?: () => void;
   onUpdateSandbox?: (partial: Partial<SandboxSettings>) => void;
   onDebugTramAction?: (tramId: string, action: PccTramDebugAction) => void;
+  onDebugResetAllSignals?: () => void;
 }
 
 interface FleetEntry {
@@ -73,6 +75,7 @@ interface FleetEntry {
   turnaroundPhase: string;
   tiroirBranch?: 1 | 2;
   retiringToOrlyDepot?: boolean;
+  inInterruptedZone?: boolean;
 }
 
 function formatDelayLabel(delaySec: number): {
@@ -166,6 +169,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onToggleAutoRegulation,
   onUpdateSandbox,
   onDebugTramAction,
+  onDebugResetAllSignals,
 }) => {
   const [selectedTramId, setSelectedTramId] = useState<string>('PLAYER');
   const [trackFilter, setTrackFilter] = useState<'ALL' | 'T1' | 'T2' | 'ALERT'>('ALL');
@@ -283,6 +287,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       turnaroundPhase: tram.terminusPhase,
       tiroirBranch: tram.tiroirBranch,
       retiringToOrlyDepot: tram.terminusPhase === 'TO_DEPOT',
+      inInterruptedZone: false,
     });
 
     for (const a of aheadTrams) {
@@ -331,6 +336,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         turnaroundPhase: phase,
         tiroirBranch: a.tiroirBranch,
         retiringToOrlyDepot: Boolean(a.retiringToOrlyDepot) || phase === 'TO_DEPOT',
+        inInterruptedZone: Boolean(a.inInterruptedZone),
       });
     }
 
@@ -380,6 +386,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         turnaroundPhase: phase,
         tiroirBranch: o.tiroirBranch,
         retiringToOrlyDepot: Boolean(o.retiringToOrlyDepot) || phase === 'TO_DEPOT',
+        inInterruptedZone: Boolean(o.inInterruptedZone),
       });
     }
 
@@ -1080,15 +1087,17 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   }
                   const isSel = selectedTram?.id === entry.id;
                   const delayInfo = formatDelayLabel(entry.delaySec);
-                  const fillColor = entry.isPlayer
-                    ? '#22D3EE'
-                    : delayInfo.tone === 'CRITICAL'
-                      ? '#EF4444'
-                      : delayInfo.tone === 'LATE'
-                        ? '#F59E0B'
-                        : entry.track === 1
-                          ? '#0EA5E9'
-                          : '#6366F1';
+                  const fillColor = entry.inInterruptedZone
+                    ? '#090D14'
+                    : entry.isPlayer
+                      ? '#22D3EE'
+                      : delayInfo.tone === 'CRITICAL'
+                        ? '#EF4444'
+                        : delayInfo.tone === 'LATE'
+                          ? '#F59E0B'
+                          : entry.track === 1
+                            ? '#0EA5E9'
+                            : '#6366F1';
                   const badgeY = entry.track === 1 ? y - 22 : y + 16;
 
                   return (
@@ -1116,7 +1125,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         height={12}
                         rx={3}
                         fill={fillColor}
-                        stroke={entry.isPlayer ? '#ECFEFF' : '#0F172A'}
+                        stroke={
+                          entry.inInterruptedZone
+                            ? '#94A3B8'
+                            : entry.isPlayer
+                              ? '#ECFEFF'
+                              : '#0F172A'
+                        }
                         strokeWidth={entry.isPlayer ? 1.8 : 1.2}
                       />
                       <polygon
@@ -1376,6 +1391,23 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {onDebugResetAllSignals && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-rose-300/90">
+                        Débogage réseau
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onDebugResetAllSignals}
+                        title="Réinitialiser les pannes, feux R17, croisements bloqués et recalculer tous les signaux et aiguillages"
+                        className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-950/55 px-2.5 py-1 text-xs font-semibold text-rose-100 transition hover:bg-rose-900/70 whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-rose-300" />
+                        <span>Réinit. & recalculer tous les signaux</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Sous-bloc B : Commandes précises sur la rame sélectionnée */}
@@ -1667,6 +1699,19 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
 
                           <button
                             type="button"
+                            onClick={() => {
+                              onDebugTramAction(selectedTram.id, 'TELEPORT_TO_TRAM');
+                              onClose();
+                            }}
+                            title="Téléporter la caméra / le joueur à l’intérieur de cette rame"
+                            className="flex min-h-[32px] items-center gap-1 rounded-lg border border-cyan-500/55 bg-cyan-950/60 px-2.5 py-1 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-900/75 whitespace-nowrap shrink-0"
+                          >
+                            <Camera className="h-3.5 w-3.5 text-cyan-300" />
+                            <span>Téléporter caméra / joueur</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => onDebugTramAction(selectedTram.id, 'DELETE')}
                             title="Supprimer cette rame du réseau (ou basculer vers une autre rame s’il s’agit de la vôtre)"
                             className="flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-500/65 bg-rose-950/70 px-2.5 py-1 text-xs font-semibold text-rose-100 transition hover:bg-rose-900/80 whitespace-nowrap shrink-0"
@@ -1776,6 +1821,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                             {entry.retiringToOrlyDepot && (
                               <span className="shrink-0 rounded border border-sky-400/50 bg-sky-950/70 px-1 text-[9px] font-bold text-sky-200">
                                 DÉPÔT
+                              </span>
+                            )}
+                            {entry.inInterruptedZone && (
+                              <span className="shrink-0 rounded border border-slate-500 bg-slate-950 px-1 text-[9px] font-bold text-slate-300">
+                                SANS VOY.
                               </span>
                             )}
                           </div>

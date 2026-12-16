@@ -96,6 +96,7 @@ export interface StationSielInfo {
   dir2Arrivals: StationArrivalEntry[];
   dir2Stops?: string[];
   combinedArrivals?: StationArrivalEntry[];
+  interruptedZone?: boolean;
 }
 export type SignalKind =
   | 'INTERSECTION'
@@ -348,6 +349,7 @@ export interface OppositeTram {
   damaged?: boolean;
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
   alightBeforeBoardPending?: boolean;
+  inInterruptedZone?: boolean;
 }
 
 export interface AheadTram {
@@ -395,6 +397,7 @@ export interface AheadTram {
   damaged?: boolean;
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
   alightBeforeBoardPending?: boolean;
+  inInterruptedZone?: boolean;
 }
 
 export type PccTramDebugAction =
@@ -403,7 +406,8 @@ export type PccTramDebugAction =
   | 'RESET_FULL'
   | 'FORCE_DEPART'
   | 'REPAIR_DOORS'
-  | 'REALIGN_TRACK';
+  | 'REALIGN_TRACK'
+  | 'TELEPORT_TO_TRAM';
 
 export type DoorOpenMode = 'AUTO' | 'MANUAL';
 
