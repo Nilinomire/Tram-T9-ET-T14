@@ -163,6 +163,21 @@ export class CabViewRenderer {
       stone: CanvasPattern | null;
     }
   >();
+  private roadBodyGradCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasGradient>>();
+  private readonly boundClippedQuad = (
+    c: CanvasRenderingContext2D,
+    cm: Camera3D,
+    q: ProjectedPoint[],
+    fill: string | CanvasPattern
+  ) => this.drawClippedQuad(c, cm, q, fill);
+  private readonly boundClippedLine = (
+    c: CanvasRenderingContext2D,
+    cm: Camera3D,
+    p0: ProjectedPoint,
+    p1: ProjectedPoint,
+    col: string,
+    w: number
+  ) => this.drawClippedLine(c, cm, p0, p1, col, w);
 
   private getSurfacePatterns(ctx: CanvasRenderingContext2D) {
     let cached = this.patternCache.get(ctx);
@@ -280,8 +295,9 @@ export class CabViewRenderer {
     if (doorState === 'OPENING') {
       return Math.max(0.15, Math.min(1, 1 - (dwellTimer - 4.6) / 1.2));
     }
-    // CLOSING
-    return Math.max(0, Math.min(1, dwellTimer / 1.3));
+    // CLOSING (6s : 3s de signal sonore portes ouvertes, puis 3s de fermeture physique complète)
+    if (dwellTimer > 3.0) return 1;
+    return Math.max(0, Math.min(1, dwellTimer / 3.0));
   }
 
   private subtractOpenDoorSpans(
@@ -2533,6 +2549,15 @@ export class CabViewRenderer {
     const ixCount = intersections.length;
     let stationScan = 0;
     const stationCount = stations.length;
+    let t14BridgeSpans: { startS: number; endS: number }[] | null = null;
+    if (isT14Line && engine.structures) {
+      t14BridgeSpans = [];
+      for (const st of engine.structures) {
+        if (st.kind === 'CANAL_BRIDGE' || st.kind === 'MORIN_RIVER_BRIDGE') {
+          t14BridgeSpans.push({ startS: st.startS - 16, endS: st.endS + 8 });
+        }
+      }
+    }
     for (let sPos = firstProp; sPos <= maxRenderS; sPos += 24) {
       const p = cam.projectRaw(0, 0, sPos);
       if (p.rz < sceneryMinRz || p.rz > sceneryMaxDist) continue;
@@ -2575,14 +2600,16 @@ export class CabViewRenderer {
             suppressRightBuilding = true;
           }
         }
-        const inBridgeSpan =
-          isT14Line &&
-          engine.structures?.some(
-            (st) =>
-              (st.kind === 'CANAL_BRIDGE' || st.kind === 'MORIN_RIVER_BRIDGE') &&
-              sPos >= st.startS - 16 &&
-              sPos <= st.endS + 8
-          );
+        let inBridgeSpan = false;
+        if (t14BridgeSpans) {
+          for (let bi = 0; bi < t14BridgeSpans.length; bi++) {
+            const b = t14BridgeSpans[bi];
+            if (sPos >= b.startS && sPos <= b.endS) {
+              inBridgeSpan = true;
+              break;
+            }
+          }
+        }
         if (!inBridgeSpan) {
           for (const side of [-1, 1] as const) {
             const pSide = cam.projectRaw(side * 16.5, 0, sPos);
@@ -2599,8 +2626,8 @@ export class CabViewRenderer {
                       tod.daylight,
                       weather.rainIntensity,
                       side,
-                      (c, cm, q, fill) => this.drawClippedQuad(c, cm, q, fill),
-                      (c, cm, p0, p1, col, w) => this.drawClippedLine(c, cm, p0, p1, col, w),
+                      this.boundClippedQuad,
+                      this.boundClippedLine,
                       suppressT14RightFence
                     )
                   : this.drawScenerySlice(
@@ -2686,13 +2713,18 @@ export class CabViewRenderer {
       });
     }
 
+    const cullMinS = cam.camS - maxDrawDist - 95;
+    const cullMaxS = cam.camS + maxDrawDist + 95;
+
     // Panneaux TIV vitesse (des deux sens : Voie unique ±2.6m sur T14, Voie 1 +2.6 / Voie 2 -6.2 sur T9)
     const revSpeedSignX = isT14Line ? -2.6 : -6.2;
     for (const zone of speedZones) {
-      pushIfVisible(zone.startS, 2.6, () =>
-        this.drawSpeedSign(ctx, cam, zone.startS, zone.limitKmh, 2.6, -1)
-      );
-      if (zone.endS < routeLengthM) {
+      if (zone.startS >= cullMinS && zone.startS <= cullMaxS) {
+        pushIfVisible(zone.startS, 2.6, () =>
+          this.drawSpeedSign(ctx, cam, zone.startS, zone.limitKmh, 2.6, -1)
+        );
+      }
+      if (zone.endS < routeLengthM && zone.endS >= cullMinS && zone.endS <= cullMaxS) {
         pushIfVisible(zone.endS, revSpeedSignX, () =>
           this.drawSpeedSign(ctx, cam, zone.endS, zone.limitKmh, revSpeedSignX, 1)
         );
@@ -2701,6 +2733,7 @@ export class CabViewRenderer {
 
     // Panneaux fixes (GONG, 45m, CC, AIG, TIROIR)
     for (const sign of signs) {
+      if (sign.s < cullMinS || sign.s > cullMaxS) continue;
       const sx =
         sign.lateralX ?? (sign.kind === 'STOP_45M' || sign.kind === 'TIROIR_STOP' ? 1.85 : 2.5);
       pushIfVisible(sign.s, sx, () => this.drawTrackSign(ctx, cam, sign));
@@ -2709,6 +2742,7 @@ export class CabViewRenderer {
     // Quais & Scénographie des stations
     const tramLenM = engine.getTramLengthM();
     for (const st of stations) {
+      if (st.s + 95 < cullMinS || st.s - 95 > cullMaxS) continue;
       const distCenter = cam.projectRaw(isT14Line ? 1.8 : -1.8, 0, st.s - 25).rz;
       if (distCenter < -62 || distCenter > maxDrawDist + 85) continue;
 
@@ -2930,6 +2964,7 @@ export class CabViewRenderer {
 
     // Signaux R17 + SAC, Passages à niveau PN (tri 3D individuel des deux mâts), Carrefours & Croisement T3a
     for (const ix of intersections) {
+      if (ix.s + 60 < cullMinS || ix.s - 60 > cullMaxS) continue;
       const pCenter = cam.projectRaw(0, 0, ix.s);
       if (pCenter.rz < -36 || pCenter.rz > maxDrawDist + 30) continue;
       if (isT14Line && ix.isLevelCrossing) {
@@ -2969,6 +3004,7 @@ export class CabViewRenderer {
     // Ouvrages d'art remarquables de la Ligne T14 (Ponts Canal de Chalifert & Grand Morin, Viaducs D5D & A4)
     if (engine.lineId === 'T14' && engine.structures) {
       for (const st of engine.structures) {
+        if (st.endS + 95 < cullMinS || st.startS - 95 > cullMaxS) continue;
         const midS = (st.startS + st.endS) * 0.5;
         const pMid = cam.projectRaw(0, 0, midS);
         if (pMid.rz < -45 || pMid.rz > maxDrawDist + 75) continue;
@@ -2979,8 +3015,8 @@ export class CabViewRenderer {
               ctx,
               cam,
               st,
-              (c, cm, q, fill) => this.drawClippedQuad(c, cm, q, fill),
-              (c, cm, p0, p1, col, w) => this.drawClippedLine(c, cm, p0, p1, col, w)
+              this.boundClippedQuad,
+              this.boundClippedLine
             ),
         });
       }
@@ -10491,9 +10527,24 @@ export class CabViewRenderer {
     const bodyBotCol = this.shadeHex(bodyBase, Math.max(0.32, dayFactor * 0.72));
     if (wPx > 28) {
       const bodyTopCol = this.shadeHex(bodyBase, Math.min(1.08, dayFactor + 0.14));
-      const bodyGrad = ctx.createLinearGradient(cx, topY, cx, groundY);
-      bodyGrad.addColorStop(0, bodyTopCol);
-      bodyGrad.addColorStop(1, bodyBotCol);
+      const y0 = Math.round(topY);
+      const y1 = Math.round(groundY);
+      let ctxGradMap = this.roadBodyGradCache.get(ctx);
+      if (!ctxGradMap) {
+        ctxGradMap = new Map<string, CanvasGradient>();
+        this.roadBodyGradCache.set(ctx, ctxGradMap);
+      }
+      const gradKey = `${y0}|${y1}|${bodyTopCol}|${bodyBotCol}`;
+      let bodyGrad = ctxGradMap.get(gradKey);
+      if (!bodyGrad) {
+        bodyGrad = ctx.createLinearGradient(0, y0, 0, y1);
+        bodyGrad.addColorStop(0, bodyTopCol);
+        bodyGrad.addColorStop(1, bodyBotCol);
+        if (ctxGradMap.size >= 96) {
+          ctxGradMap.clear();
+        }
+        ctxGradMap.set(gradKey, bodyGrad);
+      }
       ctx.fillStyle = bodyGrad;
     } else {
       ctx.fillStyle = this.shadeHex(bodyBase, Math.min(1.04, dayFactor * 0.94));

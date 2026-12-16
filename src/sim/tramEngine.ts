@@ -1617,7 +1617,7 @@ export class TramSimulationEngine {
     const clockMult = this.getClockMultiplier();
     const rawClockDelay = rawDelay * clockMult;
     let result: number;
-    if (this.evacuatedEmptyRun) {
+    if (this.evacuatedEmptyRun || this.isSingleTrack) {
       result = this.roundDelayToMinuteSec(rawClockDelay);
     } else {
       const hwSec = this.getEffectiveHeadwayPhysicalSec();
@@ -2694,12 +2694,20 @@ export class TramSimulationEngine {
     atStation.actualDepartureSec = this.telemetry.simTimeSec;
     if (this.tram.activeCab === 'B') {
       atStation.lastServedOppSimSec = this.telemetry.simTimeSec;
-      if (atStation.id === activeTermSt.id && !this.playerEarlyReliefDeparture) {
+      if (
+        atStation.id === activeTermSt.id &&
+        !this.playerEarlyReliefDeparture &&
+        this.tram.terminusPhase !== 'AT_DEPARTURE_PLATFORM'
+      ) {
         this.lastTrack2DepartSimSec = this.telemetry.simTimeSec;
       }
     } else {
       atStation.lastServedSimSec = this.telemetry.simTimeSec;
-      if (atStation.order === 1 && !this.playerEarlyReliefDeparture) {
+      if (
+        atStation.order === 1 &&
+        !this.playerEarlyReliefDeparture &&
+        this.tram.terminusPhase !== 'AT_DEPARTURE_PLATFORM'
+      ) {
         this.lastTrack1DepartSimSec = this.telemetry.simTimeSec;
       }
     }
@@ -2926,9 +2934,16 @@ export class TramSimulationEngine {
     if (anyClosingStarted) {
       this.tram.doorState = 'CLOSING';
       if (forced) {
-        audioEngine.playHarshForceCloseSound(this.getPlayerTramSpatialScale(100));
+        audioEngine.playHarshForceCloseSound(
+          this.getPlayerTramSpatialScale(100),
+          this.sandbox.timeScale
+        );
       } else {
-        audioEngine.playDoorChime(true, this.getPlayerTramSpatialScale(95));
+        audioEngine.playDoorChime(
+          true,
+          this.getPlayerTramSpatialScale(95),
+          this.sandbox.timeScale
+        );
       }
     }
     this.syncAggregateDoorState(platform);
@@ -2977,7 +2992,7 @@ export class TramSimulationEngine {
       if (openedAny) {
         this.pendingLockOnClose = false;
         this.tram.doorTimer = Math.max(this.tram.doorTimer, 2.6);
-        audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95));
+        audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       }
       this.syncAggregateDoorState(this.findPlatformAtTram());
     } else if (
@@ -3084,7 +3099,7 @@ export class TramSimulationEngine {
       }
       audioEngine.playSwitchClick(true);
       const chimeScale = this.getPlayerTramSpatialScale(95);
-      if (chimeScale > 0.02) audioEngine.playDoorChime(false, chimeScale);
+      if (chimeScale > 0.02) audioEngine.playDoorChime(false, chimeScale, this.sandbox.timeScale);
       this.syncAggregateDoorState(platform);
       const sideWord = effSide === 'LEFT' ? 'gauche' : 'droite';
       const doorCode = specificDoorIdx !== undefined ? `${effSide === 'LEFT' ? 'G' : 'D'}${6 - specificDoorIdx}` : null;
@@ -3140,7 +3155,7 @@ export class TramSimulationEngine {
     if (this.tram.doorManualFixNeeded) {
       const doorNum = 6 - (this.tram.blockedDoorIndex ?? 2);
       const sideChar = (this.tram.blockedDoorSide ?? 'RIGHT') === 'LEFT' ? 'G' : 'D';
-      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95));
+      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       this.pushToast(
         `Porte ${sideChar}${doorNum} bloquée : sortez de cabine (bouton Sortir) pour dégager et fermer manuellement !`,
         'WARNING'
@@ -3238,7 +3253,7 @@ export class TramSimulationEngine {
         }
       }
       this.tram.doorTimer = 3.0;
-      audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95));
+      audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       this.syncAggregateDoorState(platform);
     } else {
       // Ouverture manuelle par les voyageurs (boutons) : restent fermées jusqu'à appui bouton
@@ -3295,7 +3310,7 @@ export class TramSimulationEngine {
       }
     }
     this.tram.doorTimer = 3.0;
-    audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95));
+    audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
     const isoCount =
       this.tram.isolatedLeftDoors.filter(Boolean).length +
       this.tram.isolatedRightDoors.filter(Boolean).length;
@@ -3323,7 +3338,7 @@ export class TramSimulationEngine {
       return;
     }
     if (this.tram.doorManualFixNeeded || this.tram.blockedDoorIndex !== null) {
-      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95));
+      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       this.pushToast(
         'Fermeture auto impossible : une porte est bloquée ! Utilisez Forcer fermeture ou intervenez.',
         'WARNING'
@@ -3333,7 +3348,7 @@ export class TramSimulationEngine {
 
     const atStation = this.findPlatformAtTram();
     if (this.getDoorDemandActive(atStation) && this.tram.stationDwellProgress < 0.85) {
-      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95));
+      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       this.pushToast(
         'Passage voyageurs en cours devant les cellules : fermeture automatique impossible tant qu’un voyageur passe.',
         'WARNING'
@@ -3364,7 +3379,7 @@ export class TramSimulationEngine {
       const doorNum = 6 - (this.tram.blockedDoorIndex ?? 2);
       const sideChar = (this.tram.blockedDoorSide ?? 'RIGHT') === 'LEFT' ? 'G' : 'D';
       if (!fromAutopilot) {
-        audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95));
+        audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       }
       this.pushToast(
         `Porte ${sideChar}${doorNum} bloquée après 3 échecs : sortez sur le quai pour fermer la porte manuellement !`,
@@ -3457,7 +3472,7 @@ export class TramSimulationEngine {
       blockedStates[blockedIdx] = 'OPEN';
       this.tram.doorState = 'OPEN';
       this.tram.doorTimer = 0;
-      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95));
+      audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
 
       if (attempt >= 3) {
         this.tram.doorManualFixNeeded = true;
@@ -3552,7 +3567,7 @@ export class TramSimulationEngine {
           }
         }
         this.tram.doorTimer = 3.0;
-        audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95));
+        audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
       } else {
         for (let d = 0; d < this.getDoorCount(); d++) {
           reqs[d] = false;
@@ -3566,7 +3581,7 @@ export class TramSimulationEngine {
         const doorCount = this.getDoorCount();
         const doorNum = doorCount - (this.tram.blockedDoorIndex ?? Math.min(2, doorCount - 1));
         const sideChar = (this.tram.blockedDoorSide ?? 'RIGHT') === 'LEFT' ? 'G' : 'D';
-        audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95));
+        audioEngine.playDoorBlockedBeep(this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
         this.pushToast(
           `Porte ${sideChar}${doorNum} bloquée : sortez de cabine (bouton Sortir) pour dégager et verrouiller au carré !`,
           'WARNING'
@@ -3898,7 +3913,7 @@ export class TramSimulationEngine {
       const sideChar = doorTarget?.side === 'LEFT' ? 'G' : 'D';
       this.tram.doorManualPhase = 'KEY_ISOLATE';
       const doorChimeScale = this.getPlayerTramSpatialScale(95);
-      if (doorChimeScale > 0.02) audioEngine.playDoorChime(false, doorChimeScale);
+      if (doorChimeScale > 0.02) audioEngine.playDoorChime(false, doorChimeScale, this.sandbox.timeScale);
       this.pushToast(
         `Seuil porte ${sideChar}${doorNum} dégagé — actionnez maintenant la clé carré (E) pour fermer & verrouiller !`,
         'INFO'
@@ -3942,7 +3957,7 @@ export class TramSimulationEngine {
       this.tram.doorTimer = 0;
       audioEngine.playSwitchClick(true);
       const manualChimeScale = this.getPlayerTramSpatialScale(95);
-      if (manualChimeScale > 0.02) audioEngine.playDoorChime(true, manualChimeScale);
+      if (manualChimeScale > 0.02) audioEngine.playDoorChime(true, manualChimeScale, this.sandbox.timeScale);
       this.pushToast(
         `Porte ${sideChar}${doorNum} isolée & fermée manuellement ! Elle sera débloquée au terminus. Regagnez la cabine ${this.tram.activeCab}.`,
         'INFO'
@@ -4268,14 +4283,26 @@ export class TramSimulationEngine {
     minLayoverSec = 25
   ): number {
     const now = this.telemetry.simTimeSec;
+    const clockMult = this.getClockMultiplier();
     const halfCycleSec = this.getT14HalfCycleSec();
-    const earliestReady = now + Math.max(15, minLayoverSec);
     const anchorDepart =
       forDirection === 'TRACK1_FROM_ORIGIN'
         ? this.lastTrack2DepartSimSec
         : this.lastTrack1DepartSimSec;
     const schedSlot = anchorDepart + halfCycleSec;
-    return Math.max(earliestReady, Math.round(schedSlot / 15) * 15);
+    if (clockMult > 1) {
+      // En horloge rapide (10s = 1min), vise un retournement régulé d'environ 3 min horloge (~30s réelles) sans blocage à 15 min
+      const targetRegPhys = Math.round(180 / clockMult);
+      const minPhys = Math.max(15, Math.min(minLayoverSec, targetRegPhys));
+      const maxPhys = Math.max(minPhys + 5, Math.round(240 / clockMult));
+      const snapped = Math.round(Math.min(now + maxPhys, Math.max(now + minPhys, schedSlot)) / 5) * 5;
+      return Math.max(now + minPhys, snapped);
+    }
+    const earliestReady = now + Math.max(15, minLayoverSec);
+    // Plafonne l'attente de retournement à ~3-4 min pour tenir la régulation sans retenue excessive (15 min)
+    const maxRegHold = now + Math.max(180, minLayoverSec + 60);
+    const boundedSlot = Math.min(schedSlot, maxRegHold);
+    return Math.max(earliestReady, Math.round(boundedSlot / 15) * 15);
   }
 
   private computePlayerReturnDepartureSec(isInTiroir: boolean): number {
@@ -5045,7 +5072,9 @@ export class TramSimulationEngine {
     if (doorState === 'OPEN') return 1;
     if (doorState === 'CLOSED') return 0;
     if (doorState === 'OPENING') return Math.max(0.25, Math.min(1, 1 - Math.max(0, dwellTimer - 4.8) / 2.0));
-    return Math.max(0, Math.min(1, dwellTimer / 1.4));
+    // 3 s d'avertisseur sonore portes ouvertes, puis 3 s de fermeture effective des vantaux
+    if (dwellTimer > 3.0) return 1;
+    return Math.max(0, Math.min(1, dwellTimer / 3.0));
   }
 
   public getFaultyDoorWorldPos(): {
@@ -5255,21 +5284,16 @@ export class TramSimulationEngine {
         const doorNum = 6 - this.tram.blockedDoorIndex;
         const sideChar = (this.tram.blockedDoorSide ?? 'RIGHT') === 'LEFT' ? 'G' : 'D';
         const beepScale = this.getPlayerTramSpatialScale(95);
-        if (beepScale > 0.02 && !fromAutopilot) audioEngine.playDoorBlockedBeep(beepScale);
+        if (beepScale > 0.02 && !fromAutopilot) {
+          audioEngine.playDoorBlockedBeep(beepScale, this.sandbox.timeScale);
+        }
         this.pushToast(
           `Porte ${sideChar}${doorNum} bloquée : sortez de cabine pour fermer manuellement sur le quai !`,
           'WARNING'
         );
       } else {
-        this.tram.blockedDoorIndex = null;
-        this.tram.blockedDoorSide = null;
-        this.blockedAutoClearTimer = 0;
-        this.activeIncident = null;
+        this.beginDoorClosing(this.pendingLockOnClose, false);
         this.telemetry.incidentsResolved += 1;
-        this.tram.doorState = 'CLOSING';
-        this.tram.doorTimer = 3.0;
-        const chimeScale = this.getPlayerTramSpatialScale(95);
-        if (chimeScale > 0.02) audioEngine.playDoorChime(true, chimeScale);
         this.pushToast('Voyageur dégagé — fermeture des portes en cours.', 'INFO');
       }
     }
@@ -5356,23 +5380,15 @@ export class TramSimulationEngine {
     if (this.tram.blockedDoorIndex !== null || this.tram.doorForceCloseNeeded) {
       if (this.tram.doorManualFixNeeded) {
         const beepScale = this.getPlayerTramSpatialScale(95);
-        if (beepScale > 0.02) audioEngine.playDoorBlockedBeep(beepScale);
+        if (beepScale > 0.02) audioEngine.playDoorBlockedBeep(beepScale, this.sandbox.timeScale);
         this.pushToast(
           'Intervention manuelle requise sur le quai — sortez de cabine pour fermer la porte.',
           'WARNING'
         );
         return;
       }
-      this.tram.blockedDoorIndex = null;
-      this.tram.blockedDoorSide = null;
-      this.tram.doorForceCloseNeeded = false;
-      this.blockedAutoClearTimer = 0;
-      this.activeIncident = null;
+      this.beginDoorClosing(this.pendingLockOnClose, false);
       this.telemetry.incidentsResolved += 1;
-      this.tram.doorState = 'CLOSING';
-      this.tram.doorTimer = 2.6;
-      const chimeScale = this.getPlayerTramSpatialScale(95);
-      if (chimeScale > 0.02) audioEngine.playDoorChime(true, chimeScale);
       this.triggerAnnouncement(
         'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
         'APPROACH'
@@ -5433,11 +5449,24 @@ export class TramSimulationEngine {
   }
 
   private findPlatformAtTram(): RouteStation | null {
-    const tramLen = this.getTramLengthM();
-    for (const st of this.stations) {
-      const targetS = this.tram.activeCab === 'B' ? st.s - tramLen : st.s;
-      if (Math.abs(this.tram.s - targetS) <= 11) {
+    const stations = this.stations;
+    const len = stations.length;
+    if (len === 0) return null;
+    const isCabB = this.tram.activeCab === 'B';
+    const queryS = isCabB ? this.tram.s + this.getTramLengthM() : this.tram.s;
+    let lo = 0;
+    let hi = len - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const st = stations[mid];
+      const delta = st.s - queryS;
+      if (Math.abs(delta) <= 11) {
         return st;
+      }
+      if (delta < 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
     return null;
@@ -6847,7 +6876,7 @@ export class TramSimulationEngine {
             if (!chimePlayedNow && this.doorAutoChimeCooldownSec <= 0) {
               chimePlayedNow = true;
               this.doorAutoChimeCooldownSec = 1.2;
-              audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95));
+              audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
             }
           }
         }
@@ -7029,7 +7058,7 @@ export class TramSimulationEngine {
               this.tram.doorTimer += 1.8;
               this.tram.doorCloseSlowed = true;
               const slowBeepScale = this.getPlayerTramSpatialScale(95);
-              if (slowBeepScale > 0.02) audioEngine.playDoorBlockedBeep(slowBeepScale);
+              if (slowBeepScale > 0.02) audioEngine.playDoorBlockedBeep(slowBeepScale, this.sandbox.timeScale);
               this.pushToast(
                 'Forte affluence : fermeture des portes ralentie mais maintenue (+1,8 s).',
                 'WARNING'
@@ -7068,7 +7097,7 @@ export class TramSimulationEngine {
               this.tram.doorState = 'OPEN';
               this.tram.doorTimer = 0;
               const blockBeepScale = this.getPlayerTramSpatialScale(95);
-              if (blockBeepScale > 0.02) audioEngine.playDoorBlockedBeep(blockBeepScale);
+              if (blockBeepScale > 0.02) audioEngine.playDoorBlockedBeep(blockBeepScale, this.sandbox.timeScale);
 
               if (
                 this.tram.forceCloseAttempts >= 3 &&
@@ -7138,7 +7167,7 @@ export class TramSimulationEngine {
               this.tram.doorsLocked = false;
               if (this.doorAutoChimeCooldownSec <= 0) {
                 this.doorAutoChimeCooldownSec = 3.2;
-                audioEngine.playDoorChime(true, this.getPlayerTramSpatialScale(95));
+                audioEngine.playDoorChime(true, this.getPlayerTramSpatialScale(95), this.sandbox.timeScale);
               }
             }
           }
@@ -11957,7 +11986,7 @@ export class TramSimulationEngine {
                 Math.min(freeCap, 28 + Math.floor(Math.random() * 42))
               );
             }
-            if (this.isTrafficInterruptedAt(opp.s) || (opp.turnaroundTimer ?? 0) > 0 || remainingRegSec > 1.8) {
+            if (this.isTrafficInterruptedAt(opp.s) || (opp.turnaroundTimer ?? 0) > 0 || remainingRegSec > 6.0) {
               if (remainingRegSec > 12) {
                 opp.delayedReason = 'Régulation SAEIV : attente horaire départ';
               }
@@ -11965,17 +11994,18 @@ export class TramSimulationEngine {
             }
             opp.delayedReason = null;
             opp.doorState = 'CLOSING';
-            opp.dwellTimer = 1.4;
-            if (this.sandbox.timeScale <= 4) {
+            opp.dwellTimer = 6.0;
+            if (this.sandbox.timeScale <= 20) {
               const s = this.getTramSpatialScale(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
-              if (s > 0.04) audioEngine.playDoorChime(true, s);
+              if (s > 0.04) audioEngine.playDoorChime(true, s, this.sandbox.timeScale);
             }
             continue;
           }
           if (opp.doorState === 'CLOSING') {
-            if (!Number.isFinite(opp.dwellTimer) || opp.dwellTimer > 2.5) opp.dwellTimer = 1.4;
+            if (!Number.isFinite(opp.dwellTimer) || opp.dwellTimer > 6.5) opp.dwellTimer = 6.0;
             opp.dwellTimer -= dt;
             if (opp.dwellTimer <= 0) {
+              opp.dwellTimer = 0;
               opp.doorState = 'CLOSED';
             }
             continue;
@@ -12026,13 +12056,15 @@ export class TramSimulationEngine {
             if (opp.doorState === 'OPENING' && opp.dwellTimer <= 4.6) {
               opp.doorState = 'OPEN';
               opp.passengerCount = 0;
-            } else if (opp.doorState === 'OPEN' && opp.dwellTimer <= 1.2) {
+            } else if (opp.doorState === 'OPEN' && opp.dwellTimer <= 0) {
               opp.doorState = 'CLOSING';
-              if (this.sandbox.timeScale <= 4) {
+              opp.dwellTimer = 6.0;
+              if (this.sandbox.timeScale <= 20) {
                 const s = this.getTramSpatialScale(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
-                if (s > 0.04) audioEngine.playDoorChime(true, s);
+                if (s > 0.04) audioEngine.playDoorChime(true, s, this.sandbox.timeScale);
               }
             } else if (opp.doorState === 'CLOSING' && opp.dwellTimer <= 0) {
+              opp.dwellTimer = 0;
               opp.doorState = 'CLOSED';
             }
             continue;
@@ -12368,36 +12400,40 @@ export class TramSimulationEngine {
           continue;
         } else if (opp.delayedReason?.startsWith('Trafic interrompu')) {
           opp.delayedReason = null;
-          opp.dwellTimer = Math.min(opp.dwellTimer, 2.2);
+          if (opp.doorState !== 'CLOSING') {
+            opp.dwellTimer = Math.min(opp.dwellTimer, 2.2);
+          }
         }
         const prevOppDwell = opp.dwellTimer;
         opp.dwellTimer -= dt;
         if (opp.doorState === 'OPENING' && opp.dwellTimer <= 4.6) {
           opp.doorState = 'OPEN';
-        } else if (opp.doorState === 'OPEN' && opp.dwellTimer <= 1.2) {
+        } else if (opp.doorState === 'OPEN' && opp.dwellTimer <= 0) {
           const oppLoadRatio = (opp.passengerCount ?? 95) / Math.max(1, opp.maxPassengers ?? 300);
           if (
             this.sandbox.autoIncidentsEnabled &&
             (this.sandbox.incidentFrequency ?? 'NORMAL') !== 'OFF' &&
             !opp.delayedReason &&
-            prevOppDwell > 1.2 &&
+            prevOppDwell > 0 &&
             oppLoadRatio >= 0.72 &&
             Math.random() < (oppLoadRatio >= 0.9 ? 0.38 : 0.20)
           ) {
-            opp.dwellTimer += 4.5 + Math.random() * 4.0;
+            opp.dwellTimer = 4.5 + Math.random() * 4.0;
             opp.delayedReason = 'Forte affluence : blocage porte';
-            if (this.sandbox.timeScale <= 4) {
+            if (this.sandbox.timeScale <= 20) {
               const s = this.getTramSpatialScale(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
-              if (s > 0.04) audioEngine.playDoorBlockedBeep(s);
+              if (s > 0.04) audioEngine.playDoorBlockedBeep(s, this.sandbox.timeScale);
             }
             continue;
           }
           opp.doorState = 'CLOSING';
-          if (this.sandbox.timeScale <= 4) {
+          opp.dwellTimer = 6.0;
+          if (this.sandbox.timeScale <= 20) {
             const s = this.getTramSpatialScale(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
-            if (s > 0.04) audioEngine.playDoorChime(true, s);
+            if (s > 0.04) audioEngine.playDoorChime(true, s, this.sandbox.timeScale);
           }
         } else if (opp.doorState === 'CLOSING' && opp.dwellTimer <= 0) {
+          opp.dwellTimer = 0;
           opp.doorState = 'CLOSED';
           opp.plannedHoldSec = 0;
           if (opp.delayedReason?.startsWith('Régulation SAEIV') || opp.delayedReason === 'Forte affluence : blocage porte') {
@@ -12847,11 +12883,11 @@ export class TramSimulationEngine {
           opp.braking = false;
           opp.doorState = 'OPENING';
           opp.lastServedStationId = targetStationId;
-          if (this.sandbox.timeScale <= 4) {
+          if (this.sandbox.timeScale <= 20) {
             const s = this.getTramSpatialScale(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
             if (s > 0.04) {
-              if (prevSpdMs > 0.3) audioEngine.playBrakeStopSqueak(s * 0.7);
-              audioEngine.playDoorChime(false, s);
+              if (prevSpdMs > 0.3 && this.sandbox.timeScale <= 8) audioEngine.playBrakeStopSqueak(s * 0.7);
+              audioEngine.playDoorChime(false, s, this.sandbox.timeScale);
             }
           }
 
@@ -13209,18 +13245,20 @@ export class TramSimulationEngine {
       t2Positions.sort((a, b) => a - b);
 
       let maxGapSec = 0;
-      for (let i = 1; i < t1Positions.length; i++) {
-        maxGapSec = Math.max(maxGapSec, (t1Positions[i] - t1Positions[i - 1]) / 8.8);
-      }
-      for (let i = 1; i < t2Positions.length; i++) {
-        maxGapSec = Math.max(maxGapSec, (t2Positions[i] - t2Positions[i - 1]) / 8.8);
-      }
-      const activeTermS = this.getLineTerminusS();
-      if (t1Positions.length > 0) {
-        maxGapSec = Math.max(maxGapSec, Math.min(t1Positions[0] / 8.8, Math.max(0, now - this.lastTrack1DepartSimSec)));
-      }
-      if (t2Positions.length > 0) {
-        maxGapSec = Math.max(maxGapSec, Math.min((activeTermS - t2Positions[t2Positions.length - 1]) / 8.8, Math.max(0, now - this.lastTrack2DepartSimSec)));
+      if (!this.isSingleTrack) {
+        for (let i = 1; i < t1Positions.length; i++) {
+          maxGapSec = Math.max(maxGapSec, (t1Positions[i] - t1Positions[i - 1]) / 8.8);
+        }
+        for (let i = 1; i < t2Positions.length; i++) {
+          maxGapSec = Math.max(maxGapSec, (t2Positions[i] - t2Positions[i - 1]) / 8.8);
+        }
+        const activeTermS = this.getLineTerminusS();
+        if (t1Positions.length > 0) {
+          maxGapSec = Math.max(maxGapSec, Math.min(t1Positions[0] / 8.8, Math.max(0, now - this.lastTrack1DepartSimSec)));
+        }
+        if (t2Positions.length > 0) {
+          maxGapSec = Math.max(maxGapSec, Math.min((activeTermS - t2Positions[t2Positions.length - 1]) / 8.8, Math.max(0, now - this.lastTrack2DepartSimSec)));
+        }
       }
 
       let delayedCount = 0;
@@ -13431,6 +13469,7 @@ export class TramSimulationEngine {
     this.pccEvalAccum = 0;
 
     if (
+      this.isSingleTrack ||
       !this.sandbox.autoIncidentsEnabled ||
       this.tram.controlMode === 'WALKING' ||
       this.tram.activeCab !== 'A' ||
@@ -13666,6 +13705,7 @@ export class TramSimulationEngine {
    * la rame en tête au quai de départ part immédiatement, et la suivante ne s'enchaîne pas derrière.
    */
   private checkTerminusSaturationRelief(now: number) {
+    if (this.isSingleTrack) return;
     const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const termS = this.getLineTerminusS();
     const cabPos = this.getCabWorldPositions();
@@ -13891,6 +13931,7 @@ export class TramSimulationEngine {
    * (y compris pour la rame du joueur) afin d'éviter les trains groupés suivis d'un gros trou.
    */
   private equalizeHeadwaysWithPcc() {
+    if (this.isSingleTrack) return;
     const now = this.telemetry.simTimeSec;
     const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const activeTermS = this.getLineTerminusS();
@@ -14223,8 +14264,8 @@ export class TramSimulationEngine {
           tram.recoveryRegulationMode = 'NONE';
           tram.recoveryHoldStopsLeft = 0;
           tram.plannedHoldSec = 0;
-          if (tram.doorState !== 'CLOSED') {
-            tram.dwellTimer = Math.min(tram.dwellTimer, 2.5);
+          if (tram.doorState === 'OPEN' || tram.doorState === 'OPENING') {
+            tram.dwellTimer = Math.min(tram.dwellTimer, 1.5);
           }
           this.logPccDecision('EQUALIZE', `Rattrapage auto · ${tramLabel}`, reasonLog);
         } else if (mode === 'SLOW') {
@@ -14744,6 +14785,7 @@ export class TramSimulationEngine {
    */
   private assignRareAiProvisionalTerminusIfNeeded() {
     if (
+      this.isSingleTrack ||
       this.aiProvisionalCooldownSec > 0 ||
       this.pccRegulation.provisionalTerminusS !== null ||
       this.aheadTrams.length < 3
@@ -15166,7 +15208,7 @@ export class TramSimulationEngine {
                 );
               }
             }
-            if (this.isTrafficInterruptedAt(ahead.s) || (ahead.turnaroundTimer ?? 0) > 0 || remainingRegSec > 1.8) {
+            if (this.isTrafficInterruptedAt(ahead.s) || (ahead.turnaroundTimer ?? 0) > 0 || remainingRegSec > 6.0) {
               if (remainingRegSec > 12) {
                 ahead.delayedReason = 'Régulation SAEIV : attente horaire départ';
               }
@@ -15174,17 +15216,18 @@ export class TramSimulationEngine {
             }
             ahead.delayedReason = null;
             ahead.doorState = 'CLOSING';
-            ahead.dwellTimer = 1.4;
-            if (this.sandbox.timeScale <= 4) {
+            ahead.dwellTimer = 6.0;
+            if (this.sandbox.timeScale <= 20) {
               const s = this.getTramSpatialScale(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
-              if (s > 0.04) audioEngine.playDoorChime(true, s);
+              if (s > 0.04) audioEngine.playDoorChime(true, s, this.sandbox.timeScale);
             }
             continue;
           }
           if (ahead.doorState === 'CLOSING') {
-            if (!Number.isFinite(ahead.dwellTimer) || ahead.dwellTimer > 2.5) ahead.dwellTimer = 1.4;
+            if (!Number.isFinite(ahead.dwellTimer) || ahead.dwellTimer > 6.5) ahead.dwellTimer = 6.0;
             ahead.dwellTimer -= dt;
             if (ahead.dwellTimer <= 0) {
+              ahead.dwellTimer = 0;
               ahead.doorState = 'CLOSED';
             }
             continue;
@@ -15235,13 +15278,15 @@ export class TramSimulationEngine {
             if (ahead.doorState === 'OPENING' && ahead.dwellTimer <= 4.6) {
               ahead.doorState = 'OPEN';
               ahead.passengerCount = 0;
-            } else if (ahead.doorState === 'OPEN' && ahead.dwellTimer <= 1.2) {
+            } else if (ahead.doorState === 'OPEN' && ahead.dwellTimer <= 0) {
               ahead.doorState = 'CLOSING';
-              if (this.sandbox.timeScale <= 4) {
+              ahead.dwellTimer = 6.0;
+              if (this.sandbox.timeScale <= 20) {
                 const s = this.getTramSpatialScale(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
-                if (s > 0.04) audioEngine.playDoorChime(true, s);
+                if (s > 0.04) audioEngine.playDoorChime(true, s, this.sandbox.timeScale);
               }
             } else if (ahead.doorState === 'CLOSING' && ahead.dwellTimer <= 0) {
+              ahead.dwellTimer = 0;
               ahead.doorState = 'CLOSED';
             }
             continue;
@@ -15600,37 +15645,41 @@ export class TramSimulationEngine {
           continue;
         } else if (ahead.delayedReason?.startsWith('Trafic interrompu')) {
           ahead.delayedReason = null;
-          ahead.dwellTimer = Math.min(ahead.dwellTimer, 2.2);
+          if (ahead.doorState !== 'CLOSING') {
+            ahead.dwellTimer = Math.min(ahead.dwellTimer, 2.2);
+          }
         }
 
         const prevAheadDwell = ahead.dwellTimer;
         ahead.dwellTimer -= dt;
         if (ahead.doorState === 'OPENING' && ahead.dwellTimer <= 4.8) {
           ahead.doorState = 'OPEN';
-        } else if (ahead.doorState === 'OPEN' && ahead.dwellTimer <= 1.4) {
+        } else if (ahead.doorState === 'OPEN' && ahead.dwellTimer <= 0) {
           const aheadLoadRatio = (ahead.passengerCount ?? 95) / Math.max(1, ahead.maxPassengers ?? 300);
           if (
             this.sandbox.autoIncidentsEnabled &&
             (this.sandbox.incidentFrequency ?? 'NORMAL') !== 'OFF' &&
             !ahead.delayedReason &&
-            prevAheadDwell > 1.4 &&
+            prevAheadDwell > 0 &&
             aheadLoadRatio >= 0.72 &&
             Math.random() < (aheadLoadRatio >= 0.9 ? 0.38 : 0.20)
           ) {
-            ahead.dwellTimer += 4.5 + Math.random() * 4.0;
+            ahead.dwellTimer = 4.5 + Math.random() * 4.0;
             ahead.delayedReason = 'Forte affluence : blocage porte';
-            if (this.sandbox.timeScale <= 4) {
+            if (this.sandbox.timeScale <= 20) {
               const s = this.getTramSpatialScale(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
-              if (s > 0.04) audioEngine.playDoorBlockedBeep(s);
+              if (s > 0.04) audioEngine.playDoorBlockedBeep(s, this.sandbox.timeScale);
             }
             continue;
           }
           ahead.doorState = 'CLOSING';
-          if (this.sandbox.timeScale <= 4) {
+          ahead.dwellTimer = 6.0;
+          if (this.sandbox.timeScale <= 20) {
             const s = this.getTramSpatialScale(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
-            if (s > 0.04) audioEngine.playDoorChime(true, s);
+            if (s > 0.04) audioEngine.playDoorChime(true, s, this.sandbox.timeScale);
           }
         } else if (ahead.doorState === 'CLOSING' && ahead.dwellTimer <= 0) {
+          ahead.dwellTimer = 0;
           ahead.doorState = 'CLOSED';
           ahead.plannedHoldSec = 0;
           if (ahead.delayedReason?.startsWith('Régulation SAEIV') || ahead.delayedReason === 'Forte affluence : blocage porte') {
@@ -16035,11 +16084,11 @@ export class TramSimulationEngine {
           ahead.braking = false;
           ahead.doorState = 'OPENING';
           ahead.lastServedStationId = targetStation!.id;
-          if (this.sandbox.timeScale <= 4) {
+          if (this.sandbox.timeScale <= 20) {
             const s = this.getTramSpatialScale(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
             if (s > 0.04) {
-              if (prevSpdMs > 0.3) audioEngine.playBrakeStopSqueak(s * 0.7);
-              audioEngine.playDoorChime(false, s);
+              if (prevSpdMs > 0.3 && this.sandbox.timeScale <= 8) audioEngine.playBrakeStopSqueak(s * 0.7);
+              audioEngine.playDoorChime(false, s, this.sandbox.timeScale);
             }
           }
 
@@ -18799,10 +18848,12 @@ export class TramSimulationEngine {
                 : computeT14EtaSec(Math.max(0, curS), termS, false, curSpeed, playerPaceScale) +
                   totalHoldSec;
             const arrTermSec = now + waitOrigRem + toTermTravel;
-            const nextDepTermSec = Math.max(
-              arrTermSec + 35,
+            const rawNextTermSlot = Math.max(
+              arrTermSec + (clockMult > 1 ? 25 : 35),
               Math.round((curLegDepAnchorSec + halfCycleSec) / 15) * 15
             );
+            const maxTurnWaitTerm = clockMult > 1 ? Math.round(240 / clockMult) : 240;
+            const nextDepTermSec = Math.min(rawNextTermSlot, arrTermSec + maxTurnWaitTerm);
             cursorTimeSec = nextDepTermSec;
             curLegDepAnchorSec = nextDepTermSec;
             curDir = -1;
@@ -18867,10 +18918,12 @@ export class TramSimulationEngine {
                 ? 0
                 : computeT14EtaSec(curS, 0, true, curSpeed, playerPaceScale) + totalHoldSec;
             const arrOrigSec = now + waitTermRem + toOrigTravel;
-            const nextDepOrigSec = Math.max(
-              arrOrigSec + 35,
+            const rawNextOrigSlot = Math.max(
+              arrOrigSec + (clockMult > 1 ? 25 : 35),
               Math.round((curLegDepAnchorSec + halfCycleSec) / 15) * 15
             );
+            const maxTurnWaitOrig = clockMult > 1 ? Math.round(240 / clockMult) : 240;
+            const nextDepOrigSec = Math.min(rawNextOrigSlot, arrOrigSec + maxTurnWaitOrig);
             cursorTimeSec = nextDepOrigSec;
             curLegDepAnchorSec = nextDepOrigSec;
             curDir = 1;
@@ -18901,10 +18954,12 @@ export class TramSimulationEngine {
               });
             }
             const arrNextTerm = cursorTimeSec + oneWaySec;
-            const nextDepTerm = Math.max(
-              arrNextTerm + 35,
+            const rawNextDepTerm = Math.max(
+              arrNextTerm + (clockMult > 1 ? 25 : 35),
               Math.round((curLegDepAnchorSec + halfCycleSec) / 15) * 15
             );
+            const maxTurnNextTerm = clockMult > 1 ? Math.round(240 / clockMult) : 240;
+            const nextDepTerm = Math.min(rawNextDepTerm, arrNextTerm + maxTurnNextTerm);
             cursorTimeSec = nextDepTerm;
             curLegDepAnchorSec = nextDepTerm;
             curDir = -1;
@@ -18931,10 +18986,12 @@ export class TramSimulationEngine {
               });
             }
             const arrNextOrig = cursorTimeSec + oneWaySec;
-            const nextDepOrig = Math.max(
-              arrNextOrig + 35,
+            const rawNextDepOrig = Math.max(
+              arrNextOrig + (clockMult > 1 ? 25 : 35),
               Math.round((curLegDepAnchorSec + halfCycleSec) / 15) * 15
             );
+            const maxTurnNextOrig = clockMult > 1 ? Math.round(240 / clockMult) : 240;
+            const nextDepOrig = Math.min(rawNextDepOrig, arrNextOrig + maxTurnNextOrig);
             cursorTimeSec = nextDepOrig;
             curLegDepAnchorSec = nextDepOrig;
             curDir = 1;
@@ -20532,7 +20589,9 @@ export class TramSimulationEngine {
         this.logPccDecision('MANUAL', `Retenue +60 s · ${ahead.id}`, 'Maintien en station/départ appliqué sur Voie 1.');
         this.pushToast(`Rame ${ahead.id} retenue +60 s par le PCC.`, 'INFO');
       } else {
-        ahead.dwellTimer = Math.min(ahead.dwellTimer, 0.5);
+        if (ahead.doorState !== 'CLOSING') {
+          ahead.dwellTimer = Math.min(ahead.dwellTimer, 0.5);
+        }
         ahead.delayTimer = 0;
         ahead.plannedHoldSec = 0;
         ahead.delayedReason = null;
@@ -20558,7 +20617,9 @@ export class TramSimulationEngine {
         this.logPccDecision('MANUAL', `Retenue +60 s · ${opp.id}`, 'Maintien en station/départ appliqué sur Voie 2.');
         this.pushToast(`Rame ${opp.id} retenue +60 s par le PCC.`, 'INFO');
       } else {
-        opp.dwellTimer = Math.min(opp.dwellTimer, 0.5);
+        if (opp.doorState !== 'CLOSING') {
+          opp.dwellTimer = Math.min(opp.dwellTimer, 0.5);
+        }
         opp.delayTimer = 0;
         opp.plannedHoldSec = 0;
         opp.delayedReason = null;
@@ -20584,15 +20645,26 @@ export class TramSimulationEngine {
     if (mode === 'SLOW' || mode === 'CATCHUP') {
       if (this.pendingPlayerPaceMode === mode) return;
       if (this.playerPaceMode === mode && this.pendingPlayerPaceMode === null) return;
-      const applyAt = now + 10;
+      const currentSpeedKmh = Math.max(0, this.tram.speedKmh);
+      let applyDelaySec: number;
+      if (mode === 'SLOW') {
+        const speedDelta = Math.max(0, currentSpeedKmh - 30);
+        applyDelaySec = Math.round(Math.max(2, Math.min(20, 2 + speedDelta * 0.36)));
+      } else {
+        const lineLimit = getSpeedLimitAt(this.speedZones, this.tram.s);
+        const targetKmh = Math.min(80, Math.max(35, lineLimit));
+        const speedDelta = Math.max(0, targetKmh - currentSpeedKmh);
+        applyDelaySec = Math.round(Math.max(2, Math.min(18, 2 + speedDelta * 0.28)));
+      }
+      const applyAt = now + applyDelaySec;
       this.pendingPlayerPaceMode = mode;
       this.pendingPlayerPaceApplyAtSimSec = applyAt;
       this.playerPaceSetAtSimSec = now;
       if (mode === 'SLOW') {
         const msg =
           source === 'MANUAL'
-            ? 'Décision PCC : marche limitée à 30 km/h envoyée à votre rame. Préparez votre vitesse — application effective dans 10 s.'
-            : 'Décision PCC : avance ou rapprochement détecté, limitation à 30 km/h envoyée. Application effective dans 10 s.';
+            ? `Décision PCC : marche limitée à 30 km/h envoyée à votre rame. Préparez votre vitesse — application effective dans ${applyDelaySec} s.`
+            : `Décision PCC : avance ou rapprochement détecté, limitation à 30 km/h envoyée. Application effective dans ${applyDelaySec} s.`;
         this.saeivPaceNotice = {
           id: this.saeivPaceNoticeSeq++,
           targetMode: 'SLOW',
@@ -20604,14 +20676,14 @@ export class TramSimulationEngine {
         this.logPccDecision(
           source === 'MANUAL' ? 'MANUAL' : 'EQUALIZE',
           'Marche 30 km/h · Rame Joueur',
-          'Consigne 30 km/h envoyée sur SAEIV PCC (application sous 10 s).'
+          `Consigne 30 km/h envoyée sur SAEIV PCC (application sous ${applyDelaySec} s).`
         );
       } else {
         const minLate = Math.max(1, Math.round(Math.max(0, delayHintSec) / 60));
         const msg =
           source === 'MANUAL'
-            ? 'Décision PCC : mode rattrapage horaire envoyé à votre rame. Préparez la reprise — application effective dans 10 s.'
-            : `Décision PCC : retard/trou (+${minLate} min), mode rattrapage envoyé. Application effective dans 10 s.`;
+            ? `Décision PCC : mode rattrapage horaire envoyé à votre rame. Préparez la reprise — application effective dans ${applyDelaySec} s.`
+            : `Décision PCC : retard/trou (+${minLate} min), mode rattrapage envoyé. Application effective dans ${applyDelaySec} s.`;
         this.saeivPaceNotice = {
           id: this.saeivPaceNoticeSeq++,
           targetMode: 'CATCHUP',
@@ -20623,7 +20695,7 @@ export class TramSimulationEngine {
         this.logPccDecision(
           source === 'MANUAL' ? 'MANUAL' : 'EQUALIZE',
           'Rattrapage · Rame Joueur',
-          'Consigne Rattraper envoyée sur SAEIV PCC (application sous 10 s).'
+          `Consigne Rattraper envoyée sur SAEIV PCC (application sous ${applyDelaySec} s).`
         );
       }
       if (this.tram.controlMode === 'DRIVING' || source === 'MANUAL') {
@@ -20764,7 +20836,9 @@ export class TramSimulationEngine {
       tram.recoveryRegulationMode = 'NONE';
       tram.recoveryHoldStopsLeft = 0;
       tram.plannedHoldSec = 0;
-      tram.dwellTimer = Math.min(tram.dwellTimer, 2.5);
+      if (tram.doorState === 'OPEN' || tram.doorState === 'OPENING') {
+        tram.dwellTimer = Math.min(tram.dwellTimer, 1.5);
+      }
       this.logPccDecision('MANUAL', `Rattrapage · ${tramId}`, 'Marche tendue et arrêts réduits ordonnés.');
       this.pushToast(`Consigne de rattrapage horaire appliquée à ${tramId}.`, 'INFO');
     } else {

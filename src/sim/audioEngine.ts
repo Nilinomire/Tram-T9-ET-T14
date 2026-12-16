@@ -1528,10 +1528,13 @@ class TramAudioEngine {
     });
   }
 
-  public playDoorChime(closing: boolean, volumeScale = 1.0) {
+  public playDoorChime(closing: boolean, volumeScale = 1.0, timeScale = 1.0) {
     this.init();
     if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
+    const ts = Math.max(1, Math.min(20, timeScale));
+    const inv = 1 / ts;
+    const dur = (sec: number) => Math.max(0.004, sec * inv);
     const now = this.ctx.currentTime;
 
     if (!closing) {
@@ -1540,216 +1543,258 @@ class TramAudioEngine {
       const latchG = this.ctx.createGain();
       latch.type = 'triangle';
       latch.frequency.setValueAtTime(210, now);
-      latch.frequency.exponentialRampToValueAtTime(68, now + 0.09);
-      latchG.gain.setValueAtTime(0.24 * sc, now);
-      latchG.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      latch.frequency.exponentialRampToValueAtTime(68, now + dur(0.09));
+      latchG.gain.setValueAtTime(0.2 * sc, now);
+      latchG.gain.exponentialRampToValueAtTime(0.001, now + dur(0.11));
       latch.connect(latchG);
       latchG.connect(this.masterGain);
       latch.start(now);
-      latch.stop(now + 0.12);
+      latch.stop(now + dur(0.12));
 
       if (this.noiseBuf) {
         const hiss = this.ctx.createBufferSource();
         hiss.buffer = this.noiseBuf;
         const hp = this.ctx.createBiquadFilter();
         hp.type = 'bandpass';
-        hp.frequency.value = 2300;
+        hp.frequency.value = 2100;
         const hg = this.ctx.createGain();
-        hg.gain.setValueAtTime(0.09 * sc, now + 0.02);
-        hg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        const hStart = now + dur(0.02);
+        hg.gain.setValueAtTime(0.08 * sc, hStart);
+        hg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.28));
         hiss.connect(hp);
         hp.connect(hg);
         hg.connect(this.masterGain);
-        hiss.start(now + 0.02);
-        hiss.stop(now + 0.3);
+        hiss.start(hStart);
+        hiss.stop(now + dur(0.3));
       }
 
-      // 2. Glissement électrique sur 2.85s (~3s au total)
+      // 2. Glissement électrique sur 2.85s (~3s au total, accéléré selon timeScale)
       const motor = this.ctx.createOscillator();
       const motorG = this.ctx.createGain();
       motor.type = 'sine';
-      motor.frequency.setValueAtTime(118, now + 0.1);
-      motor.frequency.linearRampToValueAtTime(168, now + 1.1);
-      motor.frequency.linearRampToValueAtTime(108, now + 2.85);
-      motorG.gain.setValueAtTime(0.001, now + 0.1);
-      motorG.gain.linearRampToValueAtTime(0.085 * sc, now + 0.35);
-      motorG.gain.setValueAtTime(0.075 * sc, now + 2.45);
-      motorG.gain.exponentialRampToValueAtTime(0.001, now + 2.92);
+      const mStart = now + dur(0.1);
+      motor.frequency.setValueAtTime(118, mStart);
+      motor.frequency.linearRampToValueAtTime(168, now + dur(1.1));
+      motor.frequency.linearRampToValueAtTime(108, now + dur(2.85));
+      motorG.gain.setValueAtTime(0.001, mStart);
+      motorG.gain.linearRampToValueAtTime(0.075 * sc, now + dur(0.35));
+      motorG.gain.setValueAtTime(0.068 * sc, now + dur(2.45));
+      motorG.gain.exponentialRampToValueAtTime(0.001, now + dur(2.92));
       motor.connect(motorG);
       motorG.connect(this.masterGain);
-      motor.start(now + 0.1);
-      motor.stop(now + 2.95);
+      motor.start(mStart);
+      motor.stop(now + dur(2.95));
 
-      // 3. Léger grincement réaliste du rail/joint lors du coulissement (0.75s..2.2s)
+      // 3. Léger frottement feutré du rail/joint lors du coulissement
       const creak = this.ctx.createOscillator();
       const creakFilter = this.ctx.createBiquadFilter();
       const creakG = this.ctx.createGain();
-      creak.type = 'sawtooth';
+      creak.type = 'triangle';
       creakFilter.type = 'bandpass';
-      creakFilter.frequency.value = 1520;
-      creakFilter.Q.value = 4.5;
-      creak.frequency.setValueAtTime(1640, now + 0.72);
-      creak.frequency.linearRampToValueAtTime(1410, now + 1.45);
-      creak.frequency.linearRampToValueAtTime(1560, now + 2.08);
-      creakG.gain.setValueAtTime(0.001, now + 0.72);
-      creakG.gain.linearRampToValueAtTime(0.024 * sc, now + 1.05);
-      creakG.gain.linearRampToValueAtTime(0.016 * sc, now + 1.65);
-      creakG.gain.exponentialRampToValueAtTime(0.001, now + 2.15);
+      creakFilter.frequency.value = 1420;
+      creakFilter.Q.value = 4.0;
+      const cStart = now + dur(0.72);
+      creak.frequency.setValueAtTime(1520, cStart);
+      creak.frequency.linearRampToValueAtTime(1340, now + dur(1.45));
+      creak.frequency.linearRampToValueAtTime(1460, now + dur(2.08));
+      creakG.gain.setValueAtTime(0.001, cStart);
+      creakG.gain.linearRampToValueAtTime(0.018 * sc, now + dur(1.05));
+      creakG.gain.linearRampToValueAtTime(0.012 * sc, now + dur(1.65));
+      creakG.gain.exponentialRampToValueAtTime(0.001, now + dur(2.15));
       creak.connect(creakFilter);
       creakFilter.connect(creakG);
       creakG.connect(this.masterGain);
-      creak.start(now + 0.72);
-      creak.stop(now + 2.2);
+      creak.start(cStart);
+      creak.stop(now + dur(2.2));
 
       // 4. Butée douce d'ouverture complète à 2.95s
       const endStop = this.ctx.createOscillator();
       const endG = this.ctx.createGain();
       endStop.type = 'sine';
-      endStop.frequency.setValueAtTime(92, now + 2.9);
-      endStop.frequency.exponentialRampToValueAtTime(42, now + 3.0);
-      endG.gain.setValueAtTime(0.11 * sc, now + 2.9);
-      endG.gain.exponentialRampToValueAtTime(0.001, now + 3.02);
+      const eStart = now + dur(2.9);
+      endStop.frequency.setValueAtTime(92, eStart);
+      endStop.frequency.exponentialRampToValueAtTime(42, now + dur(3.0));
+      endG.gain.setValueAtTime(0.095 * sc, eStart);
+      endG.gain.exponentialRampToValueAtTime(0.001, now + dur(3.02));
       endStop.connect(endG);
       endG.connect(this.masterGain);
-      endStop.start(now + 2.9);
-      endStop.stop(now + 3.04);
+      endStop.start(eStart);
+      endStop.stop(now + dur(3.04));
     } else {
-      // 1. Signal sonore d'avertissement de fermeture (0.00s..2.95s = 3 secondes)
-      const pulses = 9;
+      // 1. Signal sonore acoustique doux et réaliste de fermeture (0.00s..2.95s * inv = 3s de jeu)
+      // Timbre chaleureux à deux notes douces (Fa#5 -> Ré5) filtré passe-bas
+      const chimeBus = this.ctx.createBiquadFilter();
+      chimeBus.type = 'lowpass';
+      chimeBus.frequency.value = 1750;
+      chimeBus.Q.value = 0.7;
+      chimeBus.connect(this.masterGain);
+
+      const pulses = 8;
       for (let i = 0; i < pulses; i++) {
-        const t = now + i * 0.32;
+        const t = now + i * (0.36 * inv);
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(987.77, t);
-        osc.frequency.setValueAtTime(783.99, t + 0.13);
+        osc.frequency.setValueAtTime(739.99, t);
+        osc.frequency.setValueAtTime(587.33, t + dur(0.12));
         gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.16 * sc, t + 0.015);
-        gain.gain.setValueAtTime(0.14 * sc, t + 0.21);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.27);
+        gain.gain.linearRampToValueAtTime(0.095 * sc, t + dur(0.025));
+        gain.gain.linearRampToValueAtTime(0.072 * sc, t + dur(0.18));
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.285));
         osc.connect(gain);
-        gain.connect(this.masterGain);
+        gain.connect(chimeBus);
         osc.start(t);
-        osc.stop(t + 0.28);
+        osc.stop(t + dur(0.305));
       }
 
-      // 2. Moteur + coulissement des vantaux (3.00s..5.95s = 3 secondes)
+      // 2. Coulissement moteur velouté des vantaux (3.00s..5.95s * inv)
       const motor = this.ctx.createOscillator();
       const motorG = this.ctx.createGain();
-      motor.type = 'sawtooth';
+      motor.type = 'triangle';
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 340;
-      motor.frequency.setValueAtTime(155, now + 3.0);
-      motor.frequency.linearRampToValueAtTime(88, now + 5.92);
-      motorG.gain.setValueAtTime(0.001, now + 3.0);
-      motorG.gain.linearRampToValueAtTime(0.08 * sc, now + 3.25);
-      motorG.gain.setValueAtTime(0.07 * sc, now + 5.65);
-      motorG.gain.exponentialRampToValueAtTime(0.001, now + 5.95);
+      filter.frequency.value = 260;
+      const mStart = now + 3.0 * inv;
+      motor.frequency.setValueAtTime(135, mStart);
+      motor.frequency.linearRampToValueAtTime(96, mStart + dur(2.92));
+      motorG.gain.setValueAtTime(0.001, mStart);
+      motorG.gain.linearRampToValueAtTime(0.045 * sc, mStart + dur(0.28));
+      motorG.gain.setValueAtTime(0.038 * sc, mStart + dur(2.6));
+      motorG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(2.95));
       motor.connect(filter);
       filter.connect(motorG);
       motorG.connect(this.masterGain);
-      motor.start(now + 3.0);
-      motor.stop(now + 5.96);
+      motor.start(mStart);
+      motor.stop(mStart + dur(2.96));
 
-      // 3. Boom sourd + verrouillage mécanique net de la porte qui claque à ~5.92s
-      const boomSub = this.ctx.createOscillator();
-      const boomSubG = this.ctx.createGain();
-      boomSub.type = 'sine';
-      boomSub.frequency.setValueAtTime(78, now + 5.91);
-      boomSub.frequency.exponentialRampToValueAtTime(26, now + 6.12);
-      boomSubG.gain.setValueAtTime(0.42 * sc, now + 5.91);
-      boomSubG.gain.exponentialRampToValueAtTime(0.001, now + 6.14);
-      boomSub.connect(boomSubG);
-      boomSubG.connect(this.masterGain);
-      boomSub.start(now + 5.91);
-      boomSub.stop(now + 6.16);
+      // Léger souffle d'air du joint pneumatique en mouvement
+      if (this.noiseBuf) {
+        const slideAir = this.ctx.createBufferSource();
+        slideAir.buffer = this.noiseBuf;
+        const airFilter = this.ctx.createBiquadFilter();
+        airFilter.type = 'bandpass';
+        airFilter.frequency.value = 980;
+        airFilter.Q.value = 1.2;
+        const airG = this.ctx.createGain();
+        airG.gain.setValueAtTime(0.001, mStart);
+        airG.gain.linearRampToValueAtTime(0.022 * sc, mStart + dur(0.45));
+        airG.gain.linearRampToValueAtTime(0.016 * sc, mStart + dur(2.55));
+        airG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(2.95));
+        slideAir.connect(airFilter);
+        airFilter.connect(airG);
+        airG.connect(this.masterGain);
+        slideAir.start(mStart);
+        slideAir.stop(mStart + dur(2.96));
+      }
 
-      const lockClack = this.ctx.createOscillator();
-      const lockClackG = this.ctx.createGain();
-      lockClack.type = 'triangle';
-      lockClack.frequency.setValueAtTime(155, now + 5.92);
-      lockClack.frequency.exponentialRampToValueAtTime(48, now + 6.0);
-      lockClackG.gain.setValueAtTime(0.24 * sc, now + 5.92);
-      lockClackG.gain.exponentialRampToValueAtTime(0.001, now + 6.02);
-      lockClack.connect(lockClackG);
-      lockClackG.connect(this.masterGain);
-      lockClack.start(now + 5.92);
-      lockClack.stop(now + 6.04);
+      // 3. Accostage doux du joint caoutchouc + verrouillage feutré à ~5.92s * inv
+      const sealAt = now + 5.92 * inv;
+      const sealThud = this.ctx.createOscillator();
+      const sealThudG = this.ctx.createGain();
+      sealThud.type = 'sine';
+      sealThud.frequency.setValueAtTime(68, sealAt);
+      sealThud.frequency.exponentialRampToValueAtTime(30, sealAt + dur(0.14));
+      sealThudG.gain.setValueAtTime(0.14 * sc, sealAt);
+      sealThudG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.16));
+      sealThud.connect(sealThudG);
+      sealThudG.connect(this.masterGain);
+      sealThud.start(sealAt);
+      sealThud.stop(sealAt + dur(0.18));
+
+      const latchSoft = this.ctx.createOscillator();
+      const latchSoftG = this.ctx.createGain();
+      latchSoft.type = 'triangle';
+      latchSoft.frequency.setValueAtTime(130, sealAt + 0.005 * inv);
+      latchSoft.frequency.exponentialRampToValueAtTime(52, sealAt + dur(0.08));
+      latchSoftG.gain.setValueAtTime(0.09 * sc, sealAt + 0.005 * inv);
+      latchSoftG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.095));
+      latchSoft.connect(latchSoftG);
+      latchSoftG.connect(this.masterGain);
+      latchSoft.start(sealAt + 0.005 * inv);
+      latchSoft.stop(sealAt + dur(0.11));
     }
   }
 
-  public playHarshForceCloseSound(volumeScale = 1.0) {
+  public playHarshForceCloseSound(volumeScale = 1.0, timeScale = 1.0) {
     this.init();
     if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
     const sc = Math.max(0.02, Math.min(1.2, volumeScale));
+    const ts = Math.max(1, Math.min(20, timeScale));
+    const inv = 1 / ts;
+    const dur = (sec: number) => Math.max(0.004, sec * inv);
     const now = this.ctx.currentTime;
 
-    // 1. Avertisseur rude et strident (3 bips rapides en dent de scie / carré, plus agressifs)
+    // 1. Avertisseur rapide de forçage (3 bips doux-fermes filtrés)
     const pulses = 3;
     for (let i = 0; i < pulses; i++) {
-      const t = now + i * 0.16;
+      const t = now + i * (0.16 * inv);
       const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
       const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(840, t);
-      osc.frequency.setValueAtTime(630, t + 0.08);
+      osc.type = 'triangle';
+      filter.type = 'lowpass';
+      filter.frequency.value = 1800;
+      osc.frequency.setValueAtTime(760, t);
+      osc.frequency.setValueAtTime(580, t + dur(0.075));
       gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.24 * sc, t + 0.01);
-      gain.gain.setValueAtTime(0.22 * sc, t + 0.11);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-      osc.connect(gain);
+      gain.gain.linearRampToValueAtTime(0.18 * sc, t + dur(0.01));
+      gain.gain.setValueAtTime(0.15 * sc, t + dur(0.11));
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.145));
+      osc.connect(filter);
+      filter.connect(gain);
       gain.connect(this.masterGain);
       osc.start(t);
-      osc.stop(t + 0.16);
+      osc.stop(t + dur(0.155));
     }
 
-    // 2. Décharge pneumatique violente
+    // 2. Décharge pneumatique rapide
     if (this.noiseBuf) {
       const hiss = this.ctx.createBufferSource();
       hiss.buffer = this.noiseBuf;
       const hp = this.ctx.createBiquadFilter();
       hp.type = 'bandpass';
-      hp.frequency.value = 1650;
-      hp.Q.value = 2.2;
+      hp.frequency.value = 1450;
+      hp.Q.value = 1.8;
       const hg = this.ctx.createGain();
-      hg.gain.setValueAtTime(0.18 * sc, now + 0.48);
-      hg.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+      const hStart = now + 0.48 * inv;
+      hg.gain.setValueAtTime(0.12 * sc, hStart);
+      hg.gain.exponentialRampToValueAtTime(0.001, hStart + dur(0.75));
       hiss.connect(hp);
       hp.connect(hg);
       hg.connect(this.masterGain);
-      hiss.start(now + 0.48);
-      hiss.stop(now + 1.3);
+      hiss.start(hStart);
+      hiss.stop(hStart + dur(0.78));
     }
 
-    // 3. Claquement métallique abrupt et plus lourd à 1.4s
+    // 3. Verrouillage ferme à 1.35s * inv
+    const lockAt = now + 1.35 * inv;
     const boomSub = this.ctx.createOscillator();
     const boomSubG = this.ctx.createGain();
-    boomSub.type = 'sawtooth';
+    boomSub.type = 'triangle';
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 260;
-    boomSub.frequency.setValueAtTime(110, now + 1.35);
-    boomSub.frequency.exponentialRampToValueAtTime(32, now + 1.68);
-    boomSubG.gain.setValueAtTime(0.55 * sc, now + 1.35);
-    boomSubG.gain.exponentialRampToValueAtTime(0.001, now + 1.72);
+    filter.frequency.value = 240;
+    boomSub.frequency.setValueAtTime(102, lockAt);
+    boomSub.frequency.exponentialRampToValueAtTime(34, lockAt + dur(0.28));
+    boomSubG.gain.setValueAtTime(0.32 * sc, lockAt);
+    boomSubG.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.32));
     boomSub.connect(filter);
     filter.connect(boomSubG);
     boomSubG.connect(this.masterGain);
-    boomSub.start(now + 1.35);
-    boomSub.stop(now + 1.75);
+    boomSub.start(lockAt);
+    boomSub.stop(lockAt + dur(0.34));
 
     const metalClack = this.ctx.createOscillator();
     const metalClackG = this.ctx.createGain();
-    metalClack.type = 'square';
-    metalClack.frequency.setValueAtTime(220, now + 1.36);
-    metalClack.frequency.exponentialRampToValueAtTime(45, now + 1.48);
-    metalClackG.gain.setValueAtTime(0.32 * sc, now + 1.36);
-    metalClackG.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+    metalClack.type = 'triangle';
+    metalClack.frequency.setValueAtTime(185, lockAt + 0.005 * inv);
+    metalClack.frequency.exponentialRampToValueAtTime(52, lockAt + dur(0.11));
+    metalClackG.gain.setValueAtTime(0.18 * sc, lockAt + 0.005 * inv);
+    metalClackG.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.13));
     metalClack.connect(metalClackG);
     metalClackG.connect(this.masterGain);
-    metalClack.start(now + 1.36);
-    metalClack.stop(now + 1.52);
+    metalClack.start(lockAt + 0.005 * inv);
+    metalClack.stop(lockAt + dur(0.15));
   }
 
   public playCrashBoom(volumeScale = 1.0) {
@@ -1829,24 +1874,27 @@ class TramAudioEngine {
     }
   }
 
-  public playDoorBlockedBeep(volumeScale = 1.0) {
+  public playDoorBlockedBeep(volumeScale = 1.0, timeScale = 1.0) {
     this.init();
     if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
+    const ts = Math.max(1, Math.min(20, timeScale));
+    const inv = 1 / ts;
+    const dur = Math.max(0.005, 0.1 * inv);
     const now = this.ctx.currentTime;
-    [0, 0.14, 0.28].forEach((offset, idx) => {
+    [0, 0.14 * inv, 0.28 * inv].forEach((offset, idx) => {
       if (!this.ctx || !this.masterGain) return;
       const t = now + offset;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(idx === 1 ? 660 : 880, t);
-      gain.gain.setValueAtTime(0.2 * sc, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      gain.gain.setValueAtTime(0.16 * sc, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
       osc.connect(gain);
       gain.connect(this.masterGain);
       osc.start(t);
-      osc.stop(t + 0.11);
+      osc.stop(t + dur + 0.004);
     });
   }
 
