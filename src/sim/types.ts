@@ -789,6 +789,7 @@ export interface SimulationSnapshot {
   } | null;
   crossoverSignals?: CrossoverSignalInfo[];
   estimatedStopDistanceM: number;
+  currentGradePerMille?: number;
   atPlatformStation: RouteStation | null;
   platformAlignmentErrorM: number | null;
   aheadTramDistanceM: number | null;

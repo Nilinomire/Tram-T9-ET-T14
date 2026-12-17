@@ -1404,6 +1404,88 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Module Inclinomètre cabine : raideur / profil en long de la voie avec barre pivotante */}
+            {(() => {
+              const grade = snapshot.currentGradePerMille ?? 0;
+              const absGrade = Math.abs(grade);
+              const isRampe = grade >= 1.5;
+              const isPente = grade <= -1.5;
+              const isSteep = absGrade >= 20;
+              const tiltDeg = Math.max(-24, Math.min(24, -grade * 0.72));
+              const statusLabel = isRampe ? 'RAMPE' : isPente ? 'PENTE' : 'PALIER';
+              const badgeStyle = isRampe
+                ? isSteep
+                  ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                  : 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                : isPente
+                  ? isSteep
+                    ? 'border-rose-500/40 bg-rose-500/20 text-rose-300'
+                    : 'border-sky-500/40 bg-sky-500/20 text-sky-300'
+                  : 'border-slate-700/60 bg-slate-800/60 text-slate-400';
+
+              const barColor = isRampe
+                ? isSteep ? '#F59E0B' : '#10B981'
+                : isPente
+                  ? isSteep ? '#F43F5E' : '#38BDF8'
+                  : '#94A3B8';
+
+              return (
+                <div
+                  className={`flex w-[82px] shrink-0 flex-col justify-between rounded-xl border px-2 py-2 select-none ${
+                    isT14
+                      ? 'border-[#00A88F]/35 bg-[#0A1724]'
+                      : 'border-slate-800 bg-[#0D151E]'
+                  }`}
+                  title="Inclinomètre : profil en long et raideur de la voie (‰)"
+                >
+                  <div className="flex items-center justify-between gap-0.5 text-[9px] font-bold">
+                    <span className="text-slate-400 tracking-wider">RAIDEUR</span>
+                    <span className={`rounded border px-1 py-0.5 text-[8px] font-extrabold ${badgeStyle}`}>
+                      {statusLabel}
+                    </span>
+                  </div>
+
+                  {/* Cadran d'assiette avec ligne d'horizon et barre inclinable */}
+                  <div className="relative my-1 flex h-[38px] w-full items-center justify-center rounded-lg border border-slate-800/90 bg-black/65 shadow-inner overflow-hidden">
+                    {/* Repères d'horizon neutre */}
+                    <div className="absolute left-1.5 right-1.5 h-[1px] border-b border-dashed border-slate-700/70" />
+                    <div className="absolute left-1 h-2 w-[2px] rounded-sm bg-slate-600/80" />
+                    <div className="absolute right-1 h-2 w-[2px] rounded-sm bg-slate-600/80" />
+
+                    {/* Barre inclinable représentant l'assiette réelle de la voie */}
+                    <div
+                      className="relative z-10 h-[3.5px] w-[50px] rounded-full transition-transform duration-150 ease-out"
+                      style={{
+                        transform: `rotate(${tiltDeg}deg)`,
+                        backgroundColor: barColor,
+                        boxShadow: absGrade >= 3 ? `0 0 6px ${barColor}80` : 'none',
+                      }}
+                    >
+                      {/* Pivot central */}
+                      <div className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/80 bg-white shadow-sm" />
+                    </div>
+                  </div>
+
+                  {/* Affichage numérique signé en pour mille (‰) */}
+                  <div className="flex items-center justify-between text-[10px] font-mono-tabular">
+                    <span className="text-[9px] font-semibold text-slate-500">Profil</span>
+                    <span
+                      className={`font-bold ${
+                        isRampe
+                          ? isSteep ? 'text-amber-400' : 'text-emerald-400'
+                          : isPente
+                            ? isSteep ? 'text-rose-400' : 'text-sky-400'
+                            : 'text-slate-300'
+                      }`}
+                    >
+                      {grade > 0 ? `+${grade.toFixed(1)}` : grade < 0 ? grade.toFixed(1) : '0.0'}
+                      <span className="ml-0.5 text-[8px] text-slate-400">‰</span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Nouveau SAEIV Thermomètre vertical + Bande Départ/STOP/Retard + Menus Annonces & PCC */}

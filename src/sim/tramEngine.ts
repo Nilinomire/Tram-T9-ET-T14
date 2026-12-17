@@ -1,4 +1,11 @@
-import { audioEngine } from './audioEngine';
+import {
+  audioEngine,
+  AudioListenerSpec,
+  AudioSourceSpec,
+  ContinuousAiTramAudioSpec,
+  SpeechSourceSpec,
+  TramAudioTrackerFn,
+} from './audioEngine';
 import {
   buildRouteForLine,
   getHeadwayMinutesAtHourForLine,
@@ -220,6 +227,10 @@ export class TramSimulationEngine {
     holdReason: null,
     holdRemainingSec: 0,
   };
+
+  private prevAudioListenerS = 0;
+  private prevAudioListenerX = 0;
+  private prevAudioInsideTramId: string | null = 'PLAYER';
 
   private pitchVel = 0;
   private rollVel = 0;
@@ -926,6 +937,7 @@ export class TramSimulationEngine {
     if (this.weather.rainIntensity > 0.35) {
       this.tram.wiperLevel = this.weather.rainIntensity > 0.7 ? 2 : 1;
     }
+    this.syncAudioStateNow(true);
   }
 
   public startRun(
@@ -1003,6 +1015,7 @@ export class TramSimulationEngine {
         ridingRelS: 0,
         ridingRelX: 0,
       };
+      this.syncAudioStateNow(true);
       this.pushToast(
         isMorningOrlySolo
           ? `Début de service 05h00 à ${origin.name} : première rame en sortie du dépôt d’Orly en approche du quai !`
@@ -4153,6 +4166,7 @@ export class TramSimulationEngine {
         ridingRelS: 0,
         ridingRelX: 0,
       };
+      this.syncAudioStateNow(true);
       audioEngine.playCabDoor();
       audioEngine.playSeatSwivel();
       const sideChar = doorTarget.side === 'LEFT' ? 'G' : 'D';
@@ -4185,6 +4199,7 @@ export class TramSimulationEngine {
       ridingRelS: spawnS - cabPos.cabBS,
       ridingRelX: 0,
     };
+    this.syncAudioStateNow(true);
     audioEngine.playCabDoor();
     audioEngine.playSeatSwivel();
     this.pushToast(
@@ -4663,6 +4678,7 @@ export class TramSimulationEngine {
         'INFO'
       );
     }
+    this.syncAudioStateNow(true);
   }
 
   private getT14HalfCycleSec(): number {
@@ -5143,6 +5159,7 @@ export class TramSimulationEngine {
       return;
     }
     this.applyCabSwitchGeometryAndSchedule(targetCab, false);
+    this.syncAudioStateNow(true);
     audioEngine.playSeatSwivel();
     const activeDestName = this.getPlayerDestinationInfo().station.name;
     this.pushToast(
@@ -5339,18 +5356,57 @@ export class TramSimulationEngine {
     return cabPos.cabBX * (1 - t) + cabPos.cabAX * t;
   }
 
-  private getAudioListenerPosition(): {
-    s: number;
-    x: number;
-    yaw: number;
-    insideTramId: string | null;
-  } {
+  public getAudioTramTracker(): TramAudioTrackerFn {
+    const cabPos = this.getCabWorldPositions();
+    const playerLen = this.getTramLengthM();
+    return (tramId: string) => {
+      if (tramId === 'PLAYER') {
+        return {
+          frontS: cabPos.cabAS,
+          rearS: cabPos.cabBS,
+          centerX: (cabPos.cabAX + cabPos.cabBX) * 0.5,
+          doorsOpen: this.tram.doorState !== 'CLOSED',
+        };
+      }
+      const ahead = this.aheadTrams.find((a) => a.id === tramId);
+      if (ahead) {
+        return {
+          frontS: ahead.s,
+          rearS: ahead.s - playerLen,
+          centerX: this.getAheadTramCenterX(ahead, ahead.s),
+          doorsOpen: ahead.doorState !== 'CLOSED',
+        };
+      }
+      const opp = this.oppositeTrams.find((o) => o.id === tramId);
+      if (opp) {
+        return {
+          frontS: opp.s + playerLen,
+          rearS: opp.s,
+          centerX: this.getOppositeTramCenterX(opp, opp.s),
+          doorsOpen: opp.doorState !== 'CLOSED',
+        };
+      }
+      return null;
+    };
+  }
+
+  public syncAudioStateNow(instantCut = false) {
+    const listener = this.getAudioListenerPosition();
+    this.prevAudioListenerS = listener.s;
+    this.prevAudioListenerX = listener.x;
+    this.prevAudioInsideTramId = listener.insideTramId;
+    audioEngine.syncSpatialSources(listener, this.getAudioTramTracker(), instantCut);
+  }
+
+  private getAudioListenerPosition(): AudioListenerSpec {
+    const playerDoorsOpen = this.tram.doorState !== 'CLOSED';
     if (this.tram.controlMode === 'WALKING') {
       return {
         s: this.walk.s,
         x: this.walk.x,
         yaw: this.walk.yaw,
         insideTramId: this.walk.insideTram ? (this.walk.ridingTramId ?? 'PLAYER') : null,
+        playerTramDoorsOpen: playerDoorsOpen,
       };
     }
     return {
@@ -5358,6 +5414,7 @@ export class TramSimulationEngine {
       x: this.tram.lateralX,
       yaw: (this.tram.activeCab === 'B' ? Math.PI : 0) + this.cabLookYaw,
       insideTramId: 'PLAYER',
+      playerTramDoorsOpen: playerDoorsOpen,
     };
   }
 
@@ -5434,28 +5491,64 @@ export class TramSimulationEngine {
     return this.getPlayerTramSpatialAudio(maxHearDistM).gain;
   }
 
-  private getAudioEnvironmentAtListener(listenerS: number): {
+  private getAudioEnvironmentAtListener(listener: AudioListenerSpec | number): {
     nearestStationDistM: number;
+    nearestStationPan?: number;
+    stationCrowdCount?: number;
+    nearestIxDistM?: number;
+    nearestIxPan?: number;
     isRuralLine: boolean;
     exteriorTrafficFactor: number;
   } {
+    const listenerS = typeof listener === 'number' ? listener : listener.s;
+    const listenerX = typeof listener === 'number' ? 0 : listener.x;
+    const listenerYaw = typeof listener === 'number' ? 0 : listener.yaw;
+
     let nearestStationDistM = 999;
+    let nearestStationPan = 0;
+    let stationCrowdCount = 0;
     for (let i = 0; i < this.stations.length; i++) {
-      const d = Math.abs(this.stations[i].s - listenerS);
-      if (d < nearestStationDistM) nearestStationDistM = d;
+      const st = this.stations[i];
+      const d = Math.abs(st.s - listenerS);
+      if (d < nearestStationDistM) {
+        nearestStationDistM = d;
+        stationCrowdCount = st.platformPassengers ?? 0;
+        const platX = st.platformSide === 'LEFT' ? -3.8 : 3.8;
+        const dz = st.s - listenerS;
+        const dx = platX - listenerX;
+        const cosY = Math.cos(listenerYaw);
+        const sinY = Math.sin(listenerYaw);
+        const rx = dx * cosY - dz * sinY;
+        const rz = dz * cosY + dx * sinY;
+        nearestStationPan = Math.max(-1, Math.min(1, rx / Math.max(3, Math.hypot(rx, rz))));
+      }
     }
     let nearestIxDistM = 999;
+    let nearestIxPan = 0;
     for (let i = 0; i < this.intersections.length; i++) {
       const ix = this.intersections[i];
       if (ix.kind !== 'INTERSECTION') continue;
       const d = Math.abs(ix.s - listenerS);
-      if (d < nearestIxDistM) nearestIxDistM = d;
+      if (d < nearestIxDistM) {
+        nearestIxDistM = d;
+        const dz = ix.s - listenerS;
+        const dx = 0 - listenerX;
+        const cosY = Math.cos(listenerYaw);
+        const sinY = Math.sin(listenerYaw);
+        const rx = dx * cosY - dz * sinY;
+        const rz = dz * cosY + dx * sinY;
+        nearestIxPan = Math.max(-1, Math.min(1, rx / Math.max(3, Math.hypot(rx, rz))));
+      }
     }
     const ixProximity = nearestIxDistM < 140 ? Math.max(0, 1 - nearestIxDistM / 140) : 0;
     const baseTraffic = this.isSingleTrack ? 0.12 : 0.36;
     const exteriorTrafficFactor = Math.max(0.08, Math.min(1, baseTraffic + ixProximity * 0.64));
     return {
       nearestStationDistM,
+      nearestStationPan,
+      stationCrowdCount,
+      nearestIxDistM,
+      nearestIxPan,
       isRuralLine: this.isSingleTrack,
       exteriorTrafficFactor,
     };
@@ -5924,7 +6017,14 @@ export class TramSimulationEngine {
           timestamp: performance.now(),
         };
       }
-      audioEngine.speakAnnouncement(text, true, false, effectiveVol);
+      const speechSource: SpeechSourceSpec = {
+        kind: 'CAB_PA',
+        tramId: 'PLAYER',
+        worldS: this.tram.s,
+        worldX: this.tram.lateralX,
+        maxDistM: 28,
+      };
+      audioEngine.speakAnnouncement(text, true, false, effectiveVol, speechSource);
     }
   }
 
@@ -6144,6 +6244,7 @@ export class TramSimulationEngine {
 
   public update(dtRaw: number) {
     if (this.status !== 'RUNNING') {
+      this.syncAudioStateNow(false);
       audioEngine.updateContinuous(0, 0, this.tram.s, 0, false, true, this.tram.powered, 0, false, 0);
       return;
     }
@@ -6169,7 +6270,15 @@ export class TramSimulationEngine {
 
     // Audio continu attaché à l'écouteur réel (personnage en mode voyageur/marche, sinon poste de conduite)
     const listenerPos = this.getAudioListenerPosition();
-    const audioEnv = this.getAudioEnvironmentAtListener(listenerPos.s);
+    const tracker = this.getAudioTramTracker();
+    const isTeleportJump =
+      Math.hypot(listenerPos.s - this.prevAudioListenerS, listenerPos.x - this.prevAudioListenerX) > 28 ||
+      listenerPos.insideTramId !== this.prevAudioInsideTramId;
+    audioEngine.syncSpatialSources(listenerPos, tracker, isTeleportJump);
+    this.prevAudioListenerS = listenerPos.s;
+    this.prevAudioListenerX = listenerPos.x;
+    this.prevAudioInsideTramId = listenerPos.insideTramId;
+    const audioEnv = this.getAudioEnvironmentAtListener(listenerPos);
     if (this.tram.controlMode === 'DRIVING') {
       const seg = getSceneryAt(this.segments, this.tram.s);
       audioEngine.updateContinuous(
@@ -6274,89 +6383,121 @@ export class TramSimulationEngine {
         }
       }
     } else {
-      // Sur le quai / voie publique : entendre uniquement la rame la plus audible à proximité + spatialisation stéréo 3D et ambiance de quai
+      // Sur le quai / voie publique : entendre la rame dominante + jusqu'à 2 rames IA secondaires en parallèle
       const cabPos = this.getCabWorldPositions();
       const playerMidX = (cabPos.cabAX + cabPos.cabBX) * 0.5;
-      let bestScale = 0;
-      let bestPan = 0;
-      let bestSpeedKmh = 0;
-      let bestThrottle = 0;
-      let bestS = this.walk.s;
-      let bestSliding = false;
-      let bestPowered = false;
-      let bestCurv = 0;
-      let bestSanding = false;
-      let bestForceKn = 0;
-      let bestPax = 0;
-      let bestMaxPax = 300;
-      let bestDoorsOpen = false;
-      let bestRegen = false;
+      const tramCandidates: Array<{
+        id: string;
+        scale: number;
+        pan: number;
+        speedKmh: number;
+        throttle: number;
+        s: number;
+        frontS: number;
+        rearS: number;
+        centerX: number;
+        sliding: boolean;
+        powered: boolean;
+        curv: number;
+        sanding: boolean;
+        forceKn: number;
+        pax: number;
+        maxPax: number;
+        doorsOpen: boolean;
+        regen: boolean;
+      }> = [];
 
       if (this.tram.powered || this.tram.speedKmh > 0.2 || this.tram.doorState !== 'CLOSED') {
         const pAudio = this.getTramSpatialAudio(cabPos.cabAS, cabPos.cabBS, playerMidX, 95);
-        if (pAudio.gain > bestScale) {
-          bestScale = pAudio.gain;
-          bestPan = pAudio.pan;
-          bestSpeedKmh = this.tram.speedKmh;
-          bestThrottle = this.tram.throttleCommand;
-          bestS = this.tram.s;
-          bestSliding = this.tram.isSliding;
-          bestPowered = this.tram.powered;
-          bestCurv = Math.abs(getSceneryAt(this.segments, this.tram.s).curvature);
-          bestSanding = this.tram.sandingActive;
-          bestForceKn = this.tram.tractionForceKn;
-          bestPax = this.tram.passengerCount;
-          bestMaxPax = this.tram.maxPassengers;
-          bestDoorsOpen = this.tram.doorState !== 'CLOSED';
-          bestRegen = this.tram.brakeMode === 'REGEN';
+        if (pAudio.gain > 0.005) {
+          tramCandidates.push({
+            id: 'PLAYER',
+            scale: pAudio.gain,
+            pan: pAudio.pan,
+            speedKmh: this.tram.speedKmh,
+            throttle: this.tram.throttleCommand,
+            s: this.tram.s,
+            frontS: cabPos.cabAS,
+            rearS: cabPos.cabBS,
+            centerX: playerMidX,
+            sliding: this.tram.isSliding,
+            powered: this.tram.powered,
+            curv: Math.abs(getSceneryAt(this.segments, this.tram.s).curvature),
+            sanding: this.tram.sandingActive,
+            forceKn: this.tram.tractionForceKn,
+            pax: this.tram.passengerCount,
+            maxPax: this.tram.maxPassengers,
+            doorsOpen: this.tram.doorState !== 'CLOSED',
+            regen: this.tram.brakeMode === 'REGEN',
+          });
         }
       }
 
+      const playerLen = this.getTramLengthM();
       for (let i = 0; i < this.aheadTrams.length; i++) {
         const a = this.aheadTrams[i];
-        if (Math.abs(a.s - this.walk.s) > 145) continue;
-        const aAudio = this.getTramSpatialAudio(a.s, a.s - TRAM_LENGTH_M, a.lateralX ?? 0, 95);
-        if (aAudio.gain > bestScale) {
-          bestScale = aAudio.gain;
-          bestPan = aAudio.pan;
-          bestSpeedKmh = a.speedMs * 3.6;
-          bestThrottle = a.braking ? -0.55 : a.speedMs > 1 ? 0.52 : 0;
-          bestS = a.s;
-          bestSliding = false;
-          bestPowered = true;
-          bestCurv = Math.abs(getSceneryAt(this.segments, a.s).curvature);
-          bestSanding = false;
-          bestForceKn = a.braking ? -90 : a.speedMs > 0.5 ? 85 : 0;
-          bestPax = a.passengerCount;
-          bestMaxPax = a.maxPassengers;
-          bestDoorsOpen = a.doorState !== 'CLOSED';
-          bestRegen = a.braking && bestSpeedKmh > 7;
+        if (Math.abs(a.s - this.walk.s) > 130) continue;
+        const cX = this.getAheadTramCenterX(a, a.s);
+        const aAudio = this.getTramSpatialAudio(a.s, a.s - playerLen, cX, 95);
+        if (aAudio.gain > 0.005) {
+          const spdKmh = a.speedMs * 3.6;
+          tramCandidates.push({
+            id: a.id,
+            scale: aAudio.gain,
+            pan: aAudio.pan,
+            speedKmh: spdKmh,
+            throttle: a.braking ? -0.55 : a.speedMs > 1 ? 0.52 : 0,
+            s: a.s,
+            frontS: a.s,
+            rearS: a.s - playerLen,
+            centerX: cX,
+            sliding: false,
+            powered: true,
+            curv: Math.abs(getSceneryAt(this.segments, a.s).curvature),
+            sanding: false,
+            forceKn: a.braking ? -90 : a.speedMs > 0.5 ? 85 : 0,
+            pax: a.passengerCount,
+            maxPax: a.maxPassengers,
+            doorsOpen: a.doorState !== 'CLOSED',
+            regen: a.braking && spdKmh > 7,
+          });
         }
       }
 
       for (let i = 0; i < this.oppositeTrams.length; i++) {
         const o = this.oppositeTrams[i];
-        if (Math.abs(o.s - this.walk.s) > 145) continue;
-        const oAudio = this.getTramSpatialAudio(o.s + TRAM_LENGTH_M, o.s, o.lateralX ?? -3.6, 95);
-        if (oAudio.gain > bestScale) {
-          bestScale = oAudio.gain;
-          bestPan = oAudio.pan;
-          bestSpeedKmh = o.speedMs * 3.6;
-          bestThrottle = o.braking ? -0.55 : o.speedMs > 1 ? 0.52 : 0;
-          bestS = o.s;
-          bestSliding = false;
-          bestPowered = true;
-          bestCurv = Math.abs(getSceneryAt(this.segments, o.s).curvature);
-          bestSanding = false;
-          bestForceKn = o.braking ? -90 : o.speedMs > 0.5 ? 85 : 0;
-          bestPax = o.passengerCount ?? 80;
-          bestMaxPax = o.maxPassengers ?? 300;
-          bestDoorsOpen = o.doorState !== 'CLOSED';
-          bestRegen = o.braking && bestSpeedKmh > 7;
+        if (Math.abs(o.s - this.walk.s) > 130) continue;
+        const cX = this.getOppositeTramCenterX(o, o.s);
+        const oAudio = this.getTramSpatialAudio(o.s + playerLen, o.s, cX, 95);
+        if (oAudio.gain > 0.005) {
+          const spdKmh = o.speedMs * 3.6;
+          tramCandidates.push({
+            id: o.id,
+            scale: oAudio.gain,
+            pan: oAudio.pan,
+            speedKmh: spdKmh,
+            throttle: o.braking ? -0.55 : o.speedMs > 1 ? 0.52 : 0,
+            s: o.s,
+            frontS: o.s + playerLen,
+            rearS: o.s,
+            centerX: cX,
+            sliding: false,
+            powered: true,
+            curv: Math.abs(getSceneryAt(this.segments, o.s).curvature),
+            sanding: false,
+            forceKn: o.braking ? -90 : o.speedMs > 0.5 ? 85 : 0,
+            pax: o.passengerCount ?? 80,
+            maxPax: o.maxPassengers ?? 300,
+            doorsOpen: o.doorState !== 'CLOSED',
+            regen: o.braking && spdKmh > 7,
+          });
         }
       }
 
-      if (bestScale <= 0.01) {
+      tramCandidates.sort((a, b) => b.scale - a.scale);
+      const dominant = tramCandidates[0];
+
+      if (!dominant || dominant.scale <= 0.01) {
         audioEngine.updateContinuous(
           0,
           0,
@@ -6372,31 +6513,44 @@ export class TramSimulationEngine {
           false,
           0,
           0,
-          audioEnv
+          audioEnv,
+          []
         );
       } else {
+        const extraTrams: ContinuousAiTramAudioSpec[] = tramCandidates.slice(1, 3).map((c) => ({
+          id: c.id,
+          frontS: c.frontS,
+          rearS: c.rearS,
+          centerX: c.centerX,
+          speedKmh: c.speedKmh,
+          braking: c.throttle < 0,
+          throttle: c.throttle,
+          doorsOpen: c.doorsOpen,
+        }));
+
         audioEngine.updateContinuous(
-          bestSpeedKmh,
-          bestThrottle,
-          bestS,
+          dominant.speedKmh,
+          dominant.throttle,
+          dominant.s,
           this.weather.rainIntensity,
-          bestSliding,
+          dominant.sliding,
           false,
-          bestPowered,
-          bestCurv,
-          bestSanding,
-          bestForceKn,
+          dominant.powered,
+          dominant.curv,
+          dominant.sanding,
+          dominant.forceKn,
           {
-            passengerCount: bestPax,
-            maxPassengers: bestMaxPax,
-            doorsOpen: bestDoorsOpen,
+            passengerCount: dominant.pax,
+            maxPassengers: dominant.maxPax,
+            doorsOpen: dominant.doorsOpen,
             insideSaloon: false,
             walkingOutside: true,
           },
-          bestRegen,
-          bestScale,
-          bestPan,
-          audioEnv
+          dominant.regen,
+          dominant.scale,
+          dominant.pan,
+          audioEnv,
+          extraTrams
         );
       }
     }
@@ -11873,6 +12027,13 @@ export class TramSimulationEngine {
       }
     }
     if (!nearestSt) return;
+    const platX = nearestSt.platformSide === 'RIGHT' ? 2.8 : -2.8;
+    const stationSource: SpeechSourceSpec = {
+      kind: 'STATION_PA',
+      worldS: nearestSt.s,
+      worldX: platX,
+      maxDistM: 75,
+    };
     const siel = this.getStationSielInfo(nearestSt.id);
     const disruptKey = `${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${siel.lineDisruptionMessage ?? ''}`;
     if (disruptKey !== this.lastStationVoiceDisruptKey) {
@@ -11882,17 +12043,19 @@ export class TramSimulationEngine {
           'Information voyageurs : en raison d’un incident sur la ligne, le trafic est actuellement interrompu.',
           true,
           false,
-          0.9
+          0.9,
+          stationSource
         );
       } else if (this.pccRegulation.mode === 'PROVISIONAL_TERMINUS' && this.pccRegulation.provisionalTerminusName) {
         audioEngine.speakAnnouncement(
           `Information voyageurs : les tramways ont exceptionnellement pour terminus ${this.pccRegulation.provisionalTerminusName}.`,
           true,
           false,
-          0.9
+          0.9,
+          stationSource
         );
       } else if (siel.lineDisruptionMessage && !this.lineDisruption?.isRecovery) {
-        audioEngine.speakAnnouncement(siel.lineDisruptionMessage, true, false, 0.9);
+        audioEngine.speakAnnouncement(siel.lineDisruptionMessage, true, false, 0.9, stationSource);
       }
     }
     const milestones = [14, 7, 4, 1];
@@ -11911,7 +12074,8 @@ export class TramSimulationEngine {
           : `Direction ${label}, prochain tramway dans ${minText}.`,
         true,
         false,
-        0.9
+        0.9,
+        stationSource
       );
     };
     if (this.isSingleTrack) {
@@ -19917,6 +20081,12 @@ export class TramSimulationEngine {
         }
         return this.cachedMetricsSnapshot;
       })(),
+      currentGradePerMille:
+        Math.round(
+          getSmoothGradePerMilleAt(this.segments, this.tram.s) *
+            (this.tram.activeCab === 'A' ? 1 : -1) *
+            10
+        ) / 10,
     };
   }
 
@@ -21431,6 +21601,7 @@ export class TramSimulationEngine {
       this.walk.s = cabPos.cabBS + (this.walk.ridingRelS ?? 22);
       this.walk.x = this.getTramCenterXAtWorldS(this.walk.s) + (this.walk.ridingRelX ?? 0);
     }
+    this.syncAudioStateNow(true);
     this.pushToast(`Rame téléportée à quai : ${st.name}.`, 'INFO');
   }
 
@@ -21449,6 +21620,7 @@ export class TramSimulationEngine {
     this.walk.y = 2.03;
     this.walk.yaw = 0;
     this.walk.pitch = 0;
+    this.syncAudioStateNow(true);
     this.pushToast(`Téléporté à pied sur le quai de ${st.name}.`, 'INFO');
   }
 
@@ -22716,6 +22888,7 @@ export class TramSimulationEngine {
             pitch: 0,
           };
         }
+        this.syncAudioStateNow(true);
         this.pushToast('Caméra / joueur téléporté dans votre rame.', 'INFO');
         return;
       }
@@ -22763,6 +22936,7 @@ export class TramSimulationEngine {
           pitch: 0,
         };
       }
+      this.syncAudioStateNow(true);
       this.pushToast(`Debug : caméra / joueur téléporté dans la rame ${tramId}.`, 'INFO');
     }
   }
