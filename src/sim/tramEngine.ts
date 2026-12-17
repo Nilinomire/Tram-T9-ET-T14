@@ -6,6 +6,7 @@ import {
   getOppositeTrackCenterOffsetForLine,
 } from './lineRegistry';
 import {
+  PROVISIONAL_CROSSOVER_STATION_IDS,
   buildRouteData,
   evaluateDiagonalTurnoutX,
   evaluateOriginDiagonalTurnoutX,
@@ -29,6 +30,7 @@ import {
   AnnouncementBanner,
   BackgroundIncidentKind,
   CabMotionState,
+  CrossoverSignalInfo,
   Direction,
   DoorOpenMode,
   DoorSide,
@@ -421,6 +423,8 @@ export class TramSimulationEngine {
   private collisionCooldownSec = 0;
   private interruptionZoneMinS: number | null = null;
   private interruptionZoneMaxS: number | null = null;
+  private interruptionUpstreamTpId: string | null = null;
+  private interruptionDownstreamTpId: string | null = null;
   private playerScheduleShiftSec = 0;
   private pnBellCooldown = 0;
 
@@ -843,6 +847,8 @@ export class TramSimulationEngine {
     this.collisionCooldownSec = 0;
     this.interruptionZoneMinS = null;
     this.interruptionZoneMaxS = null;
+    this.interruptionUpstreamTpId = null;
+    this.interruptionDownstreamTpId = null;
     this.playerScheduleShiftSec = 0;
     this.pnBellCooldown = 0;
     this.paceAssignedAtSec.clear();
@@ -1445,6 +1451,189 @@ export class TramSimulationEngine {
     return true;
   }
 
+  private getLocalBoundingCrossovers(centerS: number): {
+    upstreamTpSt: RouteStation | null;
+    downstreamTpSt: RouteStation | null;
+    minZone: number;
+    maxZone: number;
+  } {
+    const crossoverSet = new Set<string>(PROVISIONAL_CROSSOVER_STATION_IDS);
+    const crossoverPoints = this.stations
+      .filter((st, idx) => idx === 0 || idx === this.stations.length - 1 || crossoverSet.has(st.id))
+      .sort((a, b) => a.s - b.s);
+    const upCand = [...crossoverPoints].reverse().find((st) => st.s <= centerS - 95) ?? null;
+    const downCand = crossoverPoints.find((st) => st.s >= centerS + 95) ?? null;
+    const upstreamTpSt =
+      upCand && upCand.order > 1 && upCand.order < this.stations.length ? upCand : null;
+    const downstreamTpSt =
+      downCand && downCand.order > 1 && downCand.order < this.stations.length ? downCand : null;
+    const minZone = upstreamTpSt ? upstreamTpSt.s + 32 : -120;
+    const maxZone = downstreamTpSt ? downstreamTpSt.s - 62 : this.routeLengthM + 120;
+    return { upstreamTpSt, downstreamTpSt, minZone, maxZone };
+  }
+
+  private clearLocalInterruptionState() {
+    const hadLocalTp =
+      this.interruptionUpstreamTpId !== null || this.interruptionDownstreamTpId !== null;
+    const prevUpId = this.interruptionUpstreamTpId;
+    const prevDownId = this.interruptionDownstreamTpId;
+    this.interruptionZoneMinS = null;
+    this.interruptionZoneMaxS = null;
+    this.interruptionUpstreamTpId = null;
+    this.interruptionDownstreamTpId = null;
+    if (hadLocalTp) {
+      const fullFwd = this.getCanonicalForwardDest();
+      const fullRev = this.getCanonicalReverseDest();
+      const termS = this.getLineTerminusS();
+      for (const a of this.aheadTrams) {
+        if (prevUpId && a.shortTurnStationId === prevUpId) {
+          a.provisionalShortTurnS = null;
+          a.shortTurnStationId = null;
+          a.shortTurnStationName = null;
+          if ((a.turnaroundPhase ?? 'NONE') === 'NONE') {
+            a.turnoutTargetS = termS;
+            a.useDiagonalTurnout = false;
+            a.destinationLabel = a.retiringToOrlyDepot ? 'Orly · Rentrée Dépôt' : fullFwd;
+          }
+        }
+      }
+      for (const o of this.oppositeTrams) {
+        if (prevDownId && o.shortTurnStationId === prevDownId) {
+          o.provisionalShortTurnS = null;
+          o.shortTurnStationId = null;
+          o.shortTurnStationName = null;
+          if ((o.turnaroundPhase ?? 'NONE') === 'NONE') {
+            o.turnoutTargetS = 0;
+            o.useDiagonalTurnout = false;
+            o.destinationLabel = o.retiringToOrlyDepot ? 'Orly · Rentrée Dépôt' : fullRev;
+          }
+        }
+      }
+    }
+    this.sielCache.clear();
+  }
+
+  private maintainLocalParcelleTurnbacks() {
+    if (
+      this.isSingleTrack ||
+      this.pccRegulation.mode !== 'TRAFFIC_INTERRUPTED' ||
+      this.interruptionZoneMinS === null ||
+      this.interruptionZoneMaxS === null
+    ) {
+      return;
+    }
+    const minZone = this.interruptionZoneMinS;
+    const maxZone = this.interruptionZoneMaxS;
+    const upSt = this.interruptionUpstreamTpId
+      ? (this.stationById.get(this.interruptionUpstreamTpId) ?? null)
+      : null;
+    const downSt = this.interruptionDownstreamTpId
+      ? (this.stationById.get(this.interruptionDownstreamTpId) ?? null)
+      : null;
+    const fullFwd = this.getCanonicalForwardDest();
+    const fullRev = this.getCanonicalReverseDest();
+
+    for (const a of this.aheadTrams) {
+      if (a.retiringToOrlyDepot || (a.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
+      if (upSt && a.s < minZone) {
+        const upLabel = `Terminus prov. ${this.getCanonicalStationDest(upSt)}`;
+        if (a.shortTurnStationId !== upSt.id || a.provisionalShortTurnS !== upSt.s) {
+          a.provisionalShortTurnS = upSt.s;
+          a.shortTurnStationId = upSt.id;
+          a.shortTurnStationName = upSt.name;
+          a.turnoutTargetS = upSt.s;
+          a.destinationLabel = upLabel;
+        }
+        if (a.s >= upSt.s - 210 && a.s <= upSt.s + 5) {
+          a.useDiagonalTurnout = true;
+        }
+      } else if (a.s > maxZone && a.shortTurnStationId === this.interruptionUpstreamTpId) {
+        a.provisionalShortTurnS = null;
+        a.shortTurnStationId = null;
+        a.shortTurnStationName = null;
+        a.turnoutTargetS = this.getLineTerminusS();
+        a.useDiagonalTurnout = false;
+        a.destinationLabel = fullFwd;
+      }
+    }
+
+    for (const o of this.oppositeTrams) {
+      if (o.retiringToOrlyDepot || (o.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
+      if (downSt && o.s > maxZone) {
+        const downLabel = `Terminus prov. ${this.getCanonicalStationDest(downSt)}`;
+        if (o.shortTurnStationId !== downSt.id || o.provisionalShortTurnS !== downSt.s) {
+          o.provisionalShortTurnS = downSt.s;
+          o.shortTurnStationId = downSt.id;
+          o.shortTurnStationName = downSt.name;
+          o.turnoutTargetS = downSt.s;
+          o.destinationLabel = downLabel;
+        }
+        if (o.s <= downSt.s + 210 && o.s >= downSt.s - 5) {
+          o.useDiagonalTurnout = true;
+        }
+      } else if (o.s < minZone && o.shortTurnStationId === this.interruptionDownstreamTpId) {
+        o.provisionalShortTurnS = null;
+        o.shortTurnStationId = null;
+        o.shortTurnStationName = null;
+        o.turnoutTargetS = 0;
+        o.useDiagonalTurnout = false;
+        o.destinationLabel = fullRev;
+      }
+    }
+  }
+
+  private triggerLocalParcelleInterruption(
+    reasonTitle: string,
+    centerS: number,
+    durSec: number,
+    barrierLabel?: string,
+    logSummary?: string
+  ) {
+    const { upstreamTpSt, downstreamTpSt, minZone, maxZone } =
+      this.getLocalBoundingCrossovers(centerS);
+    this.interruptionZoneMinS = minZone;
+    this.interruptionZoneMaxS = maxZone;
+    this.interruptionUpstreamTpId = upstreamTpSt?.id ?? null;
+    this.interruptionDownstreamTpId = downstreamTpSt?.id ?? null;
+    this.interruptionResumeSimSec = this.telemetry.simTimeSec + durSec;
+    const resumeClock = this.formatClockHhMm(this.interruptionResumeSimSec);
+
+    const tpBoundsDesc = [
+      upstreamTpSt ? `${upstreamTpSt.name} (Voie 1→2)` : null,
+      downstreamTpSt ? `${downstreamTpSt.name} (Voie 2→1)` : null,
+    ]
+      .filter(Boolean)
+      .join(' et ');
+
+    this.pccRegulation = {
+      ...this.pccRegulation,
+      mode: 'TRAFFIC_INTERRUPTED',
+      reason: reasonTitle,
+      interruptionRemainingSec: durSec,
+      interruptionHoldSignalId: null,
+      interruptionElements: barrierLabel
+        ? [
+            {
+              id: `local-bar-${this.bannerSeq++}`,
+              s: centerS + 14,
+              kind: 'POLICE_BARRIER',
+              label: barrierLabel,
+            },
+          ]
+        : [],
+      disruptionAnnouncedCount: this.pccRegulation.disruptionAnnouncedCount + 1,
+    };
+
+    this.maintainLocalParcelleTurnbacks();
+    this.sielCache.clear();
+    this.logPccDecision(
+      'MANUAL',
+      `Interruption locale · ${reasonTitle}`,
+      logSummary ??
+        `Parcelle fermée (${Math.round(minZone)}m–${Math.round(maxZone)}m) jusqu'à ${resumeClock}. Service maintenu de part et d'autre via retournement en diagonale${tpBoundsDesc ? ` à ${tpBoundsDesc}` : ''}.`
+    );
+  }
+
   private isTrack1StationPlatformOccupied(st: RouteStation, excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
     if (
@@ -1758,7 +1947,121 @@ export class TramSimulationEngine {
       this.stations[this.stations.length - 1];
 
     // Déploiement visuel des intervenants et résolution concrète de l'obstacle selon le choix
-    if (inc.kind === 'ENCOMBREMENT_VOIE') {
+    if (opt.id === 'interrompre-parcelle') {
+      const durSec = 900 + Math.random() * 300;
+      const centerS = this.tram.s;
+      const sectorLabel = atPlat?.name ?? nextUpcomingSt?.name ?? `Ligne ${this.lineId}`;
+      const side = this.activeIncidentDoorTarget?.side ?? 'RIGHT';
+      if (inc.kind === 'COLIS_SUSPECT') {
+        this.triggerLocalParcelleInterruption(
+          `Bagage oublié · Parcelle ${sectorLabel}`,
+          centerS,
+          durSec,
+          `Périmètre bagage oublié (${sectorLabel})`
+        );
+        this.visibleIncidents.push({
+          id: `resp-pol-${this.bannerSeq++}`,
+          incidentKind: 'COLIS_SUSPECT',
+          kind: 'POLICE_INTERVENTION',
+          s: centerS - 8,
+          lateralX: side === 'LEFT' ? -5.8 : 3.2,
+          label: `Déminage & Police (${sectorLabel})`,
+          phase: 'RESPONDER_ARRIVING',
+          remainingSec: Math.min(180, durSec),
+          totalSec: Math.min(180, durSec),
+          side,
+        });
+        if (atPlat && this.tram.doorState === 'CLOSED' && !this.tram.doorsLocked) {
+          this.toggleDoors(
+            this.getPlatformSideForActiveCab(atPlat),
+            this.sandbox.aiPlayerTramAutopilot
+          );
+        }
+      } else if (inc.kind === 'MALAISE_VOYAGEUR') {
+        this.triggerLocalParcelleInterruption(
+          `Malaise voyageur · Parcelle ${sectorLabel}`,
+          centerS,
+          durSec,
+          `Secours SAMU (${sectorLabel})`
+        );
+        if (atPlat) {
+          this.visibleIncidents.push({
+            id: `resp-samu-${this.bannerSeq++}`,
+            incidentKind: 'MALAISE_VOYAGEUR',
+            kind: 'SAMU_AMBULANCE',
+            s: atPlat.s - 22,
+            lateralX: side === 'LEFT' ? -9.6 : 6.9,
+            label: 'SAMU · Secours d’urgence',
+            phase: 'RESPONDER_ARRIVING',
+            remainingSec: Math.min(150, durSec),
+            totalSec: Math.min(150, durSec),
+            side,
+          });
+          if (this.tram.doorState === 'CLOSED' && !this.tram.doorsLocked) {
+            this.toggleDoors(
+              this.getPlatformSideForActiveCab(atPlat),
+              this.sandbox.aiPlayerTramAutopilot
+            );
+          }
+        }
+      } else if (inc.kind === 'DEFAUT_PORTE') {
+        this.tram.doorManualFixNeeded = false;
+        this.tram.doorManualPhase = 'NONE';
+        this.blockedAutoClearTimer = 8;
+        this.triggerLocalParcelleInterruption(
+          `Défaut porte en ligne · Parcelle ${sectorLabel}`,
+          centerS,
+          durSec,
+          `Intervention maintenance (${sectorLabel})`
+        );
+      } else {
+        this.triggerLocalParcelleInterruption(
+          `${inc.title} · Parcelle ${sectorLabel}`,
+          centerS,
+          durSec,
+          `Zone sécurisée (${sectorLabel})`
+        );
+        if (inc.kind === 'SIGNAL_DEFAILLANT') {
+          const targetIx =
+            (this.activeIncidentTargetIxId
+              ? this.intersections.find((ix) => ix.id === this.activeIncidentTargetIxId)
+              : undefined) ??
+            this.intersections.find((ix) => (ix.faultTimer ?? 0) > 0);
+          if (targetIx) {
+            targetIx.faultTimer = Math.min(targetIx.faultTimer ?? 60, 60);
+          }
+        } else if (inc.kind === 'ENCOMBREMENT_VOIE') {
+          const vehScene = this.visibleIncidents.find(
+            (v) => v.incidentKind === 'ENCOMBREMENT_VOIE' && v.kind === 'BLOCKING_VEHICLE'
+          );
+          if (vehScene) {
+            vehScene.phase = 'CLEARING';
+            vehScene.remainingSec = 24;
+            vehScene.totalSec = 24;
+          }
+        }
+      }
+      if (!fromAutopilot) {
+        const upName = this.interruptionUpstreamTpId
+          ? this.stationById.get(this.interruptionUpstreamTpId)?.name
+          : null;
+        const downName = this.interruptionDownstreamTpId
+          ? this.stationById.get(this.interruptionDownstreamTpId)?.name
+          : null;
+        const boundsMsg =
+          upName && downName
+            ? ` Le trafic reste assuré de part et d’autre via les terminus provisoires de ${upName} et ${downName}.`
+            : upName
+              ? ` Le service reste assuré jusqu’à ${upName}.`
+              : downName
+                ? ` Le service reste assuré depuis ${downName}.`
+                : '';
+        this.triggerAnnouncement(
+          `Mesdames et messieurs, en raison d’un incident sur notre rame, le trafic est momentanément interrompu sur cette section.${boundsMsg}`,
+          'ALERT'
+        );
+      }
+    } else if (inc.kind === 'ENCOMBREMENT_VOIE') {
       const vehScene = this.visibleIncidents.find(
         (v) => v.incidentKind === 'ENCOMBREMENT_VOIE' && v.kind === 'BLOCKING_VEHICLE'
       );
@@ -1795,58 +2098,7 @@ export class TramSimulationEngine {
         (v) => v.incidentKind === 'COLIS_SUSPECT' && v.kind === 'SUSPECT_BAG'
       );
       const side = this.activeIncidentDoorTarget?.side ?? 'RIGHT';
-      if (opt.id === 'interrompre-parcelle') {
-        const durSec = 900 + Math.random() * 300;
-        const centerS = this.tram.s;
-        const prevSt = [...this.stations].reverse().find((st) => st.s <= centerS - 20);
-        const nextStBound = this.stations.find((st) => st.s >= centerS + 20);
-        const minZone = prevSt ? Math.min(prevSt.s - 70, centerS - 420) : centerS - 450;
-        const maxZone = nextStBound ? Math.max(nextStBound.s + 70, centerS + 420) : centerS + 450;
-        this.interruptionZoneMinS = Math.max(-120, minZone);
-        this.interruptionZoneMaxS = Math.min(this.routeLengthM + 120, maxZone);
-        this.interruptionResumeSimSec = this.telemetry.simTimeSec + durSec;
-        const resumeClock = this.formatClockHhMm(this.interruptionResumeSimSec);
-        const sectorLabel = atPlat?.name ?? nextUpcomingSt?.name ?? `Ligne ${this.lineId}`;
-        this.pccRegulation = {
-          ...this.pccRegulation,
-          mode: 'TRAFFIC_INTERRUPTED',
-          reason: `Colis suspect · Périmètre ${sectorLabel}`,
-          interruptionRemainingSec: durSec,
-          interruptionHoldSignalId: null,
-          interruptionElements: [
-            {
-              id: `colis-bar-${this.bannerSeq++}`,
-              s: centerS + 14,
-              kind: 'POLICE_BARRIER',
-              label: `Périmètre colis suspect (${sectorLabel})`,
-            },
-          ],
-          disruptionAnnouncedCount: this.pccRegulation.disruptionAnnouncedCount + 1,
-        };
-        this.visibleIncidents.push({
-          id: `resp-pol-${this.bannerSeq++}`,
-          incidentKind: 'COLIS_SUSPECT',
-          kind: 'POLICE_INTERVENTION',
-          s: centerS - 8,
-          lateralX: side === 'LEFT' ? -5.8 : 3.2,
-          label: `Déminage & Police (${sectorLabel})`,
-          phase: 'RESPONDER_ARRIVING',
-          remainingSec: Math.min(180, durSec),
-          totalSec: Math.min(180, durSec),
-          side,
-        });
-        if (atPlat && this.tram.doorState === 'CLOSED' && !this.tram.doorsLocked) {
-          this.toggleDoors(
-            this.getPlatformSideForActiveCab(atPlat),
-            this.sandbox.aiPlayerTramAutopilot
-          );
-        }
-        this.logPccDecision(
-          'MANUAL',
-          `Interruption locale · ${sectorLabel}`,
-          `Périmètre colis suspect activé uniquement autour de votre rame (${Math.round(this.interruptionZoneMinS)}m–${Math.round(this.interruptionZoneMaxS)}m) jusqu'à ${resumeClock}. Le reste de la ligne continue de circuler.`
-        );
-      } else if (opt.id === 'evacuer-quai' || opt.id === 'controle-cameras') {
+      if (opt.id === 'evacuer-quai' || opt.id === 'controle-cameras') {
         if (isStoppedAtStation && atPlat) {
           const dur = Math.max(8, opt.holdSec);
           if (bagScene) {
@@ -2098,7 +2350,9 @@ export class TramSimulationEngine {
     }
 
     if (!fromAutopilot) {
-      if (inc.kind === 'COLIS_SUSPECT' && opt.id === 'terminus-provisoire') {
+      if (opt.id === 'interrompre-parcelle') {
+        // Annonce déjà déclenchée dans le bloc interruption locale ci-dessus
+      } else if (inc.kind === 'COLIS_SUSPECT' && opt.id === 'terminus-provisoire') {
         const provName = this.pccRegulation.provisionalTerminusName ?? 'ce terminus';
         this.triggerAnnouncement(
           `Mesdames et messieurs, ce tramway a pour terminus provisoire ${provName} en raison d’un bagage oublié signalé à bord. La desserte continue normalement jusqu’à ${provName}, où tous les voyageurs sont invités à descendre.`,
@@ -2380,6 +2634,16 @@ export class TramSimulationEngine {
                 'Un secouriste prend le relais dès l’arrêt complet en station.',
             },
             {
+              id: 'interrompre-parcelle',
+              label: 'Interrompre la parcelle & limiter aux terminus provisoires',
+              summary: 'Ferme votre section avec retournement en diagonale des autres rames de part et d’autre.',
+              delayImpactLabel: 'Coupure locale',
+              delayImpactSec: 900,
+              holdSec: 0,
+              comfortDelta: 2,
+              outcomeText: 'Section fermée pour prise en charge médicale ; trafic maintenu de part et d’autre.',
+            },
+            {
               id: 'continuer',
               label: 'Maintenir la marche normale jusqu’au terminus',
               summary: 'Préserve l’horaire immédiat mais dégrade fortement le confort.',
@@ -2443,6 +2707,16 @@ export class TramSimulationEngine {
               comfortDelta: 2,
               outcomeText:
                 'Équipe signalisation sur place : armoire SLT réinitialisée.',
+            },
+            {
+              id: 'interrompre-parcelle',
+              label: 'Interrompre la parcelle & limiter aux terminus provisoires',
+              summary: 'Ferme votre section en sécurité avec retournement en diagonale aux terminus provisoires voisins.',
+              delayImpactLabel: 'Coupure locale',
+              delayImpactSec: 900,
+              holdSec: 0,
+              comfortDelta: 1,
+              outcomeText: 'Parcelle fermée au trafic ; exploitation maintenue sur les portions ouvertes.',
             },
             {
               id: 'marche-prudente',
@@ -2514,6 +2788,16 @@ export class TramSimulationEngine {
                 'Agent d’intervention sur porte n°4 : vantail isolé en sécurité.',
             },
             {
+              id: 'interrompre-parcelle',
+              label: 'Interrompre la parcelle & maintenir le reste de la ligne',
+              summary: 'Immobilise la section et retourne les autres rames en diagonale aux terminus provisoires.',
+              delayImpactLabel: 'Coupure locale',
+              delayImpactSec: 900,
+              holdSec: 0,
+              comfortDelta: 1,
+              outcomeText: 'Section coupée pour dépannage rame ; reste de la ligne exploité en terminus provisoires.',
+            },
+            {
               id: 'rearmement',
               label: 'Réarmement boucle de sécurité depuis cabine',
               summary: 'Réinitialisation rapide depuis la cabine sous contrôle (15s réel).',
@@ -2564,6 +2848,16 @@ export class TramSimulationEngine {
               comfortDelta: 2,
               outcomeText:
                 'Police municipale sur place : utilitaire dégagé hors du carrefour.',
+            },
+            {
+              id: 'interrompre-parcelle',
+              label: 'Interrompre cette parcelle & limiter aux terminus provisoires',
+              summary: 'Ferme votre section et retourne les autres trams en diagonale de part et d’autre.',
+              delayImpactLabel: 'Coupure locale',
+              delayImpactSec: 900,
+              holdSec: 0,
+              comfortDelta: 1,
+              outcomeText: 'Section coupée pendant le dégagement ; trafic maintenu sur les tronçons ouverts.',
             },
             {
               id: 'marche-vue-gong',
@@ -10554,6 +10848,7 @@ export class TramSimulationEngine {
   }
 
   public isTrack1OriginDepartureClear(excludeTramId?: string): boolean {
+    if (this.isCrossoverDiagonalBusy(0, excludeTramId)) return false;
     const cabPos = this.getCabWorldPositions();
     if (
       excludeTramId !== 'PLAYER' &&
@@ -10875,11 +11170,109 @@ export class TramSimulationEngine {
     );
   }
 
+  public isCrossoverDiagonalBusy(sCenter: number, excludeTramId?: string): boolean {
+    const cabPos = this.getCabWorldPositions();
+    if (excludeTramId !== 'PLAYER') {
+      const playerMinS = Math.min(cabPos.cabAS, cabPos.cabBS);
+      const playerMaxS = Math.max(cabPos.cabAS, cabPos.cabBS);
+      const inDiagS = playerMaxS >= sCenter - 82 && playerMinS <= sCenter + 60;
+      const inDiagX =
+        (cabPos.cabAX < -0.25 && cabPos.cabAX > -3.35) ||
+        (cabPos.cabBX < -0.25 && cabPos.cabBX > -3.35);
+      if (inDiagS && (inDiagX || this.tram.terminusPhase === 'SHUNT_TO_DEPARTURE')) {
+        return true;
+      }
+      if (
+        this.tram.activeCab === 'A' &&
+        this.terminusSwitch?.aspect === 'ORANGE_DIAGONAL' &&
+        Math.abs(this.terminusSwitch.switchEndS - sCenter) < 12 &&
+        this.tram.s >= sCenter - 96 &&
+        this.tram.s <= sCenter + 5
+      ) {
+        return true;
+      }
+      if (
+        this.tram.activeCab === 'B' &&
+        this.originSwitch?.aspect === 'ORANGE_DIAGONAL' &&
+        Math.abs(this.originSwitch.switchEndS - sCenter) < 12 &&
+        this.tram.s <= sCenter + 76 &&
+        this.tram.s >= sCenter - 45
+      ) {
+        return true;
+      }
+    }
+    if (
+      this.aheadTrams.some((a) => {
+        if (a.id === excludeTramId || !a.useDiagonalTurnout) return false;
+        const targetS = a.turnoutTargetS ?? this.getLineTerminusS();
+        return (
+          Math.abs(targetS - sCenter) < 12 &&
+          a.s >= sCenter - 96 &&
+          a.s - TRAM_LENGTH_M <= sCenter + 15
+        );
+      })
+    ) {
+      return true;
+    }
+    if (
+      this.oppositeTrams.some((o) => {
+        if (o.id === excludeTramId || !o.useDiagonalTurnout) return false;
+        const targetS = o.provisionalShortTurnS ?? o.turnoutTargetS ?? 0;
+        return (
+          Math.abs(targetS - sCenter) < 12 &&
+          o.s <= sCenter + 76 &&
+          o.s + TRAM_LENGTH_M >= sCenter - 45
+        );
+      })
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   public isTrack1ProvisionalTurnClear(tpS: number, excludeTramId?: string): boolean {
+    if (this.isTrafficInterruptedAt(tpS - 45)) return false;
+    if (this.isCrossoverDiagonalBusy(tpS, excludeTramId)) return false;
+    const cabPos = this.getCabWorldPositions();
+    if (
+      excludeTramId !== 'PLAYER' &&
+      (Math.abs(cabPos.cabAX) < 1.8 ||
+        Math.abs(cabPos.cabBX) < 1.8 ||
+        this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM') &&
+      Math.max(cabPos.cabAS, cabPos.cabBS) >= tpS - 62 &&
+      Math.min(cabPos.cabAS, cabPos.cabBS) <= tpS + 25
+    ) {
+      return false;
+    }
+    if (
+      this.aheadTrams.some(
+        (a) =>
+          a.id !== excludeTramId &&
+          Math.abs(this.getAheadTramCenterX(a, a.s)) < 1.8 &&
+          a.s >= tpS - 62 &&
+          a.s - TRAM_LENGTH_M <= tpS + 25
+      )
+    ) {
+      return false;
+    }
+    if (
+      this.oppositeTrams.some(
+        (o) =>
+          o.id !== excludeTramId &&
+          (o.turnaroundPhase === 'AT_DEPARTURE_PLATFORM' ||
+            o.useDiagonalTurnout ||
+            Math.abs(o.lateralX ?? -3.6) < 1.8) &&
+          o.s >= tpS - 62 &&
+          o.s <= tpS + 25
+      )
+    ) {
+      return false;
+    }
     return true;
   }
 
   public isTrack2TerminusDepartureClear(termS: number, excludeTramId?: string): boolean {
+    if (this.isCrossoverDiagonalBusy(termS, excludeTramId)) return false;
     const cabPos = this.getCabWorldPositions();
     if (
       excludeTramId !== 'PLAYER' &&
@@ -10923,6 +11316,97 @@ export class TramSimulationEngine {
       return false;
     }
     return true;
+  }
+
+  public getCrossoverSignals(): CrossoverSignalInfo[] {
+    if (this.isSingleTrack) return [];
+    const crossoverSet = new Set<string>(PROVISIONAL_CROSSOVER_STATION_IDS);
+    const termS = this.getLineTerminusS();
+    const list: CrossoverSignalInfo[] = [];
+
+    for (const st of this.stations) {
+      if (!crossoverSet.has(st.id)) continue;
+      const vo1SignalS = st.s - 96;
+      const vo2SignalS = st.s + 76;
+
+      let vo1ActiveId: string | undefined;
+      if (
+        this.tram.activeCab === 'A' &&
+        this.terminusSwitch &&
+        Math.abs(this.terminusSwitch.switchEndS - st.s) < 12 &&
+        this.terminusSwitch.aspect === 'ORANGE_DIAGONAL' &&
+        this.tram.s >= st.s - 220 &&
+        this.tram.s <= st.s + 5
+      ) {
+        vo1ActiveId = 'PLAYER';
+      } else {
+        const aDiag = this.aheadTrams.find(
+          (a) =>
+            a.useDiagonalTurnout &&
+            Math.abs((a.turnoutTargetS ?? termS) - st.s) < 12 &&
+            a.s >= st.s - 220 &&
+            a.s <= st.s + 5
+        );
+        if (aDiag) vo1ActiveId = aDiag.id;
+      }
+
+      let vo2ActiveId: string | undefined;
+      if (
+        this.tram.activeCab === 'B' &&
+        this.originSwitch &&
+        Math.abs(this.originSwitch.switchEndS - st.s) < 12 &&
+        this.originSwitch.aspect === 'ORANGE_DIAGONAL' &&
+        this.tram.s <= st.s + 220 &&
+        this.tram.s >= st.s - 45
+      ) {
+        vo2ActiveId = 'PLAYER';
+      } else {
+        const oDiag = this.oppositeTrams.find(
+          (o) =>
+            o.useDiagonalTurnout &&
+            Math.abs((o.provisionalShortTurnS ?? o.turnoutTargetS ?? 0) - st.s) < 12 &&
+            o.s <= st.s + 220 &&
+            o.s >= st.s - 45
+        );
+        if (oDiag) vo2ActiveId = oDiag.id;
+      }
+
+      const vo1DiagActive = vo1ActiveId !== undefined;
+      const vo2DiagActive = vo2ActiveId !== undefined;
+
+      const vo1Blocked =
+        (this.isTrafficInterruptedAt(st.s - 45) &&
+          this.interruptionUpstreamTpId !== st.id) ||
+        (vo1DiagActive && !this.isTrack2TerminusDepartureClear(st.s, vo1ActiveId));
+      const vo2Blocked =
+        (this.isTrafficInterruptedAt(st.s - 45) &&
+          this.interruptionDownstreamTpId !== st.id) ||
+        (vo2DiagActive && !this.isTrack1ProvisionalTurnClear(st.s, vo2ActiveId));
+
+      const vo1Aspect: TerminusSwitchAspect = vo1Blocked
+        ? 'RED_HORIZONTAL'
+        : vo1DiagActive
+          ? 'ORANGE_DIAGONAL'
+          : 'GREEN_VERTICAL';
+      const vo2Aspect: TerminusSwitchAspect = vo2Blocked
+        ? 'RED_HORIZONTAL'
+        : vo2DiagActive
+          ? 'ORANGE_DIAGONAL'
+          : 'GREEN_VERTICAL';
+
+      list.push({
+        stationId: st.id,
+        stationName: st.name,
+        s: st.s,
+        vo1Aspect,
+        vo2Aspect,
+        vo1DiagActive,
+        vo2DiagActive,
+        vo1SignalS,
+        vo2SignalS,
+      });
+    }
+    return list;
   }
 
   private isTerminusTiroirClear(termS: number, excludeTramId?: string): boolean {
@@ -12808,7 +13292,11 @@ export class TramSimulationEngine {
         isTrafficSuspendedGlobal &&
         this.interruptionZoneMaxS !== null &&
         opp.s > this.interruptionZoneMaxS &&
-        opp.s <= this.interruptionZoneMaxS + 75;
+        opp.s <= this.interruptionZoneMaxS + 75 &&
+        !(
+          this.interruptionDownstreamTpId !== null &&
+          opp.shortTurnStationId === this.interruptionDownstreamTpId
+        );
       const interruptionStaging = isTrafficSuspendedHere || approachingLocalStop;
       if (interruptionStaging && (opp.turnaroundPhase ?? 'NONE') !== 'NONE') {
         opp.braking = opp.speedMs > 0.2;
@@ -13022,11 +13510,11 @@ export class TramSimulationEngine {
       if (
         opp.provisionalShortTurnS != null &&
         opp.provisionalShortTurnS > 0 &&
-        opp.s > opp.provisionalShortTurnS + 58 &&
-        opp.s - (opp.provisionalShortTurnS + 58) < oppLookaheadM
+        opp.s > opp.provisionalShortTurnS + 78 &&
+        opp.s - (opp.provisionalShortTurnS + 78) < oppLookaheadM
       ) {
         if (!this.isTrack1ProvisionalTurnClear(opp.provisionalShortTurnS, opp.id)) {
-          const cand = Math.min(opp.s, opp.provisionalShortTurnS + 58);
+          const cand = Math.min(opp.s, opp.provisionalShortTurnS + 78);
           if (redIxStopS === null || cand > redIxStopS) {
             redIxStopS = cand;
             blockingIx = null;
@@ -13804,6 +14292,9 @@ export class TramSimulationEngine {
 
     // Gestion d'une interruption temporaire de trafic en cours
     if (this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED') {
+      if (this.interruptionZoneMinS !== null && this.interruptionZoneMaxS !== null) {
+        this.maintainLocalParcelleTurnbacks();
+      }
       this.pccRegulation.interruptionRemainingSec = Math.max(
         0,
         this.pccRegulation.interruptionRemainingSec - dt
@@ -13816,8 +14307,7 @@ export class TramSimulationEngine {
         this.pccRegulation.reason = null;
         this.pccRegulation.interruptionHoldSignalId = null;
         this.pccRegulation.interruptionElements = [];
-        this.interruptionZoneMinS = null;
-        this.interruptionZoneMaxS = null;
+        this.clearLocalInterruptionState();
         this.interruptionResumeSimSec = null;
         this.tram.damaged = false;
         this.tram.damagedWorldEnd = undefined;
@@ -16278,7 +16768,11 @@ export class TramSimulationEngine {
         isTrafficSuspendedGlobal &&
         this.interruptionZoneMinS !== null &&
         ahead.s < this.interruptionZoneMinS &&
-        ahead.s >= this.interruptionZoneMinS - 75;
+        ahead.s >= this.interruptionZoneMinS - 75 &&
+        !(
+          this.interruptionUpstreamTpId !== null &&
+          ahead.shortTurnStationId === this.interruptionUpstreamTpId
+        );
       const interruptionStaging = isTrafficSuspendedHere || approachingLocalStop;
       if (interruptionStaging && (ahead.turnaroundPhase ?? 'NONE') !== 'NONE') {
         ahead.braking = ahead.speedMs > 0.2;
@@ -17820,7 +18314,7 @@ export class TramSimulationEngine {
                 ix.sacBlinkPhase = 0;
               } else {
                 ix.phase = 'ROAD_AMBER';
-                ix.phaseTimer = 1.5;
+                ix.phaseTimer = ix.isRoundabout ? 2.1 : 1.5;
               }
             } else if (ix.phaseTimer <= 0) {
               ix.phaseTimer = 14;
@@ -17835,7 +18329,7 @@ export class TramSimulationEngine {
             ix.sacExclamationActive = false;
             if (ix.phaseTimer <= 0) {
               ix.phase = 'ALL_RED_CLEARANCE';
-              ix.phaseTimer = 2.25;
+              ix.phaseTimer = ix.isRoundabout ? 3.0 : 2.25;
               ix.sacBlinkPhase = 0;
             }
             break;
@@ -17971,7 +18465,9 @@ export class TramSimulationEngine {
                 this.sandbox.timeScale >= 12
                   ? 1.2
                   : (ix.kind === 'INTERSECTION'
-                      ? 8.5 + Math.random() * 2.5
+                      ? ix.isRoundabout
+                        ? 12.0 + Math.random() * 3.0
+                        : 8.5 + Math.random() * 2.5
                       : ix.kind === 'PEDESTRIAN'
                         ? 5.0 + Math.random() * 1.5
                         : 2.6 + Math.random() * 1.2) * roadGreenMult;
@@ -18184,10 +18680,12 @@ export class TramSimulationEngine {
       : ix.phase === 'ROAD_AMBER';
 
     if (ix.isRoundabout) {
-      const ringR = (ix.roundaboutRadiusM ?? 16) * 0.76;
+      const rbRadius = ix.roundaboutRadiusM ?? 23;
+      const ringR = rbRadius * 0.75;
+      const cx = -1.8;
       const twoPi = Math.PI * 2;
       const tramLenVeh = this.getTramLengthM();
-      const halfSpanS = ringR + 4.5;
+      const halfSpanS = ringR + 5.0;
 
       let tramNearRing = false;
       const pd = this.tram.activeCab === 'A' ? ix.s - this.tram.s : this.tram.s - ix.s;
@@ -18217,24 +18715,31 @@ export class TramSimulationEngine {
       }
 
       ix.spawnCooldown -= dt;
-      if (ix.spawnCooldown <= 0 && ix.vehicles.length < 6) {
-        ix.spawnCooldown = 2.0 + Math.random() * 2.2;
-        const spawnAng = Math.random() > 0.5 ? 0.08 : Math.PI + 0.08;
-        const blocked = ix.vehicles.some((v) => {
-          const a = v.roundaboutAngleRad ?? 0;
-          const d = Math.abs(((a - spawnAng + Math.PI * 3) % twoPi) - Math.PI);
-          return d * ringR < 10.5;
-        });
-        if (!blocked) {
+      if (ix.spawnCooldown <= 0 && ix.vehicles.length < 9) {
+        ix.spawnCooldown = 1.6 + Math.random() * 1.9;
+        const armSide: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
+        const spawnX = cx + armSide * (rbRadius + 30);
+        const entryAng = armSide === 1 ? 0.16 : Math.PI + 0.16;
+        const armBlocked = ix.vehicles.some(
+          (v) =>
+            v.roundaboutPhase === 'APPROACH' &&
+            v.roundaboutArmSide === armSide &&
+            Math.abs(v.lateralPos - spawnX) < 11
+        );
+        if (!armBlocked) {
           const types: RoadVehicle['type'][] = ['SEDAN', 'SEDAN', 'SUV', 'VAN', 'BUS'];
           const type = types[Math.floor(Math.random() * types.length)];
           ix.vehicles.push({
             id: `veh-rb-${this.vehicleSeq++}`,
-            lane: Math.sin(spawnAng) >= 0 ? 1 : 0,
-            lateralPos: -1.8 + Math.cos(spawnAng) * ringR,
-            roundaboutAngleRad: spawnAng,
-            speedMs: 6.2,
-            maxSpeedMs: type === 'BUS' ? 7.6 : 9.2,
+            lane: armSide === 1 ? 1 : 0,
+            lateralPos: spawnX,
+            roundaboutPhase: 'APPROACH',
+            roundaboutArmSide: armSide,
+            roundaboutArmS: armSide * 3.1,
+            roundaboutRingDistM: 0,
+            roundaboutAngleRad: entryAng,
+            speedMs: 8.5,
+            maxSpeedMs: type === 'BUS' ? 8.0 : 9.8,
             lengthM: type === 'BUS' ? 9.0 : type === 'VAN' ? 5.0 : 4.2,
             color: CAR_COLORS[this.vehicleSeq % CAR_COLORS.length],
             type,
@@ -18244,18 +18749,100 @@ export class TramSimulationEngine {
         }
       }
 
-      for (let i = 0; i < ix.vehicles.length; i++) {
+      for (let i = ix.vehicles.length - 1; i >= 0; i--) {
         const veh = ix.vehicles[i];
+        const phase = veh.roundaboutPhase ?? 'RING';
+
+        if (phase === 'APPROACH') {
+          const armSide: 1 | -1 = veh.roundaboutArmSide ?? (veh.lateralPos >= cx ? 1 : -1);
+          const armDir = -armSide;
+          const entryX = cx + armSide * (ringR + 1.5);
+          const distToRing = (veh.lateralPos - entryX) * armSide;
+          let shouldStop = false;
+
+          // Respect des distances sur le bras d'entrée
+          for (let j = 0; j < ix.vehicles.length; j++) {
+            if (i === j) continue;
+            const other = ix.vehicles[j];
+            if (other.roundaboutPhase === 'APPROACH' && other.roundaboutArmSide === armSide) {
+              const gap = (veh.lateralPos - other.lateralPos) * armSide - (other.lengthM + veh.lengthM) * 0.5;
+              if (gap > 0 && gap < 5.5) {
+                shouldStop = true;
+                break;
+              }
+            }
+          }
+
+          // Cédez-le-passage à l'anneau avant d'entrer sur le giratoire
+          if (!shouldStop && distToRing <= 7.5) {
+            const entryAng = armSide === 1 ? 0.16 : Math.PI + 0.16;
+            const ringConflict = ix.vehicles.some((other, j) => {
+              if (j === i || (other.roundaboutPhase ?? 'RING') !== 'RING') return false;
+              const oAng = (((other.roundaboutAngleRad ?? 0) % twoPi) + twoPi) % twoPi;
+              const dBehind = (entryAng - oAng + twoPi) % twoPi;
+              return dBehind < 0.72 || dBehind > twoPi - 0.35;
+            });
+            if (ringConflict) shouldStop = true;
+          }
+
+          if (shouldStop) {
+            veh.braking = true;
+            veh.speedMs = Math.max(0, veh.speedMs - 8.2 * dt);
+          } else {
+            veh.braking = false;
+            veh.speedMs = Math.min(veh.maxSpeedMs, veh.speedMs + 3.6 * dt);
+          }
+
+          veh.lateralPos += armDir * veh.speedMs * dt;
+          if ((armSide === 1 && veh.lateralPos <= cx + ringR) || (armSide === -1 && veh.lateralPos >= cx - ringR)) {
+            const entryAng = armSide === 1 ? 0.16 : Math.PI + 0.16;
+            veh.roundaboutPhase = 'RING';
+            veh.roundaboutAngleRad = entryAng;
+            veh.roundaboutRingDistM = 0;
+            veh.lateralPos = cx + Math.cos(entryAng) * ringR;
+            veh.lane = Math.sin(entryAng) >= 0 ? 1 : 0;
+          }
+          continue;
+        }
+
+        if (phase === 'EXIT') {
+          const armSide: 1 | -1 = veh.roundaboutArmSide ?? (veh.lateralPos >= cx ? 1 : -1);
+          let shouldStop = false;
+          for (let j = 0; j < ix.vehicles.length; j++) {
+            if (i === j) continue;
+            const other = ix.vehicles[j];
+            if (other.roundaboutPhase === 'EXIT' && other.roundaboutArmSide === armSide) {
+              const gap = (other.lateralPos - veh.lateralPos) * armSide - (other.lengthM + veh.lengthM) * 0.5;
+              if (gap > 0 && gap < 5.5) {
+                shouldStop = true;
+                break;
+              }
+            }
+          }
+          if (shouldStop) {
+            veh.braking = true;
+            veh.speedMs = Math.max(0, veh.speedMs - 8.0 * dt);
+          } else {
+            veh.braking = false;
+            veh.speedMs = Math.min(veh.maxSpeedMs, veh.speedMs + 4.2 * dt);
+          }
+          veh.lateralPos += armSide * veh.speedMs * dt;
+          if (Math.abs(veh.lateralPos - cx) > rbRadius + 34) {
+            ix.vehicles.splice(i, 1);
+          }
+          continue;
+        }
+
+        // Phase 'RING' : circulation giratoire anti-horaire autour de l'îlot central
         let ang = veh.roundaboutAngleRad ?? (veh.lane === 0 ? 3.5 : 0.4);
         ang = ((ang % twoPi) + twoPi) % twoPi;
 
-        const xPos = -1.8 + Math.cos(ang) * ringR;
+        const xPos = cx + Math.cos(ang) * ringR;
         const sinA = Math.sin(ang);
         const insideRailsBox = xPos > -5.5 && xPos < 1.9 && Math.abs(sinA) > 0.55;
 
-        // Zones d'approche immédiates avant traversée Nord (sinA > 0, x in [2.1..7.8]) et Sud (sinA < 0, x in [-11.4..-5.7])
-        const beforeTopCrossing = sinA > 0.45 && xPos >= 2.0 && xPos <= 8.2;
-        const beforeBotCrossing = sinA < -0.45 && xPos <= -5.6 && xPos >= -11.8;
+        const beforeTopCrossing = sinA > 0.45 && xPos >= 2.0 && xPos <= 8.5;
+        const beforeBotCrossing = sinA < -0.45 && xPos <= -5.6 && xPos >= -12.1;
         const beforeTrackStop = beforeTopCrossing || beforeBotCrossing;
 
         let shouldStop = false;
@@ -18265,10 +18852,10 @@ export class TramSimulationEngine {
           }
         }
 
-        // Espacement circulaire entre véhicules sur l'anneau
         for (let j = 0; j < ix.vehicles.length; j++) {
           if (i === j) continue;
           const other = ix.vehicles[j];
+          if ((other.roundaboutPhase ?? 'RING') !== 'RING') continue;
           const oAng = (((other.roundaboutAngleRad ?? 0) % twoPi) + twoPi) % twoPi;
           const dAng = (oAng - ang + twoPi) % twoPi;
           const arcGap = dAng * ringR - (other.lengthM + veh.lengthM) * 0.5;
@@ -18286,10 +18873,28 @@ export class TramSimulationEngine {
           veh.speedMs = Math.min(veh.maxSpeedMs, veh.speedMs + (insideRailsBox ? 6.8 : 3.2) * dt);
         }
 
-        ang = (ang + (veh.speedMs / Math.max(6, ringR)) * dt) % twoPi;
+        const dsRing = veh.speedMs * dt;
+        ang = (ang + dsRing / Math.max(6, ringR)) % twoPi;
+        veh.roundaboutRingDistM = (veh.roundaboutRingDistM ?? 0) + dsRing;
         veh.roundaboutAngleRad = ang;
-        veh.lateralPos = -1.8 + Math.cos(ang) * ringR;
+        veh.lateralPos = cx + Math.cos(ang) * ringR;
         veh.lane = Math.sin(ang) >= 0 ? 1 : 0;
+
+        if ((veh.roundaboutRingDistM ?? 0) >= ringR * 2.75) {
+          if (ang >= twoPi - 0.28 && ang <= twoPi - 0.04) {
+            veh.roundaboutPhase = 'EXIT';
+            veh.roundaboutArmSide = 1;
+            veh.roundaboutArmS = -3.1;
+            veh.lane = 0;
+            veh.lateralPos = cx + ringR;
+          } else if (ang >= Math.PI - 0.28 && ang <= Math.PI - 0.04) {
+            veh.roundaboutPhase = 'EXIT';
+            veh.roundaboutArmSide = -1;
+            veh.roundaboutArmS = 3.1;
+            veh.lane = 1;
+            veh.lateralPos = cx - ringR;
+          }
+        }
       }
       return;
     }
@@ -19198,7 +19803,18 @@ export class TramSimulationEngine {
       pccRegulation: {
         ...this.pccRegulation,
         interruptionElements: [...this.pccRegulation.interruptionElements],
+        interruptionZoneMinS: this.interruptionZoneMinS,
+        interruptionZoneMaxS: this.interruptionZoneMaxS,
+        interruptionUpstreamTpId: this.interruptionUpstreamTpId,
+        interruptionUpstreamTpName: this.interruptionUpstreamTpId
+          ? (this.stationById.get(this.interruptionUpstreamTpId)?.name ?? null)
+          : null,
+        interruptionDownstreamTpId: this.interruptionDownstreamTpId,
+        interruptionDownstreamTpName: this.interruptionDownstreamTpId
+          ? (this.stationById.get(this.interruptionDownstreamTpId)?.name ?? null)
+          : null,
       },
+      crossoverSignals: this.getCrossoverSignals(),
       pccDecisionLog: (() => {
         if (this.cachedPccLogLen !== this.pccDecisionLog.length) {
           this.cachedPccLogLen = this.pccDecisionLog.length;
@@ -19314,7 +19930,7 @@ export class TramSimulationEngine {
     const interruptedZone = isBeyondProvisional || isTrafficInterrupted;
     const svcMin = this.getCurrentServiceMinuteContinuous();
     const isEndOfServiceTime = svcMin >= 1500;
-    const sielKey = `${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${interruptedZone ? 1 : 0}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${isEndOfServiceTime ? 1 : 0}|${this.playerLockedToOrlyDepot ? 1 : 0}|${Math.round(this.tram.s / 35)}`;
+    const sielKey = `${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.interruptionZoneMinS ?? 'none'}|${this.interruptionZoneMaxS ?? 'none'}|${interruptedZone ? 1 : 0}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${isEndOfServiceTime ? 1 : 0}|${this.playerLockedToOrlyDepot ? 1 : 0}|${Math.round(this.tram.s / 35)}`;
     const cachedSiel = this.sielCache.get(stationId);
     if (cachedSiel && cachedSiel.bucket === sielBucket && cachedSiel.key === sielKey) {
       return cachedSiel.data;
@@ -19890,8 +20506,10 @@ export class TramSimulationEngine {
         }
       }
 
-      if (isOriginDep) {
-        // Inclut aussi les rames Voie 2 en approche / retournement à l'origine pour éviter tout saut d'horaire
+      const isLocalDownstreamTp =
+        this.interruptionDownstreamTpId !== null && st.id === this.interruptionDownstreamTpId;
+      if (isOriginDep || isLocalDownstreamTp) {
+        // Inclut aussi les rames Voie 2 en approche / retournement au terminus d'origine ou terminus provisoire aval
         let cursorDir1Slot = this.lastTrack1DepartSimSec;
         for (const e of dir1Raw) {
           cursorDir1Slot = Math.max(cursorDir1Slot, now + e._etaSec);
@@ -19899,9 +20517,24 @@ export class TramSimulationEngine {
         const turningOpps = this.oppositeTrams
           .filter((opp) => {
             if (opp.retiringToOrlyDepot) return false;
-            if (opp.provisionalShortTurnS != null && opp.provisionalShortTurnS > 10) return false;
             const oppPhase = opp.turnaroundPhase ?? 'NONE';
             if (oppPhase === 'TO_DEPOT') return false;
+            if (isLocalDownstreamTp) {
+              const matchesLocalTp =
+                opp.provisionalShortTurnS != null &&
+                Math.abs(opp.provisionalShortTurnS - st.s) < 15;
+              if (!matchesLocalTp) return false;
+              return (
+                (opp.s <= st.s + 60 &&
+                  (oppPhase === 'AT_ARRIVAL_PLATFORM' ||
+                    oppPhase === 'SHUNT_TO_TIROIR' ||
+                    oppPhase === 'IN_TIROIR' ||
+                    oppPhase === 'SHUNT_TO_DEPARTURE' ||
+                    oppPhase === 'AT_DEPARTURE_PLATFORM')) ||
+                oppPhase === 'NONE'
+              );
+            }
+            if (opp.provisionalShortTurnS != null && opp.provisionalShortTurnS > 10) return false;
             return (
               (opp.s <= 45 &&
                 (oppPhase === 'AT_ARRIVAL_PLATFORM' ||
@@ -19914,8 +20547,9 @@ export class TramSimulationEngine {
           .slice(0, 3);
         for (const opp of turningOpps) {
           const oppPhase = opp.turnaroundPhase ?? 'NONE';
+          const targetArrS = isLocalDownstreamTp ? st.s : 0;
           const estTurnArrivalSec =
-            oppPhase === 'NONE' ? computeRouteEtaSec(opp.s, 0, true, opp.speedMs) : 0;
+            oppPhase === 'NONE' ? computeRouteEtaSec(opp.s, targetArrS, true, opp.speedMs) : 0;
           const estReadySec =
             now +
             estTurnArrivalSec +
@@ -20231,8 +20865,10 @@ export class TramSimulationEngine {
         }
       }
 
-      if (isTermDepPlatform) {
-        // Inclut aussi les rames Voie 1 en train d'arriver ou de retourner au terminus (tiroir / diagonale)
+      const isLocalUpstreamTp =
+        this.interruptionUpstreamTpId !== null && st.id === this.interruptionUpstreamTpId;
+      if (isTermDepPlatform || isLocalUpstreamTp) {
+        // Inclut aussi les rames Voie 1 en train d'arriver ou de retourner au terminus (ou terminus provisoire amont)
         let cursorDir2Slot = this.lastTrack2DepartSimSec;
         for (const e of dir2Raw) {
           cursorDir2Slot = Math.max(cursorDir2Slot, now + e._etaSec);
@@ -20240,7 +20876,15 @@ export class TramSimulationEngine {
         const turningAheads = this.aheadTrams
           .filter((a) => {
             if (a.retiringToOrlyDepot) return false;
-            if (
+            const targetTpS = isLocalUpstreamTp ? st.s : activeTerm.s;
+            if (isLocalUpstreamTp) {
+              if (
+                a.provisionalShortTurnS == null ||
+                Math.abs(a.provisionalShortTurnS - targetTpS) > 15
+              ) {
+                return false;
+              }
+            } else if (
               a.provisionalShortTurnS != null &&
               Math.abs(a.provisionalShortTurnS - activeTerm.s) > 15
             ) {
@@ -20251,16 +20895,19 @@ export class TramSimulationEngine {
             const isTurningHere =
               aPhase === 'AT_ARRIVAL_PLATFORM' ||
               aPhase === 'SHUNT_TO_TIROIR' ||
-              aPhase === 'IN_TIROIR';
-            const isApproaching = aPhase === 'NONE' && a.s <= activeTerm.s + 5;
+              aPhase === 'IN_TIROIR' ||
+              aPhase === 'SHUNT_TO_DEPARTURE' ||
+              aPhase === 'AT_DEPARTURE_PLATFORM';
+            const isApproaching = aPhase === 'NONE' && a.s <= targetTpS + 5;
             return isTurningHere || isApproaching;
           })
           .sort((x, y) => y.s - x.s)
           .slice(0, 3);
         for (const a of turningAheads) {
           const aPhase = a.turnaroundPhase ?? 'NONE';
+          const targetTpS = isLocalUpstreamTp ? st.s : activeTerm.s;
           const estTurnArrivalSec =
-            aPhase === 'NONE' ? computeRouteEtaSec(a.s, activeTerm.s, false, a.speedMs) : 0;
+            aPhase === 'NONE' ? computeRouteEtaSec(a.s, targetTpS, false, a.speedMs) : 0;
           const estReadySec =
             now +
             estTurnArrivalSec +
@@ -20917,8 +21564,7 @@ export class TramSimulationEngine {
     this.pccRegulation.interruptionRemainingSec = 0;
     this.pccRegulation.interruptionHoldSignalId = null;
     this.pccRegulation.interruptionElements = [];
-    this.interruptionZoneMinS = null;
-    this.interruptionZoneMaxS = null;
+    this.clearLocalInterruptionState();
     this.interruptionResumeSimSec = null;
     this.tram.damaged = false;
     this.tram.damagedWorldEnd = undefined;
@@ -22505,6 +23151,59 @@ export class TramSimulationEngine {
     }
   }
 
+  public pccManualToggleLocalInterruption() {
+    if (
+      this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+      this.interruptionZoneMinS !== null &&
+      this.interruptionZoneMaxS !== null
+    ) {
+      this.pccRegulation.mode = 'NORMAL';
+      this.pccRegulation.reason = null;
+      this.pccRegulation.interruptionRemainingSec = 0;
+      this.pccRegulation.interruptionHoldSignalId = null;
+      this.pccRegulation.interruptionElements = [];
+      this.clearLocalInterruptionState();
+      this.interruptionResumeSimSec = null;
+      if (this.activeIncident?.startsWith('TRAFIC INTERROMPU')) {
+        this.activeIncident = null;
+      }
+      this.logPccDecision(
+        'MANUAL',
+        'Levée coupure locale parcelle',
+        'Section réouverte et suppression des retournements provisoires.'
+      );
+      this.pushToast('Coupure locale levée : reprise normale sur la section.', 'INFO');
+      this.triggerAnnouncement(
+        `Information trafic : la circulation reprend normalement sur l’ensemble de la ligne ${this.lineId}.`,
+        'ALERT'
+      );
+      audioEngine.playRadioChirp(false);
+    } else {
+      const durSec = 900;
+      const atPlat = this.findPlatformAtTram();
+      const nearSt =
+        atPlat ??
+        this.stations.find((st) => st.s >= this.tram.s - 25) ??
+        this.stations[0];
+      const sectorLabel = nearSt?.name ?? `Ligne ${this.lineId}`;
+      this.triggerLocalParcelleInterruption(
+        `Coupure locale PCC · ${sectorLabel}`,
+        this.tram.s,
+        durSec,
+        `Zone coupée PCC (${sectorLabel})`
+      );
+      this.pushToast(
+        `Coupure locale activée sur la parcelle (${sectorLabel}). Retournements en diagonale engagés.`,
+        'CRITICAL'
+      );
+      this.triggerAnnouncement(
+        `Attention voyageurs : suite à un incident sur cette section, le trafic est interrompu localement autour de ${sectorLabel}.`,
+        'ALERT'
+      );
+      audioEngine.playRadioChirp(true);
+    }
+  }
+
   public pccManualToggleTrafficInterruption() {
     if (this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED') {
       this.pccRegulation.mode = 'NORMAL';
@@ -22512,8 +23211,7 @@ export class TramSimulationEngine {
       this.pccRegulation.interruptionRemainingSec = 0;
       this.pccRegulation.interruptionHoldSignalId = null;
       this.pccRegulation.interruptionElements = [];
-      this.interruptionZoneMinS = null;
-      this.interruptionZoneMaxS = null;
+      this.clearLocalInterruptionState();
       this.interruptionResumeSimSec = null;
       this.tram.damaged = false;
       this.tram.damagedWorldEnd = undefined;
@@ -22529,8 +23227,7 @@ export class TramSimulationEngine {
       audioEngine.playRadioChirp(false);
     } else {
       const durationSec = 1200;
-      this.interruptionZoneMinS = null;
-      this.interruptionZoneMaxS = null;
+      this.clearLocalInterruptionState();
       this.interruptionResumeSimSec = this.telemetry.simTimeSec + durationSec;
       this.pccRegulation = {
         ...this.pccRegulation,

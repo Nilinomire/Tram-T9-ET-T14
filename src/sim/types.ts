@@ -196,6 +196,10 @@ export interface RoadVehicle {
   honkedAt: boolean;
   strandedOnRails?: boolean;
   roundaboutAngleRad?: number;
+  roundaboutPhase?: 'APPROACH' | 'RING' | 'EXIT';
+  roundaboutArmSide?: -1 | 1;
+  roundaboutRingDistM?: number;
+  roundaboutArmS?: number;
 }
 
 export interface IntersectionState {
@@ -579,6 +583,12 @@ export interface PccRegulationState {
   holdUntilNotice: boolean;
   holdReason: string | null;
   holdRemainingSec: number;
+  interruptionZoneMinS?: number | null;
+  interruptionZoneMaxS?: number | null;
+  interruptionUpstreamTpId?: string | null;
+  interruptionUpstreamTpName?: string | null;
+  interruptionDownstreamTpId?: string | null;
+  interruptionDownstreamTpName?: string | null;
 }
 
 export type WorldIncidentVisualKind =
@@ -777,6 +787,7 @@ export interface SimulationSnapshot {
     aspect: OrlyDepotSignal['aspect'];
     routedToDepot: boolean;
   } | null;
+  crossoverSignals?: CrossoverSignalInfo[];
   estimatedStopDistanceM: number;
   atPlatformStation: RouteStation | null;
   platformAlignmentErrorM: number | null;

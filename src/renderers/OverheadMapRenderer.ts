@@ -1,5 +1,7 @@
 import {
   buildCurveLookup,
+  evaluateDiagonalTurnoutX,
+  evaluateOriginDiagonalTurnoutX,
   evaluateOrlyDepotBranchX,
   evaluateOriginTiroirBranchX,
   evaluateOriginTiroirCrossoverX,
@@ -103,16 +105,16 @@ export class OverheadMapRenderer {
       if (ix.kind === 'INTERSECTION') {
         if (ix.isRoundabout) {
           const rbCx = ixCenter - 1.8 * pixelsPerMeter;
-          const rbR = (ix.roundaboutRadiusM ?? 16) * pixelsPerMeter;
-          // Voies d'accès est-ouest
+          const rbR = (ix.roundaboutRadiusM ?? 23) * pixelsPerMeter;
+          // Voies d'accès est-ouest élargies
           ctx.fillStyle = '#273244';
-          ctx.fillRect(0, iy - 5.2 * pixelsPerMeter, width, 10.4 * pixelsPerMeter);
-          // Anneau giratoire
+          ctx.fillRect(0, iy - 6.6 * pixelsPerMeter, width, 13.2 * pixelsPerMeter);
+          // Anneau giratoire imposant
           ctx.beginPath();
           ctx.arc(rbCx, iy, rbR, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#64748B';
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.6;
           ctx.stroke();
           // Îlot central paysager
           ctx.fillStyle = '#1E4629';
@@ -120,7 +122,7 @@ export class OverheadMapRenderer {
           ctx.arc(rbCx, iy, rbR * 0.44, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#94A3B8';
-          ctx.lineWidth = 1;
+          ctx.lineWidth = 1.2;
           ctx.stroke();
         } else {
           // Cross street asphalt
@@ -160,12 +162,20 @@ export class OverheadMapRenderer {
         }
 
         // Draw vehicles
-        const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 16) * 0.76 : 0;
+        const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 23) * 0.75 : 0;
         for (const v of ix.vehicles) {
-          const isCirc = ix.isRoundabout && v.roundaboutAngleRad !== undefined;
+          const isRoundaboutArm =
+            ix.isRoundabout && (v.roundaboutPhase === 'APPROACH' || v.roundaboutPhase === 'EXIT');
+          const isCirc = ix.isRoundabout && !isRoundaboutArm && v.roundaboutAngleRad !== undefined;
           const ang = v.roundaboutAngleRad ?? 0;
           const vxWorld = isCirc ? -1.8 + Math.cos(ang) * ringR : v.lateralPos;
-          const vsOffset = isCirc ? Math.sin(ang) * ringR : v.lane === 0 ? -3.2 : 3.2;
+          const vsOffset = isRoundaboutArm
+            ? (v.roundaboutArmS ?? (v.lane === 0 ? -3.1 : 3.1))
+            : isCirc
+              ? Math.sin(ang) * ringR
+              : v.lane === 0
+                ? -3.2
+                : 3.2;
           const vx = ixCenter + vxWorld * pixelsPerMeter;
           const vy = iy - vsOffset * pixelsPerMeter;
           const vw = v.lengthM * pixelsPerMeter;
@@ -351,6 +361,63 @@ export class OverheadMapRenderer {
             }
           }
         }
+      }
+    }
+
+    // 3a-bis. Bretelles diagonales fixes et feux d'aiguillage aux terminus provisoires
+    for (const co of engine.getCrossoverSignals()) {
+      if (co.s < sMin - 110 || co.s > sMax + 110) continue;
+      if (co.s > 5) {
+        for (const rOff of [-0.72, 0.72]) {
+          ctx.beginPath();
+          for (let i = 0; i <= 10; i++) {
+            const s = co.s - 76 + (i / 10) * 30;
+            const x = trackXAt(s) + (evaluateDiagonalTurnoutX(s, co.s) + rOff) * pixelsPerMeter;
+            const y = yAt(s);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = co.vo1DiagActive ? '#F59E0B' : '#64748B';
+          ctx.lineWidth = co.vo1DiagActive ? 1.8 : 1.1;
+          ctx.stroke();
+        }
+        const sv1x = trackXAt(co.vo1SignalS) + 2.25 * pixelsPerMeter;
+        const sv1y = yAt(co.vo1SignalS);
+        ctx.fillStyle =
+          co.vo1Aspect === 'RED_HORIZONTAL'
+            ? '#EF4444'
+            : co.vo1Aspect === 'ORANGE_DIAGONAL'
+              ? '#F97316'
+              : '#22C55E';
+        ctx.beginPath();
+        ctx.arc(sv1x, sv1y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const rOff of [-0.72, 0.72]) {
+        ctx.beginPath();
+        for (let i = 0; i <= 10; i++) {
+          const s = co.s + 24 + (i / 10) * 30;
+          const x = trackXAt(s) + (evaluateOriginDiagonalTurnoutX(s, co.s) + rOff) * pixelsPerMeter;
+          const y = yAt(s);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = co.vo2DiagActive ? '#F59E0B' : '#64748B';
+        ctx.lineWidth = co.vo2DiagActive ? 1.8 : 1.1;
+        ctx.stroke();
+      }
+      if (co.s > 5) {
+        const sv2x = trackXAt(co.vo2SignalS) - 5.85 * pixelsPerMeter;
+        const sv2y = yAt(co.vo2SignalS);
+        ctx.fillStyle =
+          co.vo2Aspect === 'RED_HORIZONTAL'
+            ? '#EF4444'
+            : co.vo2Aspect === 'ORANGE_DIAGONAL'
+              ? '#F97316'
+              : '#22C55E';
+        ctx.beginPath();
+        ctx.arc(sv2x, sv2y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 

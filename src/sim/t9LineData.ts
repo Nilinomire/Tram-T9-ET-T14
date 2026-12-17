@@ -20,6 +20,13 @@ import {
  */
 export const NORTH_EXTENSION_M = 2350;
 
+export const PROVISIONAL_CROSSOVER_STATION_IDS = [
+  'porte-de-choisy',
+  'mairie-de-vitry',
+  'rouget-de-lisle',
+  'les-saules',
+] as const;
+
 const BASE_T9_STATIONS: StationDef[] = [
   {
     id: 'place-ditalie',
@@ -435,7 +442,7 @@ interface RawSignalDef {
 
 const RAW_INTERSECTIONS: RawSignalDef[] = [
   // Prolongement Paris 13e (Place d'Italie -> Porte de Choisy)
-  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 18, loopRangeM: 135, isRoundabout: true, roundaboutRadiusM: 17.5 },
+  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 27, loopRangeM: 145, isRoundabout: true, roundaboutRadiusM: 25.0 },
   { id: 'ix-p2', name: 'Bd Vincent-Auriol · Nationale', kind: 'INTERSECTION', distanceM: 710, widthM: 15, loopRangeM: 145 },
   { id: 'ix-p3', name: 'Carrefour Tolbiac · Ivry', kind: 'INTERSECTION', distanceM: 1210, widthM: 16, loopRangeM: 130 },
   { id: 'ix-p4', name: 'Av. de Choisy · Tolbiac', kind: 'INTERSECTION', distanceM: 1670, widthM: 14, loopRangeM: 140 },
@@ -447,22 +454,22 @@ const RAW_INTERSECTIONS: RawSignalDef[] = [
   { id: 'ix-3', name: 'Rue Paul Vaillant-Couturier', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1190, widthM: 12, loopRangeM: 110 },
   { id: 'ix-4', name: 'Carrefour La Briqueterie', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1660, widthM: 14, loopRangeM: 165 },
   { id: 'ix-5', name: 'Av. Eugène Pelletan', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2180, widthM: 13, loopRangeM: 95 },
-  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 17, loopRangeM: 145, isRoundabout: true, roundaboutRadiusM: 15.5 },
+  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 24, loopRangeM: 155, isRoundabout: true, roundaboutRadiusM: 22.5 },
   { id: 'ix-7', name: 'Carrefour MAC VAL', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3190, widthM: 14, loopRangeM: 85 },
   { id: 'ix-8', name: 'Av. Youri Gagarine', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3710, widthM: 14, loopRangeM: 150 },
   { id: 'ix-9', name: 'Rue Camille Groult', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4180, widthM: 11, loopRangeM: 120 },
   { id: 'ix-10', name: 'Carrefour RD5 / Balzac', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4680, widthM: 14, loopRangeM: 165 },
   { id: 'ix-11', name: 'Av. de la République', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5280, widthM: 15, loopRangeM: 100 },
-  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 17, loopRangeM: 170, isRoundabout: true, roundaboutRadiusM: 16.0 },
+  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 25, loopRangeM: 175, isRoundabout: true, roundaboutRadiusM: 23.0 },
   { id: 'ix-13', name: 'Av. Victor Hugo', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 6460, widthM: 13, loopRangeM: 130 },
   { id: 'ix-14', name: 'Carrefour Rouget de Lisle', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7020, widthM: 18, loopRangeM: 90 },
   { id: 'ix-15', name: 'Rue du Docteur Roux', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7690, widthM: 12, loopRangeM: 140 },
   { id: 'ix-16', name: 'Carrefour Av. de Versailles', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 8350, widthM: 15, loopRangeM: 160 },
   { id: 'ix-17', name: 'Voie des Saules', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9040, widthM: 13, loopRangeM: 115 },
   { id: 'ix-18', name: 'Rue du Maréchal de Lattre', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9840, widthM: 14, loopRangeM: 150 },
-  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 17, loopRangeM: 125, isRoundabout: true, roundaboutRadiusM: 16.5 },
+  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 25, loopRangeM: 140, isRoundabout: true, roundaboutRadiusM: 23.5 },
   { id: 'ix-20', name: 'Av. de l’Aérodrome', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 11490, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 18, loopRangeM: 135, isRoundabout: true, roundaboutRadiusM: 17.5 },
+  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 27, loopRangeM: 150, isRoundabout: true, roundaboutRadiusM: 25.0 },
 ];
 
 // Traversées piétonnes protégées par R17 + SAC (même hors carrefour routier)
@@ -566,8 +573,8 @@ function makeInitialVehicles(
 ): RoadVehicle[] {
   const vehicles: RoadVehicle[] = [];
   if (isRoundabout) {
-    const ringR = roundaboutRadiusM * 0.76;
-    const angles = [0.18, 1.05, 2.55, 3.65, 5.45];
+    const ringR = roundaboutRadiusM * 0.75;
+    const angles = [0.24, 1.38, 2.75, 4.15, 5.42];
     angles.forEach((ang, idx) => {
       const type: RoadVehicle['type'] =
         (ixIndex + idx) % 6 === 0 ? 'BUS' : idx % 3 === 1 ? 'SUV' : 'SEDAN';
@@ -576,14 +583,32 @@ function makeInitialVehicles(
         lane: Math.sin(ang) >= 0 ? 1 : 0,
         lateralPos: -1.8 + Math.cos(ang) * ringR,
         roundaboutAngleRad: ang,
-        speedMs: 6.8 + (idx % 3) * 0.9,
-        maxSpeedMs: type === 'BUS' ? 7.8 : 9.2,
+        roundaboutPhase: 'RING',
+        roundaboutRingDistM: ((idx * 17) % Math.max(24, ringR * 2.4)),
+        speedMs: 6.4 + (idx % 3) * 0.8,
+        maxSpeedMs: type === 'BUS' ? 7.5 : 8.8,
         lengthM: type === 'BUS' ? 9.2 : 4.3,
         color: CAR_COLORS[(ixIndex + idx) % CAR_COLORS.length],
         type,
         braking: false,
         honkedAt: false,
       });
+    });
+    const armSide: -1 | 1 = ixIndex % 2 === 0 ? 1 : -1;
+    vehicles.push({
+      id: `v-${ixIndex}-rb-app`,
+      lane: armSide === 1 ? 1 : 0,
+      lateralPos: -1.8 + armSide * (roundaboutRadiusM + 14),
+      roundaboutPhase: 'APPROACH',
+      roundaboutArmSide: armSide,
+      roundaboutArmS: armSide === 1 ? 3.1 : -3.1,
+      speedMs: 8.5,
+      maxSpeedMs: 10.5,
+      lengthM: 4.3,
+      color: CAR_COLORS[(ixIndex + 3) % CAR_COLORS.length],
+      type: 'SEDAN',
+      braking: false,
+      honkedAt: false,
     });
     return vehicles;
   }
@@ -707,7 +732,9 @@ export function buildRouteData(
         ? idx % 3 === 0
           ? 2.2
           : 0
-        : (idx % 4) * 1.4;
+        : sig.isRoundabout
+          ? 5.6 + (idx % 3) * 0.9
+          : (idx % 4) * 1.4;
     return {
       id: sig.id,
       name: sig.name,

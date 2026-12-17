@@ -1625,34 +1625,39 @@ export class CabViewRenderer {
         if (ix.kind !== 'INTERSECTION') continue;
         if (Math.abs(ix.s - cam.camS) > maxDrawDist + 24) continue;
         if (ix.isRoundabout) {
-          const R = ix.roundaboutRadiusM ?? 16;
+          const R = ix.roundaboutRadiusM ?? 23;
           const cx = -1.8;
-          // Anneau giratoire gauche (x <= -5.6) et droit (x >= +2.0) + bordures granit
+          const rbCenterRingCol = this.shadeHex('#364152', tod.dayFactor);
+          // Anneau giratoire gauche (x <= -5.6) et droit (x >= +2.0) + bordures granit imposantes
           for (const sideSign of [-1, 1] as const) {
             const xEdge = sideSign < 0 ? -5.6 : 2.0;
-            const rimOuter = R + 1.1;
+            const rimOuter = R + 1.35;
             const curbPoly: ProjectedPoint[] = [];
             const roadPoly: ProjectedPoint[] = [];
             const islandCurbPoly: ProjectedPoint[] = [];
+            const islandApronPoly: ProjectedPoint[] = [];
             const islandTurfPoly: ProjectedPoint[] = [];
-            const rIsl = R * 0.45;
-            const segs = 6;
+            const rIsl = R * 0.44;
+            const segs = 10;
             for (let k = 0; k <= segs; k++) {
               const frac = k / segs;
               const ang =
                 sideSign > 0
-                  ? -Math.PI * 0.46 + frac * Math.PI * 0.92
-                  : Math.PI * 0.54 + frac * Math.PI * 0.92;
+                  ? -Math.PI * 0.47 + frac * Math.PI * 0.94
+                  : Math.PI * 0.53 + frac * Math.PI * 0.94;
               const cosA = Math.cos(ang);
               const sinA = Math.sin(ang);
               curbPoly.push(cam.projectRaw(cx + cosA * rimOuter, 0.011, ix.s + sinA * rimOuter));
               roadPoly.push(cam.projectRaw(cx + cosA * R, 0.015, ix.s + sinA * R));
-              const ixC = cx + cosA * (rIsl + 0.55);
+              const ixC = cx + cosA * (rIsl + 1.3);
+              const ixA = cx + cosA * (rIsl + 0.55);
               const ixT = cx + cosA * rIsl;
-              const clC = sideSign < 0 ? Math.min(-5.9, ixC) : Math.max(2.3, ixC);
-              const clT = sideSign < 0 ? Math.min(-6.15, ixT) : Math.max(2.55, ixT);
-              islandCurbPoly.push(cam.projectRaw(clC, 0.022, ix.s + sinA * (rIsl + 0.55)));
-              islandTurfPoly.push(cam.projectRaw(clT, 0.028, ix.s + sinA * rIsl));
+              const clC = sideSign < 0 ? Math.min(-5.85, ixC) : Math.max(2.25, ixC);
+              const clA = sideSign < 0 ? Math.min(-6.05, ixA) : Math.max(2.45, ixA);
+              const clT = sideSign < 0 ? Math.min(-6.25, ixT) : Math.max(2.65, ixT);
+              islandCurbPoly.push(cam.projectRaw(clC, 0.022, ix.s + sinA * (rIsl + 1.3)));
+              islandApronPoly.push(cam.projectRaw(clA, 0.026, ix.s + sinA * (rIsl + 0.55)));
+              islandTurfPoly.push(cam.projectRaw(clT, 0.032, ix.s + sinA * rIsl));
             }
             curbPoly.push(
               cam.projectRaw(xEdge, 0.011, ix.s + (sideSign > 0 ? rimOuter : -rimOuter)),
@@ -1664,25 +1669,37 @@ export class CabViewRenderer {
             );
             this.drawClippedQuad(ctx, cam, curbPoly, rbCurbCol);
             this.drawClippedQuad(ctx, cam, roadPoly, crossRoadCol);
-            // Îlot central paysager en deux demi-disques de part et d'autre des rails
+            // Îlot central paysager en deux demi-disques de part et d'autre des rails (couronne franchissable + gazon)
             if (islandCurbPoly.length >= 3) {
               this.drawClippedQuad(ctx, cam, islandCurbPoly, rbApronCol);
+              this.drawClippedQuad(ctx, cam, islandApronPoly, rbCenterRingCol);
               this.drawClippedQuad(ctx, cam, islandTurfPoly, rbTurfCol);
             }
-            // Voie d'entrée/sortie est/ouest connectée au rond-point
-            const armX0 = sideSign < 0 ? -36 : cx + R - 1.5;
-            const armX1 = sideSign < 0 ? cx - R + 1.5 : 36;
+            // Voie d'entrée/sortie est/ouest élargie connectée au rond-point
+            const armX0 = sideSign < 0 ? -44 : cx + R - 2.2;
+            const armX1 = sideSign < 0 ? cx - R + 2.2 : 44;
             this.drawClippedQuad(
               ctx,
               cam,
               [
-                cam.projectRaw(armX0, 0.013, ix.s + 5.6),
-                cam.projectRaw(armX1, 0.013, ix.s + 5.6),
-                cam.projectRaw(armX1, 0.013, ix.s - 5.6),
-                cam.projectRaw(armX0, 0.013, ix.s - 5.6),
+                cam.projectRaw(armX0, 0.013, ix.s + 6.8),
+                cam.projectRaw(armX1, 0.013, ix.s + 6.8),
+                cam.projectRaw(armX1, 0.013, ix.s - 6.8),
+                cam.projectRaw(armX0, 0.013, ix.s - 6.8),
               ],
               crossRoadCol
             );
+            // Ligne axiale discontinue sur les bras est/ouest du giratoire
+            for (let dashX = sideSign < 0 ? -40 : cx + R + 1.5; dashX <= (sideSign < 0 ? cx - R - 1.5 : 40); dashX += 4.2) {
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(dashX, 0.018, ix.s),
+                cam.projectRaw(dashX + 1.9, 0.018, ix.s),
+                'rgba(226, 232, 240, 0.52)',
+                1.6
+              );
+            }
           }
         } else {
           const sNear = ix.s - ix.widthM * 0.5;
@@ -2564,6 +2581,38 @@ export class CabViewRenderer {
           false
         );
       }
+
+      // Afficher en permanence toutes les bretelles diagonales des terminus provisoires (même non utilisées)
+      const crossoverSignals = engine.getCrossoverSignals();
+      for (const co of crossoverSignals) {
+        if (Math.abs(co.s - cam.camS) >= maxDrawDist + 190) continue;
+        const coveredVo1 =
+          Math.abs(co.s - activeTermS) < 12 || Math.abs(co.s - physicalEndS) < 12;
+        if (!coveredVo1 && co.s > originS + 120) {
+          this.drawTerminusTurnoutRails(
+            ctx,
+            cam,
+            co.s,
+            co.vo1DiagActive || co.vo1Aspect === 'ORANGE_DIAGONAL',
+            false,
+            false,
+            false
+          );
+        }
+        const coveredVo2 =
+          Math.abs(co.s - originS) < 12 ||
+          (playerCabBTpSt !== undefined && Math.abs(co.s - playerCabBTpSt.s) < 12);
+        if (!coveredVo2 && co.s < physicalEndS - 120) {
+          this.drawOriginTurnoutRails(
+            ctx,
+            cam,
+            co.s,
+            co.vo2DiagActive || co.vo2Aspect === 'ORANGE_DIAGONAL',
+            false,
+            false
+          );
+        }
+      }
     }
 
     // Lignes aériennes de contact batchées (LAC à 5.4 m)
@@ -3046,6 +3095,57 @@ export class CabViewRenderer {
         pushIfVisible(os.s, -5.85, () =>
           this.drawTerminusSwitchSignal(ctx, cam, os, -5.85, 1)
         );
+      }
+
+      // Signaux d'aiguillage fixes de tous les terminus provisoires (vert vertical par défaut si non utilisés)
+      const crossoverSignals = engine.getCrossoverSignals();
+      for (const co of crossoverSignals) {
+        const coveredVo1 =
+          engine.terminusSwitch !== null && Math.abs(engine.terminusSwitch.s - co.vo1SignalS) < 15;
+        if (!coveredVo1 && co.s > originS + 120) {
+          pushIfVisible(co.vo1SignalS, 2.25, () =>
+            this.drawTerminusSwitchSignal(
+              ctx,
+              cam,
+              {
+                id: `${co.stationId}-vo1`,
+                name: `Aiguille V1 ${co.stationName}`,
+                s: co.vo1SignalS,
+                switchStartS: co.s - 76,
+                switchEndS: co.s - 46,
+                aspect: co.vo1Aspect,
+                occupiedTimer: 0,
+                directToDeparture: co.vo1DiagActive,
+                violationLogged: false,
+              },
+              2.25,
+              -1
+            )
+          );
+        }
+        const coveredVo2 =
+          engine.originSwitch !== null && Math.abs(engine.originSwitch.s - co.vo2SignalS) < 15;
+        if (!coveredVo2 && co.s < physicalEndS - 120) {
+          pushIfVisible(co.vo2SignalS, -5.85, () =>
+            this.drawTerminusSwitchSignal(
+              ctx,
+              cam,
+              {
+                id: `${co.stationId}-vo2`,
+                name: `Aiguille V2 ${co.stationName}`,
+                s: co.vo2SignalS,
+                switchStartS: co.s + 54,
+                switchEndS: co.s + 24,
+                aspect: co.vo2Aspect,
+                occupiedTimer: 0,
+                directToDeparture: co.vo2DiagActive,
+                violationLogged: false,
+              },
+              -5.85,
+              1
+            )
+          );
+        }
       }
 
       // Signal 1 d'entrée du tiroir terminus (uniquement au terminus physique final, jamais sur un TP intermédiaire)
@@ -11723,9 +11823,9 @@ export class CabViewRenderer {
           2.6
         );
       } else if (ix.isRoundabout) {
-        // Tabliers de traversée nord et sud du rond-point sur la plateforme tramway [-5.8, +2.2]
-        const ringR = (ix.roundaboutRadiusM ?? 16) * 0.76;
-        const bandHalf = 4.6;
+        // Tabliers de traversée nord et sud du rond-point imposant sur la plateforme tramway [-5.8, +2.2]
+        const ringR = (ix.roundaboutRadiusM ?? 23) * 0.75;
+        const bandHalf = 5.4;
         for (const sMid of [ix.s + ringR, ix.s - ringR]) {
           this.drawClippedQuad(
             ctx,
@@ -11746,30 +11846,30 @@ export class CabViewRenderer {
               cam,
               cam.projectRaw(xStop, 0.041, sMid + ds - 0.4),
               cam.projectRaw(xStop, 0.041, sMid + ds + 0.4),
-              'rgba(248, 250, 252, 0.84)',
-              2.2
+              'rgba(248, 250, 252, 0.88)',
+              2.4
             );
           }
         }
         // Îlot central en béton traversé entre les deux arcs de circulation
-        const rIsl = (ix.roundaboutRadiusM ?? 16) * 0.45;
+        const rIsl = (ix.roundaboutRadiusM ?? 23) * 0.44;
         this.drawClippedQuad(
           ctx,
           cam,
           [
-            cam.projectRaw(-5.8, 0.029, ix.s + rIsl * 0.7),
-            cam.projectRaw(2.2, 0.029, ix.s + rIsl * 0.7),
-            cam.projectRaw(2.2, 0.029, ix.s - rIsl * 0.7),
-            cam.projectRaw(-5.8, 0.029, ix.s - rIsl * 0.7),
+            cam.projectRaw(-5.8, 0.029, ix.s + rIsl * 0.74),
+            cam.projectRaw(2.2, 0.029, ix.s + rIsl * 0.74),
+            cam.projectRaw(2.2, 0.029, ix.s - rIsl * 0.74),
+            cam.projectRaw(-5.8, 0.029, ix.s - rIsl * 0.74),
           ],
           '#3B4654'
         );
-        // Marquage circulaire discontinu d'anneau à droite et à gauche
+        // Marquage circulaire discontinu d'anneau + chevrons directionnels blancs
         const cx = -1.8;
-        const markR = (ix.roundaboutRadiusM ?? 16) * 0.76;
-        for (let k = 0; k < 12; k++) {
-          const a0 = (k / 12) * Math.PI * 2;
-          const a1 = ((k + 0.45) / 12) * Math.PI * 2;
+        const markR = (ix.roundaboutRadiusM ?? 23) * 0.75;
+        for (let k = 0; k < 16; k++) {
+          const a0 = (k / 16) * Math.PI * 2;
+          const a1 = ((k + 0.48) / 16) * Math.PI * 2;
           const x0 = cx + Math.cos(a0) * markR;
           const x1 = cx + Math.cos(a1) * markR;
           if ((x0 < -6.2 && x1 < -6.2) || (x0 > 2.6 && x1 > 2.6)) {
@@ -11778,9 +11878,32 @@ export class CabViewRenderer {
               cam,
               cam.projectRaw(x0, 0.026, ix.s + Math.sin(a0) * markR),
               cam.projectRaw(x1, 0.026, ix.s + Math.sin(a1) * markR),
-              'rgba(226, 232, 240, 0.48)',
-              1.6
+              'rgba(226, 232, 240, 0.56)',
+              1.8
             );
+          }
+        }
+        // Chevrons blancs bleutés sur le pourtour de l'îlot central
+        const chevR = rIsl + 0.85;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + 0.25;
+          const chX = cx + Math.cos(a) * chevR;
+          const chS = ix.s + Math.sin(a) * chevR;
+          if (chX < -6.3 || chX > 2.7) {
+            const pSign = cam.project(chX, 0.55, chS);
+            if (pSign && pSign.scale * 0.45 >= 2) {
+              const sw = pSign.scale * 0.5;
+              const sh = pSign.scale * 0.34;
+              ctx.fillStyle = '#0F172A';
+              ctx.fillRect(pSign.x - sw * 0.5, pSign.y - sh * 0.5, sw, sh);
+              ctx.fillStyle = '#F8FAFC';
+              ctx.beginPath();
+              ctx.moveTo(pSign.x - sw * 0.26, pSign.y);
+              ctx.lineTo(pSign.x + sw * 0.2, pSign.y - sh * 0.28);
+              ctx.lineTo(pSign.x + sw * 0.2, pSign.y + sh * 0.28);
+              ctx.closePath();
+              ctx.fill();
+            }
           }
         }
       } else {
@@ -11984,13 +12107,33 @@ export class CabViewRenderer {
         });
       }
     } else if (ix.kind === 'INTERSECTION') {
-      const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 16) * 0.76 : 0;
+      const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 23) * 0.75 : 0;
       for (const v of ix.vehicles) {
-        const isCirc = ix.isRoundabout && v.roundaboutAngleRad !== undefined;
+        const isRoundaboutArm =
+          ix.isRoundabout && (v.roundaboutPhase === 'APPROACH' || v.roundaboutPhase === 'EXIT');
+        const isCirc = ix.isRoundabout && !isRoundaboutArm && v.roundaboutAngleRad !== undefined;
         const ang = v.roundaboutAngleRad ?? 0;
         const vx = isCirc ? -1.8 + Math.cos(ang) * ringR : v.lateralPos;
-        const sLane = isCirc ? ix.s + Math.sin(ang) * ringR : ix.s + (v.lane === 0 ? -2.3 : 2.3);
-        const faceSign: 1 | -1 = isCirc ? (-Math.sin(ang) >= 0 ? 1 : -1) : v.lane === 0 ? 1 : -1;
+        const sLane = isRoundaboutArm
+          ? ix.s + (v.roundaboutArmS ?? (v.lane === 0 ? -3.1 : 3.1))
+          : isCirc
+            ? ix.s + Math.sin(ang) * ringR
+            : ix.s + (v.lane === 0 ? -2.3 : 2.3);
+        const faceSign: 1 | -1 = isRoundaboutArm
+          ? v.roundaboutPhase === 'APPROACH'
+            ? v.roundaboutArmSide === 1
+              ? -1
+              : 1
+            : v.roundaboutArmSide === 1
+              ? 1
+              : -1
+          : isCirc
+            ? -Math.sin(ang) >= 0
+              ? 1
+              : -1
+            : v.lane === 0
+              ? 1
+              : -1;
         pushIxItem(sLane, vx, 0.8, () => {
           const pBase = cam.project(vx, 0.05, sLane);
           if (!pBase) return;

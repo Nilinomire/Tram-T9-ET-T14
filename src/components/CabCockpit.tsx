@@ -2063,6 +2063,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.pccManualToggleTrafficInterruption();
             setSnapshot(engine.getSnapshot());
           }}
+          onToggleLocalInterruption={() => {
+            engine.pccManualToggleLocalInterruption();
+            setSnapshot(engine.getSnapshot());
+          }}
           onClearDisruptions={() => {
             engine.pccManualClearDisruptions();
             setSnapshot(engine.getSnapshot());

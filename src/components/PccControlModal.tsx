@@ -46,6 +46,7 @@ interface PccControlModalProps {
   onSkipNextStop: (tramId: string) => void;
   onSendToOrlyDepot?: (tramId: string) => void;
   onToggleTrafficInterruption: () => void;
+  onToggleLocalInterruption?: () => void;
   onClearDisruptions: () => void;
   onToggleAutoRegulation?: () => void;
   onUpdateSandbox?: (partial: Partial<SandboxSettings>) => void;
@@ -165,6 +166,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onSkipNextStop,
   onSendToOrlyDepot,
   onToggleTrafficInterruption,
+  onToggleLocalInterruption,
   onClearDisruptions,
   onToggleAutoRegulation,
   onUpdateSandbox,
@@ -313,6 +315,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     t3aSignalAspect,
     terminusTiroirSignals,
     originTiroirSignals,
+    crossoverSignals = [],
     pccAutoRegulationEnabled,
     delaySeconds,
     headwayMinutes,
@@ -1050,6 +1053,96 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   opacity={0.45}
                 />
 
+                {/* Bretelles diagonales fixes & feux d'aiguillage aux terminus provisoires */}
+                {crossoverSignals.map((co) => {
+                  const aspColor = (asp: TerminusSwitchAspect) =>
+                    asp === 'GREEN_VERTICAL' ? '#22C55E' : asp === 'ORANGE_DIAGONAL' ? '#F97316' : '#EF4444';
+                  const showLeftDiag = co.s > 10;
+                  const x1a = sToSvgX(co.s - 76);
+                  const x1b = sToSvgX(co.s - 46);
+                  const x2a = sToSvgX(co.s + 54);
+                  const x2b = sToSvgX(co.s + 24);
+                  return (
+                    <g key={`pcc-co-${co.stationId}`}>
+                      {showLeftDiag && (
+                        <>
+                          <line
+                            x1={x1a}
+                            y1={Y_TRACK1}
+                            x2={x1b}
+                            y2={Y_TRACK2}
+                            stroke={co.vo1DiagActive ? '#F97316' : '#64748B'}
+                            strokeWidth={co.vo1DiagActive ? 2.4 : 1.3}
+                            opacity={co.vo1DiagActive ? 0.95 : 0.72}
+                          />
+                          <circle
+                            cx={sToSvgX(co.vo1SignalS)}
+                            cy={Y_TRACK1 - 7}
+                            r={2.5}
+                            fill={aspColor(co.vo1Aspect)}
+                            stroke="#090F17"
+                            strokeWidth={0.8}
+                          />
+                        </>
+                      )}
+                      <line
+                        x1={x2a}
+                        y1={Y_TRACK2}
+                        x2={x2b}
+                        y2={Y_TRACK1}
+                        stroke={co.vo2DiagActive ? '#F97316' : '#64748B'}
+                        strokeWidth={co.vo2DiagActive ? 2.4 : 1.3}
+                        opacity={co.vo2DiagActive ? 0.95 : 0.72}
+                      />
+                      {showLeftDiag && (
+                        <circle
+                          cx={sToSvgX(co.vo2SignalS)}
+                          cy={Y_TRACK2 + 7}
+                          r={2.5}
+                          fill={aspColor(co.vo2Aspect)}
+                          stroke="#090F17"
+                          strokeWidth={0.8}
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* Zone d'interruption locale de parcelle (coupure bagage / incident) */}
+                {pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+                  pccRegulation.interruptionZoneMinS != null &&
+                  pccRegulation.interruptionZoneMaxS != null &&
+                  (() => {
+                    const xMin = sToSvgX(pccRegulation.interruptionZoneMinS);
+                    const xMax = sToSvgX(pccRegulation.interruptionZoneMaxS);
+                    const w = Math.max(12, xMax - xMin);
+                    return (
+                      <g>
+                        <rect
+                          x={xMin}
+                          y={Y_TRACK1 - 15}
+                          width={w}
+                          height={Y_TRACK2 - Y_TRACK1 + 30}
+                          rx={3}
+                          fill="rgba(239, 68, 68, 0.16)"
+                          stroke="#EF4444"
+                          strokeWidth={1.5}
+                          strokeDasharray="4 3"
+                        />
+                        <text
+                          x={xMin + w * 0.5}
+                          y={Y_TRACK1 - 20}
+                          textAnchor="middle"
+                          fill="#FCA5A5"
+                          fontSize="8.5"
+                          fontWeight="800"
+                        >
+                          PARCELLE COUPÉE
+                        </text>
+                      </g>
+                    );
+                  })()}
+
                 {/* Géométrie Terminus Gauche (Origine) : Noir (entrée directe conservée), Jaune (arrivée V2), Rouge (départ V1), Bleu (2 tiroirs parallèles Y + bretelle) */}
                 {(() => {
                   const aspColor = (asp: TerminusSwitchAspect) =>
@@ -1605,6 +1698,27 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       <RotateCcw className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       <span>Lever incidents</span>
                     </button>
+
+                    {onToggleLocalInterruption && snapshot.lineId !== 'T14' && (
+                      <button
+                        type="button"
+                        onClick={onToggleLocalInterruption}
+                        className={`col-span-2 flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap sm:col-span-4 ${
+                          pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+                          pccRegulation.interruptionZoneMinS != null
+                            ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
+                            : 'border-amber-500/55 bg-amber-950/50 text-amber-200 hover:bg-amber-900/60'
+                        }`}
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+                          pccRegulation.interruptionZoneMinS != null
+                            ? `Lever coupure locale (${pccRegulation.interruptionUpstreamTpName ?? 'Amont'} ↔ ${pccRegulation.interruptionDownstreamTpName ?? 'Aval'})`
+                            : 'Couper parcelle locale (TP de part et d’autre)'}
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Terminus provisoire */}
