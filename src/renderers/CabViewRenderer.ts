@@ -8,6 +8,7 @@ import {
   evaluateTiroirCrossoverX,
   getOppositeTrackCenterOffsetAt,
   getSceneryAt,
+  getSmoothCurvatureAt,
 } from '../sim/t9LineData';
 import {
   T14_COLORS,
@@ -116,6 +117,8 @@ export class CabViewRenderer {
   private fogGradCache: CanvasGradient | null = null;
   private visorGradCacheH = -1;
   private visorGradCache: CanvasGradient | null = null;
+  private cowlGradCacheH = -1;
+  private cowlGradCache: CanvasGradient | null = null;
   private moonHaloCacheKey = '';
   private moonHaloCache: CanvasGradient | null = null;
   private moonShadowCacheKey = '';
@@ -127,6 +130,8 @@ export class CabViewRenderer {
   private saloonPisStopBlend = 0;
   private curveFwdBuf = new Float64Array(200);
   private curveBwdBuf = new Float64Array(200);
+  private gradeFwdBuf = new Float64Array(200);
+  private gradeBwdBuf = new Float64Array(200);
   private clipPolyBuf: ProjectedPoint[] = [];
   private projRing: ProjectedPoint[] = Array.from({ length: 256 }, () => ({
     x: 0,
@@ -409,17 +414,19 @@ export class CabViewRenderer {
     clockLabel: string,
     lineDisruptionMessage: string | null,
     timeMs: number,
-    interruptedZone = false
+    interruptedZone = false,
+    endOfService = false,
+    endOfServiceMessage: string | null = null
   ): HTMLCanvasElement {
     const blinkOn = Math.floor(timeMs / 480) % 2 === 0 ? 1 : 0;
-    const marqueeBucket = lineDisruptionMessage ? Math.floor(timeMs / 45) : 0;
+    const marqueeBucket = lineDisruptionMessage || endOfService || endOfServiceMessage ? Math.floor(timeMs / 45) : 0;
     const arrKey = arrivals
       .map(
         (a) =>
-          `${a.destinationLabel}:${a.etaMinutes}:${a.delayed ? 1 : 0}:${a.departingImminent ? 1 : 0}:${a.atPlatform ? 1 : 0}:${a.approaching ? 1 : 0}`
+          `${a.destinationLabel}:${a.etaMinutes}:${a.delayed ? 1 : 0}:${a.departingImminent ? 1 : 0}:${a.atPlatform ? 1 : 0}:${a.approaching ? 1 : 0}:${a.isLastTram ? 1 : 0}`
       )
       .join('|');
-    const key = `${this.lastEngine?.lineId ?? 'T9'}||${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${interruptedZone ? 1 : 0}||${arrKey}`;
+    const key = `${this.lastEngine?.lineId ?? 'T9'}||${stationName}||${fallbackDest}||${clockLabel}||${lineDisruptionMessage ?? ''}||${blinkOn}||${marqueeBucket}||${interruptedZone ? 1 : 0}||${endOfService ? 1 : 0}||${endOfServiceMessage ?? ''}||${arrKey}`;
     const cached = this.sielTexCache.get(key);
     if (cached) return cached;
 
@@ -441,7 +448,9 @@ export class CabViewRenderer {
           clockLabel,
           lineDisruptionMessage,
           timeMs,
-          interruptedZone
+          interruptedZone,
+          endOfService,
+          endOfServiceMessage
         );
       } else {
         drawT9SielBoard(
@@ -455,7 +464,9 @@ export class CabViewRenderer {
           clockLabel,
           lineDisruptionMessage,
           timeMs,
-          interruptedZone
+          interruptedZone,
+          endOfService,
+          endOfServiceMessage
         );
       }
     }
@@ -968,6 +979,97 @@ export class CabViewRenderer {
     };
   }
 
+  private buildBidirectionalGradeLookup(
+    segments: TrackSegment[],
+    originS: number,
+    maxDist: number,
+    stepM = 5
+  ): (dz: number) => number {
+    const count = Math.ceil(maxDist / stepM) + 2;
+    if (this.gradeFwdBuf.length < count) {
+      this.gradeFwdBuf = new Float64Array(count + 32);
+      this.gradeBwdBuf = new Float64Array(count + 32);
+    }
+    const fwd = this.gradeFwdBuf;
+    const bwd = this.gradeBwdBuf;
+    fwd[0] = 0;
+    bwd[0] = 0;
+
+    const n = segments.length;
+    if (n === 0) {
+      for (let i = 1; i < count; i++) {
+        fwd[i] = 0;
+        bwd[i] = 0;
+      }
+    } else {
+      let startIdx = n - 1;
+      if (originS <= segments[0].endS) {
+        startIdx = 0;
+      } else if (originS < segments[n - 1].startS) {
+        let lo = 0;
+        let hi = n - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (originS <= segments[mid].endS) {
+            startIdx = mid;
+            hi = mid - 1;
+          } else {
+            lo = mid + 1;
+          }
+        }
+      }
+
+      const blendHalf = 35;
+      const evalSlope = (idx: number, sVal: number): number => {
+        const seg = segments[idx];
+        if (idx < n - 1 && sVal > seg.endS - blendHalf) {
+          const t = Math.max(0, Math.min(1, (sVal - (seg.endS - blendHalf)) / (blendHalf * 2)));
+          const smooth = t * t * (3 - 2 * t);
+          return ((seg.gradePerMille * (1 - smooth) + segments[idx + 1].gradePerMille * smooth) / 1000) * 1.35;
+        }
+        if (idx > 0 && sVal < seg.startS + blendHalf) {
+          const t = Math.max(0, Math.min(1, (sVal - (seg.startS - blendHalf)) / (blendHalf * 2)));
+          const smooth = t * t * (3 - 2 * t);
+          return ((segments[idx - 1].gradePerMille * (1 - smooth) + seg.gradePerMille * smooth) / 1000) * 1.35;
+        }
+        return (seg.gradePerMille / 1000) * 1.35;
+      };
+
+      const g0 = evalSlope(startIdx, originS);
+      let y = 0;
+      let idxF = startIdx;
+      for (let i = 1; i < count; i++) {
+        const sVal = originS + (i - 0.5) * stepM;
+        while (idxF < n - 1 && sVal > segments[idxF].endS) idxF++;
+        y += (evalSlope(idxF, sVal) - g0) * stepM;
+        fwd[i] = Math.max(-9.5, Math.min(9.5, y));
+      }
+
+      y = 0;
+      let idxB = startIdx;
+      for (let i = 1; i < count; i++) {
+        const sVal = originS - (i - 0.5) * stepM;
+        while (idxB > 0 && sVal <= segments[idxB - 1].endS) idxB--;
+        y += (evalSlope(idxB, sVal) - g0) * (-stepM);
+        bwd[i] = Math.max(-9.5, Math.min(9.5, y));
+      }
+    }
+
+    return (dz: number) => {
+      if (dz >= 0) {
+        const idxF = dz / stepM;
+        const idx = Math.min(count - 2, Math.floor(idxF));
+        const frac = idxF - idx;
+        return fwd[idx] * (1 - frac) + fwd[idx + 1] * frac;
+      } else {
+        const idxF = -dz / stepM;
+        const idx = Math.min(count - 2, Math.floor(idxF));
+        const frac = idxF - idx;
+        return bwd[idx] * (1 - frac) + bwd[idx + 1] * frac;
+      }
+    };
+  }
+
   private createCamera(
     width: number,
     height: number,
@@ -1014,13 +1116,15 @@ export class CabViewRenderer {
     const rawHorizonY = centerY + Math.tan(effPitch) * focal;
     const horizonY = Number.isFinite(rawHorizonY) ? rawHorizonY : centerY;
     const curveLookup = this.buildBidirectionalCurveLookup(segments, camS, maxDrawDist + 90, 5);
+    const gradeLookup = this.buildBidirectionalGradeLookup(segments, camS, maxDrawDist + 90, 5);
     this.projRingIdx = 0;
 
     const projectRaw = (worldX: number, worldY: number, worldS: number): ProjectedPoint => {
       const dzWorld = worldS - camS;
       const bendX = curveLookup(dzWorld);
+      const bendY = gradeLookup(dzWorld);
       const dxWorld = worldX + bendX - camX;
-      const dyWorld = worldY - camY;
+      const dyWorld = worldY + bendY - camY;
       const rz0 = dzWorld * cosYaw + dxWorld * sinYaw;
       const rx = dxWorld * cosYaw - dzWorld * sinYaw;
       const ry = dyWorld * cosPitch - rz0 * sinPitch;
@@ -1514,26 +1618,91 @@ export class CabViewRenderer {
       (weather.rainIntensity > 0.3 ? 0.8 : 1) * tod.dayFactor
     );
     if (!isT14Line) {
+      const rbCurbCol = this.shadeHex('#94A3B8', tod.dayFactor);
+      const rbTurfCol = this.shadeHex('#24582C', tod.dayFactor);
+      const rbApronCol = this.shadeHex('#475569', tod.dayFactor);
       for (const ix of intersections) {
         if (ix.kind !== 'INTERSECTION') continue;
-        if (Math.abs(ix.s - cam.camS) > maxDrawDist) continue;
-        const sNear = ix.s - ix.widthM * 0.5;
-        const sFar = ix.s + ix.widthM * 0.5;
-        for (const [x0, x1] of [
-          [-34, -5.6],
-          [2.0, 34],
-        ] as const) {
-          this.drawClippedQuad(
-            ctx,
-            cam,
-            [
-              cam.projectRaw(x0, 0.012, sFar),
-              cam.projectRaw(x1, 0.012, sFar),
-              cam.projectRaw(x1, 0.012, sNear),
-              cam.projectRaw(x0, 0.012, sNear),
-            ],
-            crossRoadCol
-          );
+        if (Math.abs(ix.s - cam.camS) > maxDrawDist + 24) continue;
+        if (ix.isRoundabout) {
+          const R = ix.roundaboutRadiusM ?? 16;
+          const cx = -1.8;
+          // Anneau giratoire gauche (x <= -5.6) et droit (x >= +2.0) + bordures granit
+          for (const sideSign of [-1, 1] as const) {
+            const xEdge = sideSign < 0 ? -5.6 : 2.0;
+            const rimOuter = R + 1.1;
+            const curbPoly: ProjectedPoint[] = [];
+            const roadPoly: ProjectedPoint[] = [];
+            const islandCurbPoly: ProjectedPoint[] = [];
+            const islandTurfPoly: ProjectedPoint[] = [];
+            const rIsl = R * 0.45;
+            const segs = 6;
+            for (let k = 0; k <= segs; k++) {
+              const frac = k / segs;
+              const ang =
+                sideSign > 0
+                  ? -Math.PI * 0.46 + frac * Math.PI * 0.92
+                  : Math.PI * 0.54 + frac * Math.PI * 0.92;
+              const cosA = Math.cos(ang);
+              const sinA = Math.sin(ang);
+              curbPoly.push(cam.projectRaw(cx + cosA * rimOuter, 0.011, ix.s + sinA * rimOuter));
+              roadPoly.push(cam.projectRaw(cx + cosA * R, 0.015, ix.s + sinA * R));
+              const ixC = cx + cosA * (rIsl + 0.55);
+              const ixT = cx + cosA * rIsl;
+              const clC = sideSign < 0 ? Math.min(-5.9, ixC) : Math.max(2.3, ixC);
+              const clT = sideSign < 0 ? Math.min(-6.15, ixT) : Math.max(2.55, ixT);
+              islandCurbPoly.push(cam.projectRaw(clC, 0.022, ix.s + sinA * (rIsl + 0.55)));
+              islandTurfPoly.push(cam.projectRaw(clT, 0.028, ix.s + sinA * rIsl));
+            }
+            curbPoly.push(
+              cam.projectRaw(xEdge, 0.011, ix.s + (sideSign > 0 ? rimOuter : -rimOuter)),
+              cam.projectRaw(xEdge, 0.011, ix.s + (sideSign > 0 ? -rimOuter : rimOuter))
+            );
+            roadPoly.push(
+              cam.projectRaw(xEdge, 0.015, ix.s + (sideSign > 0 ? R : -R)),
+              cam.projectRaw(xEdge, 0.015, ix.s + (sideSign > 0 ? -R : R))
+            );
+            this.drawClippedQuad(ctx, cam, curbPoly, rbCurbCol);
+            this.drawClippedQuad(ctx, cam, roadPoly, crossRoadCol);
+            // Îlot central paysager en deux demi-disques de part et d'autre des rails
+            if (islandCurbPoly.length >= 3) {
+              this.drawClippedQuad(ctx, cam, islandCurbPoly, rbApronCol);
+              this.drawClippedQuad(ctx, cam, islandTurfPoly, rbTurfCol);
+            }
+            // Voie d'entrée/sortie est/ouest connectée au rond-point
+            const armX0 = sideSign < 0 ? -36 : cx + R - 1.5;
+            const armX1 = sideSign < 0 ? cx - R + 1.5 : 36;
+            this.drawClippedQuad(
+              ctx,
+              cam,
+              [
+                cam.projectRaw(armX0, 0.013, ix.s + 5.6),
+                cam.projectRaw(armX1, 0.013, ix.s + 5.6),
+                cam.projectRaw(armX1, 0.013, ix.s - 5.6),
+                cam.projectRaw(armX0, 0.013, ix.s - 5.6),
+              ],
+              crossRoadCol
+            );
+          }
+        } else {
+          const sNear = ix.s - ix.widthM * 0.5;
+          const sFar = ix.s + ix.widthM * 0.5;
+          for (const [x0, x1] of [
+            [-34, -5.6],
+            [2.0, 34],
+          ] as const) {
+            this.drawClippedQuad(
+              ctx,
+              cam,
+              [
+                cam.projectRaw(x0, 0.012, sFar),
+                cam.projectRaw(x1, 0.012, sFar),
+                cam.projectRaw(x1, 0.012, sNear),
+                cam.projectRaw(x0, 0.012, sNear),
+              ],
+              crossRoadCol
+            );
+          }
         }
       }
     }
@@ -2671,10 +2840,11 @@ export class CabViewRenderer {
     for (let sPos = firstMast; sPos <= lastMast; sPos += 36) {
       const p = cam.projectRaw(0, 0, sPos);
       if (p.rz < 0.45 || p.rz > maxDrawDist) continue;
+      const kCurve = getSmoothCurvatureAt(segments, sPos);
       if (isT14Line) {
         items.push({
           dist: p.rz,
-          draw: () => drawT14CatenaryMast(ctx, cam, sPos, 0),
+          draw: () => drawT14CatenaryMast(ctx, cam, sPos, 0, kCurve),
         });
         continue;
       }
@@ -2689,7 +2859,7 @@ export class CabViewRenderer {
         );
         items.push({
           dist: p.rz,
-          draw: () => this.drawCatenaryMast(ctx, cam, sPos, depotCx, 'OUTER_LEFT_SINGLE'),
+          draw: () => this.drawCatenaryMast(ctx, cam, sPos, depotCx, 'OUTER_LEFT_SINGLE', kCurve),
         });
         continue;
       }
@@ -2712,7 +2882,7 @@ export class CabViewRenderer {
             : 'DUAL';
       items.push({
         dist: p.rz,
-        draw: () => this.drawCatenaryMast(ctx, cam, sPos, oppCenter, gantryMode),
+        draw: () => this.drawCatenaryMast(ctx, cam, sPos, oppCenter, gantryMode, kCurve),
       });
     }
 
@@ -3356,7 +3526,8 @@ export class CabViewRenderer {
         swayX,
         swayY,
         tod.daylight,
-        playerActiveCabDamaged
+        playerActiveCabDamaged,
+        engine.cabMotion.rollRad
       );
     } else if (!isMirrorView && !tram.powered && engine.walk.insideTram) {
       // Légère ambiance sombre à bord si rame hors tension
@@ -4125,6 +4296,42 @@ export class CabViewRenderer {
         }
       }
 
+      // Haies & clôtures paysagères le long des avenues vertes ou abords aéroport/dépôt
+      if (!isMirrorView && !suppressStreetFurniture) {
+        if (theme === 'GREEN_AVENUE' && hash < 0.72) {
+          this.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(side * 15.2, 0.14, sPos + 14),
+              cam.projectRaw(side * 15.9, 0.14, sPos + 14),
+              cam.projectRaw(side * 15.9, 1.05, sPos + 2),
+              cam.projectRaw(side * 15.2, 1.05, sPos + 2),
+            ],
+            this.shadeHex('#1E5227', dayFactor)
+          );
+        } else if (theme === 'AIRPORT_CORRIDOR') {
+          this.drawClippedLine(
+            ctx,
+            cam,
+            cam.projectRaw(side * 15.4, 1.65, sPos),
+            cam.projectRaw(side * 15.4, 1.65, sPos + 18),
+            this.shadeHex('#64748B', dayFactor),
+            1.4
+          );
+          const fp0 = cam.project(side * 15.4, 0.14, sPos + 4);
+          const fp1 = cam.project(side * 15.4, 1.85, sPos + 4);
+          if (fp0 && fp1 && fp0.rz < 70) {
+            ctx.strokeStyle = this.shadeHex('#475569', dayFactor);
+            ctx.lineWidth = Math.max(1, fp0.scale * 0.08);
+            ctx.beginPath();
+            ctx.moveTo(fp0.x, fp0.y);
+            ctx.lineTo(fp1.x, fp1.y);
+            ctx.stroke();
+          }
+        }
+      }
+
       // Bâtiments / Aérogares en vrais volumes 3D clippés (ne disparaissent plus à proximité !)
       if (suppressBuilding) continue;
       if (theme === 'AIRPORT_CORRIDOR' && side > 0 && hash > 0.52) {
@@ -4637,13 +4844,18 @@ export class CabViewRenderer {
     cam: Camera3D,
     sPos: number,
     oppCenter: number,
-    gantryMode: 'DUAL' | 'OUTER_RIGHT' | 'OUTER_LEFT_SINGLE'
+    gantryMode: 'DUAL' | 'OUTER_RIGHT' | 'OUTER_LEFT_SINGLE',
+    curvature = 0
   ) {
+    // Rappel radial LAC adapté aux courbes (anti-cheminement et tirage vers l'extérieur de la courbe)
+    const pullOff = Math.max(-0.32, Math.min(0.32, curvature * 68));
+    const tightCurve = Math.abs(curvature) > 0.002;
+
     if (gantryMode === 'OUTER_LEFT_SINGLE') {
-      const postX = oppCenter - 3.3;
+      const postX = oppCenter - 3.3 - (curvature > 0.002 ? 0.35 : 0);
       const postBase = cam.project(postX, 0.03, sPos);
       const postTop = cam.project(postX, 6.1, sPos);
-      const wireL = cam.project(oppCenter, 5.4, sPos);
+      const wireL = cam.project(oppCenter + pullOff * 0.45, 5.4, sPos);
       if (!postBase || !postTop) return;
 
       const mastScale = (postBase.scale + postTop.scale) * 0.5;
@@ -4654,6 +4866,17 @@ export class CabViewRenderer {
       ctx.lineTo(postTop.x, postTop.y);
       if (wireL) ctx.lineTo(wireL.x, wireL.y);
       ctx.stroke();
+
+      if (tightCurve && wireL) {
+        const braceAnchor = cam.project(postX, 4.9, sPos);
+        if (braceAnchor) {
+          ctx.lineWidth = Math.max(0.65, mastScale * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(braceAnchor.x, braceAnchor.y);
+          ctx.lineTo(wireL.x, wireL.y);
+          ctx.stroke();
+        }
+      }
       return;
     }
 
@@ -4662,7 +4885,7 @@ export class CabViewRenderer {
       const postBase = cam.project(3.35, 0.03, sPos);
       const postTop = cam.project(3.35, 6.1, sPos);
       const farTop = cam.project(oppCenter - 1.8, 6.1, sPos);
-      const wireR = cam.project(0, 5.4, sPos);
+      const wireR = cam.project(pullOff * 0.45, 5.4, sPos);
       if (!postBase || !postTop) return;
 
       const mastScale = (postBase.scale + postTop.scale) * 0.5;
@@ -4684,11 +4907,12 @@ export class CabViewRenderer {
       return;
     }
 
-    const midX = oppCenter * 0.5;
+    // En virage serré, décalage léger du mât central vers l'extérieur pour limiter la tension du bras
+    const midX = oppCenter * 0.5 - (tightCurve ? Math.sign(curvature) * 0.18 : 0);
     const base = cam.project(midX, 0.03, sPos);
     const top = cam.project(midX, 6.1, sPos);
-    const armRight = cam.project(0.15, 5.4, sPos);
-    const armLeft = cam.project(oppCenter - 0.15, 5.4, sPos);
+    const armRight = cam.project(0.12 + pullOff * 0.5, 5.4, sPos);
+    const armLeft = cam.project(oppCenter - 0.12 + pullOff * 0.5, 5.4, sPos);
     if (!base || !top) return;
 
     const mastScale = (base.scale + top.scale) * 0.5;
@@ -4704,10 +4928,18 @@ export class CabViewRenderer {
     if (armRight) {
       ctx.moveTo(top.x, top.y + (base.y - top.y) * 0.12);
       ctx.lineTo(armRight.x, armRight.y);
+      if (tightCurve) {
+        ctx.moveTo(top.x, top.y + (base.y - top.y) * 0.25);
+        ctx.lineTo(armRight.x, armRight.y);
+      }
     }
     if (armLeft) {
       ctx.moveTo(top.x, top.y + (base.y - top.y) * 0.12);
       ctx.lineTo(armLeft.x, armLeft.y);
+      if (tightCurve) {
+        ctx.moveTo(top.x, top.y + (base.y - top.y) * 0.25);
+        ctx.lineTo(armLeft.x, armLeft.y);
+      }
     }
     ctx.stroke();
   }
@@ -4758,17 +4990,27 @@ export class CabViewRenderer {
     const frontFacing = this.isSignalFrontFacing(cam, sPos, faceDir);
     if (!frontFacing) return;
 
+    const isLowSpeed = limitKmh <= 40;
     const tex = this.getWorldSignTexture(`TIV:${limitKmh}`, 128, 128, (c, w, h) => {
       c.fillStyle = '#0F172A';
       c.fillRect(0, 0, w, h);
-      c.strokeStyle = '#F8FAFC';
+      c.strokeStyle = isLowSpeed ? '#F59E0B' : '#F8FAFC';
       c.lineWidth = 10;
       c.strokeRect(5, 5, w - 10, h - 10);
-      c.fillStyle = '#FFFFFF';
-      c.font = '800 66px "JetBrains Mono", monospace';
+      if (isLowSpeed) {
+        c.fillStyle = '#F59E0B';
+        c.fillRect(10, 10, w - 20, 22);
+        c.fillStyle = '#0F172A';
+        c.font = '800 16px "Outfit", sans-serif';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('ZONE LENTE', w * 0.5, 22);
+      }
+      c.fillStyle = isLowSpeed ? '#FDE68A' : '#FFFFFF';
+      c.font = `800 ${isLowSpeed ? 58 : 66}px "JetBrains Mono", monospace`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText(String(limitKmh), w * 0.5, h * 0.52);
+      c.fillText(String(limitKmh), w * 0.5, isLowSpeed ? h * 0.62 : h * 0.52);
     });
     const faceS = sPos + faceDir * (depthHalf + 0.005);
     this.drawTexturedQuadCross(ctx, cam, tex, faceS, xPos - hw, xPos + hw, 2.7 - hw, 2.7 + hw, 1);
@@ -5239,7 +5481,9 @@ export class CabViewRenderer {
           sielInfo?.clockLabel ?? '08H00',
           sielInfo?.lineDisruptionMessage ?? null,
           timeMs,
-          Boolean(sielInfo?.interruptedZone)
+          Boolean(sielInfo?.interruptedZone),
+          Boolean(sielInfo?.endOfService),
+          sielInfo?.endOfServiceMessage ?? null
         );
         const lcdFaceS = cam.camS < boardS ? boardS - depthHalf - 0.006 : boardS + depthHalf + 0.006;
         this.drawTexturedQuadCross(
@@ -6078,6 +6322,10 @@ export class CabViewRenderer {
           isTrack2Plat ? sielInfo.dir2Arrivals : sielInfo.dir1Arrivals
         )?.slice(0, 2) ?? [];
 
+        const platEndOfService = isTrack2Plat
+          ? Boolean(sielInfo.dir2EndOfService)
+          : Boolean(sielInfo.dir1EndOfService);
+
         const sielTex = this.getSielBoardTexture(
           sielInfo.stationName,
           platDest,
@@ -6085,7 +6333,9 @@ export class CabViewRenderer {
           sielInfo.clockLabel ?? '08H00',
           sielInfo.lineDisruptionMessage ?? null,
           timeMs,
-          Boolean(sielInfo.interruptedZone)
+          Boolean(sielInfo.interruptedZone),
+          platEndOfService,
+          sielInfo.endOfServiceMessage ?? null
         );
         this.drawTexturedQuadCross(
           ctx,
@@ -11472,6 +11722,67 @@ export class CabViewRenderer {
           '#FFFFFF',
           2.6
         );
+      } else if (ix.isRoundabout) {
+        // Tabliers de traversée nord et sud du rond-point sur la plateforme tramway [-5.8, +2.2]
+        const ringR = (ix.roundaboutRadiusM ?? 16) * 0.76;
+        const bandHalf = 4.6;
+        for (const sMid of [ix.s + ringR, ix.s - ringR]) {
+          this.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(-5.8, 0.036, sMid + bandHalf),
+              cam.projectRaw(2.2, 0.036, sMid + bandHalf),
+              cam.projectRaw(2.2, 0.036, sMid - bandHalf),
+              cam.projectRaw(-5.8, 0.036, sMid - bandHalf),
+            ],
+            '#2C333D'
+          );
+          // Lignes de cédez-le-passage discontinues aux entrées de traversée tramway
+          for (let ds = -bandHalf + 0.7; ds <= bandHalf - 0.7; ds += 1.4) {
+            const xStop = sMid > ix.s ? 2.55 : -6.15;
+            this.drawClippedLine(
+              ctx,
+              cam,
+              cam.projectRaw(xStop, 0.041, sMid + ds - 0.4),
+              cam.projectRaw(xStop, 0.041, sMid + ds + 0.4),
+              'rgba(248, 250, 252, 0.84)',
+              2.2
+            );
+          }
+        }
+        // Îlot central en béton traversé entre les deux arcs de circulation
+        const rIsl = (ix.roundaboutRadiusM ?? 16) * 0.45;
+        this.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(-5.8, 0.029, ix.s + rIsl * 0.7),
+            cam.projectRaw(2.2, 0.029, ix.s + rIsl * 0.7),
+            cam.projectRaw(2.2, 0.029, ix.s - rIsl * 0.7),
+            cam.projectRaw(-5.8, 0.029, ix.s - rIsl * 0.7),
+          ],
+          '#3B4654'
+        );
+        // Marquage circulaire discontinu d'anneau à droite et à gauche
+        const cx = -1.8;
+        const markR = (ix.roundaboutRadiusM ?? 16) * 0.76;
+        for (let k = 0; k < 12; k++) {
+          const a0 = (k / 12) * Math.PI * 2;
+          const a1 = ((k + 0.45) / 12) * Math.PI * 2;
+          const x0 = cx + Math.cos(a0) * markR;
+          const x1 = cx + Math.cos(a1) * markR;
+          if ((x0 < -6.2 && x1 < -6.2) || (x0 > 2.6 && x1 > 2.6)) {
+            this.drawClippedLine(
+              ctx,
+              cam,
+              cam.projectRaw(x0, 0.026, ix.s + Math.sin(a0) * markR),
+              cam.projectRaw(x1, 0.026, ix.s + Math.sin(a1) * markR),
+              'rgba(226, 232, 240, 0.48)',
+              1.6
+            );
+          }
+        }
       } else {
         // Tablier routier propre uniquement sur le gabarit tramway [-5.8, +2.2] à y=0.036 (au-dessus du gazon, sous les rails y=0.055)
         this.drawClippedQuad(
@@ -11673,10 +11984,15 @@ export class CabViewRenderer {
         });
       }
     } else if (ix.kind === 'INTERSECTION') {
+      const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 16) * 0.76 : 0;
       for (const v of ix.vehicles) {
-        const sLane = ix.s + (v.lane === 0 ? -2.3 : 2.3);
-        pushIxItem(sLane, v.lateralPos, 0.8, () => {
-          const pBase = cam.project(v.lateralPos, 0.05, sLane);
+        const isCirc = ix.isRoundabout && v.roundaboutAngleRad !== undefined;
+        const ang = v.roundaboutAngleRad ?? 0;
+        const vx = isCirc ? -1.8 + Math.cos(ang) * ringR : v.lateralPos;
+        const sLane = isCirc ? ix.s + Math.sin(ang) * ringR : ix.s + (v.lane === 0 ? -2.3 : 2.3);
+        const faceSign: 1 | -1 = isCirc ? (-Math.sin(ang) >= 0 ? 1 : -1) : v.lane === 0 ? 1 : -1;
+        pushIxItem(sLane, vx, 0.8, () => {
+          const pBase = cam.project(vx, 0.05, sLane);
           if (!pBase) return;
           const vScale = pBase.scale;
           const wPx = vScale * (v.type === 'BUS' ? 7.4 : v.type === 'VAN' ? 4.8 : 4.1);
@@ -11690,7 +12006,7 @@ export class CabViewRenderer {
             pBase.y,
             wPx,
             hPx,
-            v.lane === 0 ? 1 : -1,
+            faceSign,
             {
               kind: v.type,
               color: v.color,
@@ -12834,7 +13150,8 @@ export class CabViewRenderer {
     swayX = 0,
     swayY = 0,
     daylight = 1,
-    damaged = false
+    damaged = false,
+    rollRad = 0
   ) {
     // Voile de mise hors tension quand le tram est éteint
     if (!powered) {
@@ -12844,6 +13161,12 @@ export class CabViewRenderer {
 
     ctx.save();
     ctx.translate(swayX, swayY);
+    const frameRoll = Math.max(-0.025, Math.min(0.025, rollRad * 0.24));
+    if (Math.abs(frameRoll) > 0.0002) {
+      ctx.translate(width * 0.5, height * 0.65);
+      ctx.rotate(frameRoll);
+      ctx.translate(-width * 0.5, -height * 0.65);
+    }
 
     if (damaged) {
       // Pare-brise étoilé & trace d'impact vus depuis la cabine conducteur
@@ -12876,61 +13199,141 @@ export class CabViewRenderer {
       ctx.restore();
     }
 
-    // Visière pare-soleil supérieure cabine + sérigraphie noire vitrage Citadis 405 (gradient caché)
+    // Visière pare-soleil supérieure arrondie + sérigraphie douce vitrage Citadis / Dualis
     const roundedH = Math.round(height);
     if (!this.visorGradCache || this.visorGradCacheH !== roundedH) {
-      const vg = ctx.createLinearGradient(0, -height * 0.35, 0, height * 0.12);
+      const vg = ctx.createLinearGradient(0, -height * 0.28, 0, height * 0.12);
       vg.addColorStop(0, 'rgba(7, 11, 16, 0.96)');
-      vg.addColorStop(0.72, 'rgba(11, 17, 23, 0.45)');
+      vg.addColorStop(0.68, 'rgba(11, 17, 23, 0.42)');
       vg.addColorStop(1, 'rgba(7, 11, 16, 0)');
       this.visorGradCache = vg;
       this.visorGradCacheH = roundedH;
     }
     ctx.fillStyle = this.visorGradCache;
-    ctx.fillRect(-width * 0.6, -height * 0.4, width * 2.2, height * 0.54);
+    ctx.beginPath();
+    ctx.moveTo(-width * 0.6, -height * 0.4);
+    ctx.lineTo(width * 1.6, -height * 0.4);
+    ctx.lineTo(width * 1.6, height * 0.11);
+    ctx.quadraticCurveTo(width * 0.5, height * 0.045, -width * 0.6, height * 0.11);
+    ctx.closePath();
+    ctx.fill();
 
-    // Léger reflet du pupitre sur le bas du pare-brise la nuit / au crépuscule
-    if (daylight < 0.65 && powered) {
-      ctx.fillStyle = `rgba(148, 163, 184, ${((0.65 - daylight) * 0.06).toFixed(3)})`;
-      ctx.fillRect(0, height * 0.82, width, height * 0.2);
-    }
-
-    // Montants de pare-brise A gauche & droite avec chanfrein métallique discret
+    // Arche de pavillon supérieure arrondie & joint souple pare-brise
     ctx.fillStyle = '#0B1117';
     ctx.beginPath();
     ctx.moveTo(-width * 0.6, -height * 0.4);
-    ctx.lineTo(width * 0.036, -height * 0.4);
-    ctx.lineTo(width * 0.016, height * 1.4);
+    ctx.lineTo(width * 1.6, -height * 0.4);
+    ctx.lineTo(width * 1.6, height * 0.04);
+    ctx.quadraticCurveTo(width * 0.5, -height * 0.004, -width * 0.6, height * 0.04);
+    ctx.closePath();
+    ctx.fill();
+
+    // Léger reflet du pupitre sur le bas du pare-brise la nuit / au crépuscule
+    if (daylight < 0.65 && powered) {
+      ctx.fillStyle = `rgba(148, 163, 184, ${((0.65 - daylight) * 0.055).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(0, height * 0.85);
+      ctx.quadraticCurveTo(width * 0.5, height * 0.82, width, height * 0.85);
+      ctx.lineTo(width, height * 1.05);
+      ctx.lineTo(0, height * 1.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Montants de pare-brise arrondis et profilés gauche & droite (avec courbures haut/bas panoramiques)
+    const pTopL = width * 0.044;
+    const pBotL = width * 0.022;
+    ctx.fillStyle = '#0B1117';
+    ctx.beginPath();
+    ctx.moveTo(-width * 0.6, -height * 0.4);
+    ctx.lineTo(width * 0.14, -height * 0.4);
+    ctx.quadraticCurveTo(width * 0.085, height * 0.022, pTopL, height * 0.095);
+    ctx.bezierCurveTo(width * 0.026, height * 0.36, width * 0.022, height * 0.7, pBotL, height * 0.91);
+    ctx.quadraticCurveTo(width * 0.042, height * 0.97, width * 0.12, height * 1.18);
     ctx.lineTo(-width * 0.6, height * 1.4);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(71, 85, 105, 0.42)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(width * 0.036, -height * 0.4);
-    ctx.lineTo(width * 0.016, height * 1.4);
+    ctx.moveTo(width * 0.115, height * 0.014);
+    ctx.quadraticCurveTo(width * 0.062, height * 0.024, pTopL, height * 0.095);
+    ctx.bezierCurveTo(width * 0.026, height * 0.36, width * 0.022, height * 0.7, pBotL, height * 0.91);
     ctx.stroke();
 
+    const pTopR = width * 0.956;
+    const pBotR = width * 0.978;
     ctx.fillStyle = '#0B1117';
     ctx.beginPath();
     ctx.moveTo(width * 1.6, -height * 0.4);
-    ctx.lineTo(width * 0.964, -height * 0.4);
-    ctx.lineTo(width * 0.984, height * 1.4);
+    ctx.lineTo(width * 0.86, -height * 0.4);
+    ctx.quadraticCurveTo(width * 0.915, height * 0.022, pTopR, height * 0.095);
+    ctx.bezierCurveTo(width * 0.974, height * 0.36, width * 0.978, height * 0.7, pBotR, height * 0.91);
+    ctx.quadraticCurveTo(width * 0.958, height * 0.97, width * 0.88, height * 1.18);
     ctx.lineTo(width * 1.6, height * 1.4);
     ctx.closePath();
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(width * 0.964, -height * 0.4);
-    ctx.lineTo(width * 0.984, height * 1.4);
+    ctx.moveTo(width * 0.885, height * 0.014);
+    ctx.quadraticCurveTo(width * 0.938, height * 0.024, pTopR, height * 0.095);
+    ctx.bezierCurveTo(width * 0.974, height * 0.36, width * 0.978, height * 0.7, pBotR, height * 0.91);
     ctx.stroke();
 
-    // Rétroviseur extérieur droit discret en haut de montant
-    ctx.fillStyle = '#1E293B';
-    ctx.fillRect(width * 0.955, height * 0.14, width * 0.032, height * 0.085);
+    // Casquette inférieure de pupitre adoucie et arrondie (n'obstrue pas la voie, rejoint le pupitre bas)
+    if (!this.cowlGradCache || this.cowlGradCacheH !== roundedH) {
+      const cg = ctx.createLinearGradient(0, height * 0.92, 0, height * 1.08);
+      cg.addColorStop(0, '#16202E');
+      cg.addColorStop(0.45, '#0E1621');
+      cg.addColorStop(1, '#080D14');
+      this.cowlGradCache = cg;
+      this.cowlGradCacheH = roundedH;
+    }
+    ctx.fillStyle = this.cowlGradCache;
+    ctx.beginPath();
+    ctx.moveTo(-width * 0.15, height * 1.12);
+    ctx.lineTo(-width * 0.15, height * 0.95);
+    ctx.quadraticCurveTo(width * 0.5, height * 0.918, width * 1.15, height * 0.95);
+    ctx.lineTo(width * 1.15, height * 1.12);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.36)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.025, height * 0.946);
+    ctx.quadraticCurveTo(width * 0.5, height * 0.918, width * 0.975, height * 0.946);
+    ctx.stroke();
+
+    // Rétroviseurs extérieurs profilés arrondis gauche & droite
+    const mirrorW = Math.max(18, width * 0.028);
+    const mirrorH = Math.max(36, height * 0.088);
+    const mirrorY = height * 0.135;
+    // Bras + coque gauche discrète
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.028, mirrorY + mirrorH * 0.45);
+    ctx.quadraticCurveTo(width * 0.015, mirrorY + mirrorH * 0.42, width * 0.006, mirrorY + mirrorH * 0.48);
+    ctx.stroke();
+    ctx.fillStyle = '#182230';
+    ctx.beginPath();
+    ctx.roundRect(width * 0.006, mirrorY, mirrorW * 0.82, mirrorH, 8);
+    ctx.fill();
+    // Bras + coque droite principale
+    ctx.beginPath();
+    ctx.moveTo(width * 0.968, mirrorY + mirrorH * 0.45);
+    ctx.quadraticCurveTo(width * 0.978, mirrorY + mirrorH * 0.4, width * 0.988, mirrorY + mirrorH * 0.48);
+    ctx.stroke();
+    ctx.fillStyle = '#182230';
+    ctx.beginPath();
+    ctx.roundRect(width * 0.955, mirrorY, mirrorW, mirrorH, 9);
+    ctx.fill();
     ctx.fillStyle = '#334155';
-    ctx.fillRect(width * 0.958, height * 0.15, width * 0.024, height * 0.065);
+    ctx.beginPath();
+    ctx.roundRect(width * 0.958, mirrorY + 4, mirrorW * 0.74, mirrorH - 8, 6);
+    ctx.fill();
 
     // Discret badge cabine active en haut à gauche du pare-brise (stylisé Citadis Dualis sur T14)
     const isT14 = this.lastEngine?.lineId === 'T14';
@@ -12942,7 +13345,7 @@ export class CabViewRenderer {
           : 'rgba(15, 23, 42, 0.65)'
         : 'rgba(127, 29, 29, 0.78)';
     ctx.beginPath();
-    ctx.roundRect(width * 0.048, 10, isT14 ? 148 : 92, 22, 5);
+    ctx.roundRect(width * 0.056, 12, isT14 ? 148 : 96, 22, 8);
     ctx.fill();
     if (isT14) {
       ctx.strokeStyle = damaged ? '#F87171' : '#00A88F';
@@ -12960,8 +13363,8 @@ export class CabViewRenderer {
         : powered
           ? `${lineTag} · CABINE ${activeCab}`
           : `${lineTag} · CAB ${activeCab} · OFF`,
-      width * 0.048 + (isT14 ? 74 : 46),
-      21
+      width * 0.056 + (isT14 ? 74 : 48),
+      23
     );
 
     ctx.restore();
@@ -13059,7 +13462,9 @@ function drawT9SielBoard(
   clockLabel: string,
   lineDisruptionMessage: string | null,
   timeMs: number,
-  interruptedZone = false
+  interruptedZone = false,
+  endOfService = false,
+  endOfServiceMessage: string | null = null
 ) {
   ctx.save();
   const radius = Math.min(7, h * 0.14);
@@ -13122,6 +13527,7 @@ function drawT9SielBoard(
   const ledFontPx = Math.max(7, Math.round(lh * 0.255));
   const rowYs = [ly + lh * 0.21, ly + lh * 0.5];
   const blinkOn = Math.floor(timeMs / 480) % 2 === 0;
+  const hasLastTramRow = arrivals.some((a) => a.isLastTram);
 
   ctx.textBaseline = 'middle';
 
@@ -13133,11 +13539,26 @@ function drawT9SielBoard(
     ctx.fillStyle = '#FEF08A';
     ctx.font = `800 ${bannerFontPx}px "JetBrains Mono", monospace`;
     ctx.fillText('TRAFIC INTERROMPU', lx + lw * 0.5, ly + lh * 0.34, lw * 0.86);
+  } else if (endOfService) {
+    const bannerFontPx = Math.max(8, Math.round(lh * 0.28));
+    ctx.fillStyle = '#1C1917';
+    ctx.fillRect(lx + lw * 0.03, ly + lh * 0.08, lw * 0.94, lh * 0.52);
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = Math.max(0.8, h * 0.015);
+    ctx.strokeRect(lx + lw * 0.03, ly + lh * 0.08, lw * 0.94, lh * 0.52);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FBBF24';
+    ctx.font = `800 ${bannerFontPx}px "JetBrains Mono", monospace`;
+    ctx.fillText('FIN DE SERVICE', lx + lw * 0.5, ly + lh * 0.26, lw * 0.88);
+    ctx.fillStyle = '#FDE68A';
+    ctx.font = `700 ${Math.max(6, Math.round(lh * 0.165))}px "JetBrains Mono", monospace`;
+    ctx.fillText('DERNIER TRAM PASSÉ', lx + lw * 0.5, ly + lh * 0.48, lw * 0.88);
   } else {
     for (let r = 0; r < 2; r++) {
       const arr = arrivals[r];
       const ry = rowYs[r];
-      const destText = (arr?.destinationLabel || fallbackDest).slice(0, 22);
+      const destBase = arr?.destinationLabel || fallbackDest;
+      const destText = (arr?.isLastTram ? `${destBase.slice(0, 14)} · DER.` : destBase).slice(0, 22);
 
       ctx.font = `700 ${ledFontPx}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'left';
@@ -13169,29 +13590,39 @@ function drawT9SielBoard(
           ctx.fillStyle = '#FBBF24';
           ctx.fillText(`${arr.etaMinutes}`, lx + lw * 0.985, ry, lw * 0.25);
         }
-      } else {
+      } else if (!hasLastTramRow) {
         ctx.fillStyle = '#78350F';
         ctx.fillText('--', lx + lw * 0.985, ry);
       }
     }
   }
 
-  // 3e ligne LED : Heure courante (ex: 17H59) + défilement automatique de perturbation ligne T9
+  // 3e ligne LED : Heure courante (ex: 17H59) + défilement automatique de perturbation ou fin de service
   const bottomY = ly + lh * 0.81;
   const bottomFontPx = Math.max(6, Math.round(lh * 0.22));
   ctx.font = `700 ${bottomFontPx}px "JetBrains Mono", monospace`;
+  const effectiveNotice =
+    lineDisruptionMessage ??
+    (endOfService
+      ? 'FIN DE SERVICE · DERNIER TRAM PASSÉ · REPRISE DEMAIN'
+      : hasLastTramRow || endOfServiceMessage
+        ? 'DERNIER TRAM · FIN DE SERVICE EN COURS'
+        : null);
 
-  if (lineDisruptionMessage && lw >= 70) {
+  if (effectiveNotice && lw >= 70) {
     const clockZoneW = lw * 0.26;
     const marqueeW = lw - clockZoneW - lw * 0.04;
     ctx.save();
     ctx.beginPath();
     ctx.rect(lx + 2, ly + lh * 0.63, marqueeW, lh * 0.35);
     ctx.clip();
-    const isRecoveryMsg = lineDisruptionMessage.startsWith('Fin de perturbation');
+    const isRecoveryMsg = Boolean(lineDisruptionMessage?.startsWith('Fin de perturbation'));
+    const isEndNotice = !lineDisruptionMessage;
     const tickerText = isRecoveryMsg
-      ? `✓ ${lineDisruptionMessage.toUpperCase()}   `
-      : `⚠ ${lineDisruptionMessage.toUpperCase()}   `;
+      ? `✓ ${effectiveNotice.toUpperCase()}   `
+      : isEndNotice
+        ? `● ${effectiveNotice.toUpperCase()}   `
+        : `⚠ ${effectiveNotice.toUpperCase()}   `;
     const measuredW = ctx.measureText(tickerText).width;
     const textW = Math.max(marqueeW * 1.15, measuredW);
     const speedPxPerMs = Math.max(0.0075, bottomFontPx * 0.0013);

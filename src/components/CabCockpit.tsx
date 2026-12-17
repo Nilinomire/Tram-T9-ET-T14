@@ -624,6 +624,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     (canPowerOff ||
       canExitSeat ||
       canPowerOn ||
+      Boolean(snapshot.playerLockedToOrlyDepot) ||
       tram.terminusPhase !== 'NONE');
 
   useEffect(() => {
@@ -1172,7 +1173,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 </button>
               )}
 
-              {tram.terminusPhase !== 'NONE' && tram.speedKmh < 0.5 && (
+              {snapshot.playerLockedToOrlyDepot && (
+                <div className="pointer-events-none flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-950/90 px-3 py-1.5 text-[11px] font-bold text-amber-200 shadow-lg">
+                  <span>Fin de service · Dépôt d’Orly verrouillé (retournement désactivé)</span>
+                </div>
+              )}
+
+              {(tram.terminusPhase !== 'NONE' || snapshot.playerLockedToOrlyDepot) && tram.speedKmh < 0.5 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1184,7 +1191,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-600 bg-[#0E1622]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
                 >
                   <Flag className="h-3.5 w-3.5 text-emerald-400 pointer-events-none" />
-                  <span>Terminer · Bilan</span>
+                  <span>{tram.terminusPhase === 'TO_DEPOT' ? 'Terminer au dépôt · Bilan' : 'Terminer · Bilan'}</span>
                 </button>
               )}
             </div>

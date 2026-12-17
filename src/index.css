@@ -75,6 +75,21 @@ canvas {
   touch-action: pan-y;
 }
 
+.cockpit-touch .saeiv-scroll .pcc-map-scroll,
+.cockpit-touch .saeiv-scroll .pcc-map-scroll *,
+.pcc-map-scroll,
+.pcc-map-scroll * {
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.cockpit-touch .saeiv-scroll.pcc-scroll-locked,
+.saeiv-scroll.pcc-scroll-locked {
+  overflow-y: hidden !important;
+  touch-action: pan-x !important;
+}
+
 /* Scrollbar discrète et défilement tactile fluide pour les listes SAEIV */
 .saeiv-scroll {
   touch-action: pan-y;

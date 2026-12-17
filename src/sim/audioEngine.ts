@@ -5,7 +5,17 @@
 class TramAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private interiorBus: GainNode | null = null;
+  private interiorFilter: BiquadFilterNode | null = null;
+  private exteriorBus: GainNode | null = null;
+  private exteriorFilter: BiquadFilterNode | null = null;
+  private intPanNode: StereoPannerNode | null = null;
+  private extPanNode: StereoPannerNode | null = null;
+  private extPanPool: StereoPannerNode[] = [];
+  private intPanPool: StereoPannerNode[] = [];
   private noiseBuf: AudioBuffer | null = null;
+  private readonly maxActiveVoices = 14;
+  private activeVoiceEnds: number[] = [];
 
   // Couches continues
   private inverterOsc1: OscillatorNode | null = null;
@@ -40,6 +50,12 @@ class TramAudioEngine {
   private passengerMurmurMidFilter: BiquadFilterNode | null = null;
   private passengerLfo1: OscillatorNode | null = null;
   private passengerLfo2: OscillatorNode | null = null;
+
+  // Ambiance extérieure quai / ville / circulation
+  private platformAmbientGain: GainNode | null = null;
+  private platformAmbientFilter: BiquadFilterNode | null = null;
+  private platformTrafficGain: GainNode | null = null;
+  private platformTrafficFilter: BiquadFilterNode | null = null;
 
   private muted = false;
   private voiceEnabled = true;
@@ -103,6 +119,54 @@ class TramAudioEngine {
       master.connect(ctx.destination);
       this.masterGain = master;
 
+      // Bus séparés Intérieur Rame vs Extérieur / Quai / Environnement
+      const intFilter = ctx.createBiquadFilter();
+      intFilter.type = 'lowpass';
+      intFilter.frequency.value = 18000;
+      const intBus = ctx.createGain();
+      intBus.gain.value = 1.0;
+      intFilter.connect(intBus);
+      intBus.connect(master);
+      this.interiorFilter = intFilter;
+      this.interiorBus = intBus;
+
+      const extFilter = ctx.createBiquadFilter();
+      extFilter.type = 'lowpass';
+      extFilter.frequency.value = 18000;
+      const extBus = ctx.createGain();
+      extBus.gain.value = 1.0;
+      extFilter.connect(extBus);
+      extBus.connect(master);
+      this.exteriorFilter = extFilter;
+      this.exteriorBus = extBus;
+
+      // Panoramique continu des couches de la rame active
+      const intPan = ctx.createStereoPanner();
+      intPan.pan.value = 0;
+      intPan.connect(intFilter);
+      this.intPanNode = intPan;
+
+      const extPan = ctx.createStereoPanner();
+      extPan.pan.value = 0;
+      extPan.connect(extFilter);
+      this.extPanNode = extPan;
+
+      // Pool réutilisable de 9 canaux stéréo par bus (zéro allocation StereoPannerNode par effet)
+      this.extPanPool = [];
+      this.intPanPool = [];
+      for (let i = 0; i < 9; i++) {
+        const panVal = -1 + i * 0.25;
+        const ep = ctx.createStereoPanner();
+        ep.pan.value = panVal;
+        ep.connect(extFilter);
+        this.extPanPool.push(ep);
+
+        const ip = ctx.createStereoPanner();
+        ip.pan.value = panVal;
+        ip.connect(intFilter);
+        this.intPanPool.push(ip);
+      }
+
       // Buffer de bruit rose/brun 2s partagé
       const bufferSize = ctx.sampleRate * 2;
       const noiseBuf = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
@@ -116,10 +180,10 @@ class TramAudioEngine {
       this.noiseBuf = noiseBuf;
       this.gongSampleBuffer = this.buildT9GongBuffer(ctx);
 
-      // 1. Onduleur IGBT Citadis 405
+      // 1. Onduleur IGBT Citadis 405 (bus intérieur / caisse)
       const invGain = ctx.createGain();
       invGain.gain.value = 0;
-      invGain.connect(master);
+      invGain.connect(intPan);
       this.inverterGain = invGain;
 
       const osc1 = ctx.createOscillator();
@@ -139,10 +203,10 @@ class TramAudioEngine {
       osc2.start();
       this.inverterOsc2 = osc2;
 
-      // 2. Convertisseur statique / ventilation auxiliaire cabine
+      // 2. Convertisseur statique / ventilation auxiliaire cabine (bus intérieur)
       const auxGain = ctx.createGain();
       auxGain.gain.value = 0;
-      auxGain.connect(master);
+      auxGain.connect(intPan);
       this.auxHumGain = auxGain;
 
       const auxOsc = ctx.createOscillator();
@@ -152,7 +216,7 @@ class TramAudioEngine {
       auxOsc.start();
       this.auxHumOsc = auxOsc;
 
-      // 3. Roulement acier sur rail
+      // 3. Roulement acier sur rail (bus extérieur)
       const railSrc = ctx.createBufferSource();
       railSrc.buffer = noiseBuf;
       railSrc.loop = true;
@@ -166,10 +230,10 @@ class TramAudioEngine {
       this.railNoiseGain = railGain;
       railSrc.connect(railFilter);
       railFilter.connect(railGain);
-      railGain.connect(master);
+      railGain.connect(extPan);
       railSrc.start();
 
-      // 4. Souffle aérodynamique & pantographe à haute vitesse
+      // 4. Souffle aérodynamique & pantographe à haute vitesse (bus extérieur)
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = noiseBuf;
       windSrc.loop = true;
@@ -183,10 +247,10 @@ class TramAudioEngine {
       this.windNoiseGain = windGain;
       windSrc.connect(windFilter);
       windFilter.connect(windGain);
-      windGain.connect(master);
+      windGain.connect(extPan);
       windSrc.start();
 
-      // 5. Souffle pneumatique sablière
+      // 5. Souffle pneumatique sablière (bus extérieur)
       const sandSrc = ctx.createBufferSource();
       sandSrc.buffer = noiseBuf;
       sandSrc.loop = true;
@@ -198,11 +262,10 @@ class TramAudioEngine {
       this.sandNoiseGain = sandGain;
       sandSrc.connect(sandFilter);
       sandFilter.connect(sandGain);
-      sandGain.connect(master);
+      sandGain.connect(extPan);
       sandSrc.start();
 
-      // 6. Frottement réaliste de bogie & boudin de roue dans le rail à gorge en courbe
-      // (a) Grondement grave de ripage des essieux sur les traverses/rail
+      // 6. Frottement réaliste de bogie & boudin de roue dans le rail à gorge en courbe (bus extérieur)
       const curveRumbleSrc = ctx.createBufferSource();
       curveRumbleSrc.buffer = noiseBuf;
       curveRumbleSrc.loop = true;
@@ -214,12 +277,11 @@ class TramAudioEngine {
       curveRumbleGain.gain.value = 0;
       curveRumbleSrc.connect(curveRumbleFilter);
       curveRumbleFilter.connect(curveRumbleGain);
-      curveRumbleGain.connect(master);
+      curveRumbleGain.connect(extPan);
       curveRumbleSrc.start();
       this.curveRumbleFilter = curveRumbleFilter;
       this.curveRumbleGain = curveRumbleGain;
 
-      // (b) Frottement métallique médium du boudin dans le contre-rail (bruit filtré organique, sans sifflement pur)
       const curveRubSrc = ctx.createBufferSource();
       curveRubSrc.buffer = noiseBuf;
       curveRubSrc.loop = true;
@@ -231,12 +293,11 @@ class TramAudioEngine {
       curveRubGain.gain.value = 0;
       curveRubSrc.connect(curveRubFilter);
       curveRubFilter.connect(curveRubGain);
-      curveRubGain.connect(master);
+      curveRubGain.connect(extPan);
       curveRubSrc.start();
       this.curveRubFilter = curveRubFilter;
       this.curveRubGain = curveRubGain;
 
-      // (c) Résonance stick-slip douce et feutrée en courbe très serrée (bande étroite de bruit, jamais d'onde sinus stridente)
       const curveFlangeSrc = ctx.createBufferSource();
       curveFlangeSrc.buffer = noiseBuf;
       curveFlangeSrc.loop = true;
@@ -248,15 +309,15 @@ class TramAudioEngine {
       curveFlangeGain.gain.value = 0;
       curveFlangeSrc.connect(curveFlangeFilter);
       curveFlangeFilter.connect(curveFlangeGain);
-      curveFlangeGain.connect(master);
+      curveFlangeGain.connect(extPan);
       curveFlangeSrc.start();
       this.curveFlangeFilter = curveFlangeFilter;
       this.curveFlangeGain = curveFlangeGain;
 
-      // 7. Frottement garnitures de frein avant arrêt
+      // 7. Frottement garnitures de frein avant arrêt (bus extérieur)
       const brakeGain = ctx.createGain();
       brakeGain.gain.value = 0;
-      brakeGain.connect(master);
+      brakeGain.connect(extPan);
       this.brakeGroanGain = brakeGain;
       const brakeOsc = ctx.createOscillator();
       brakeOsc.type = 'sawtooth';
@@ -269,7 +330,7 @@ class TramAudioEngine {
       brakeOsc.start();
       this.brakeGroanOsc = brakeOsc;
 
-      // 8. Pluie sur pare-brise & toiture
+      // 8. Pluie sur pare-brise & environnement extérieur (bus extérieur)
       const rainSrc = ctx.createBufferSource();
       rainSrc.buffer = noiseBuf;
       rainSrc.loop = true;
@@ -281,10 +342,10 @@ class TramAudioEngine {
       this.rainGain = rainGain;
       rainSrc.connect(rainFilter);
       rainFilter.connect(rainGain);
-      rainGain.connect(master);
+      rainGain.connect(extFilter);
       rainSrc.start();
 
-      // 9. Bourdonnement moteur de traction Citadis (stator/couple selon puissance)
+      // 9. Bourdonnement moteur de traction Citadis (bus intérieur)
       const motorGain = ctx.createGain();
       motorGain.gain.value = 0;
       const motorFilter = ctx.createBiquadFilter();
@@ -292,7 +353,7 @@ class TramAudioEngine {
       motorFilter.frequency.value = 260;
       motorFilter.Q.value = 1.4;
       motorFilter.connect(motorGain);
-      motorGain.connect(master);
+      motorGain.connect(intPan);
       this.motorHumFilter = motorFilter;
       this.motorHumGain = motorGain;
 
@@ -313,7 +374,7 @@ class TramAudioEngine {
       motorSubOsc.start();
       this.motorHumSubOsc = motorSubOsc;
 
-      // 10. Cliquetis & vibrations continues des vitres cabine selon la vitesse
+      // 10. Cliquetis & vibrations continues des vitres cabine selon la vitesse (bus intérieur)
       const rattleSrc = ctx.createBufferSource();
       rattleSrc.buffer = noiseBuf;
       rattleSrc.loop = true;
@@ -325,15 +386,15 @@ class TramAudioEngine {
       rattleGain.gain.value = 0;
       rattleSrc.connect(rattleFilter);
       rattleFilter.connect(rattleGain);
-      rattleGain.connect(master);
+      rattleGain.connect(intPan);
       rattleSrc.start();
       this.windowRattleFilter = rattleFilter;
       this.windowRattleGain = rattleGain;
 
-      // 12. Ambiance intérieure voyageurs : double formant vocal feutré modulé par LFO
+      // 12. Ambiance intérieure voyageurs : double formant vocal feutré modulé par LFO (bus intérieur)
       const paxMasterGain = ctx.createGain();
       paxMasterGain.gain.value = 0;
-      paxMasterGain.connect(master);
+      paxMasterGain.connect(intPan);
       this.passengerMurmurGain = paxMasterGain;
 
       const paxSrc = ctx.createBufferSource();
@@ -365,7 +426,6 @@ class TramAudioEngine {
       paxMidG.connect(paxMasterGain);
       paxSrc.start();
 
-      // LFO organique pour faire respirer le brouhaha de chuchotements
       const lfo1 = ctx.createOscillator();
       lfo1.type = 'sine';
       lfo1.frequency.value = 0.23;
@@ -386,10 +446,81 @@ class TramAudioEngine {
       lfo2.start();
       this.passengerLfo2 = lfo2;
 
+      // 13. Ambiance extérieure quai & voirie (vent léger + rumeur urbaine/circulation)
+      const ambSrc = ctx.createBufferSource();
+      ambSrc.buffer = noiseBuf;
+      ambSrc.loop = true;
+      const ambFilter = ctx.createBiquadFilter();
+      ambFilter.type = 'bandpass';
+      ambFilter.frequency.value = 520;
+      ambFilter.Q.value = 0.65;
+      const ambGain = ctx.createGain();
+      ambGain.gain.value = 0;
+      ambSrc.connect(ambFilter);
+      ambFilter.connect(ambGain);
+      ambGain.connect(extFilter);
+      ambSrc.start();
+      this.platformAmbientFilter = ambFilter;
+      this.platformAmbientGain = ambGain;
+
+      const trafSrc = ctx.createBufferSource();
+      trafSrc.buffer = noiseBuf;
+      trafSrc.loop = true;
+      const trafFilter = ctx.createBiquadFilter();
+      trafFilter.type = 'lowpass';
+      trafFilter.frequency.value = 260;
+      const trafGain = ctx.createGain();
+      trafGain.gain.value = 0;
+      trafSrc.connect(trafFilter);
+      trafFilter.connect(trafGain);
+      trafGain.connect(extFilter);
+      trafSrc.start();
+      this.platformTrafficFilter = trafFilter;
+      this.platformTrafficGain = trafGain;
+
       this.initialized = true;
     } catch {
       // Ignore audio init errors in restricted browsers
     }
+  }
+
+  private getExtTarget(pan = 0): AudioNode | null {
+    if (!this.exteriorFilter) return this.masterGain;
+    if (this.extPanPool.length !== 9) return this.exteriorFilter;
+    const clamped = Math.max(-1, Math.min(1, pan));
+    const idx = Math.max(0, Math.min(8, Math.round((clamped + 1) * 4)));
+    return this.extPanPool[idx] ?? this.exteriorFilter;
+  }
+
+  private getIntTarget(pan = 0): AudioNode | null {
+    if (!this.interiorFilter) return this.masterGain;
+    if (this.intPanPool.length !== 9) return this.interiorFilter;
+    const clamped = Math.max(-1, Math.min(1, pan));
+    const idx = Math.max(0, Math.min(8, Math.round((clamped + 1) * 4)));
+    return this.intPanPool[idx] ?? this.interiorFilter;
+  }
+
+  private canSpawnVoice(durationSec: number, priority: 1 | 2 | 3 = 2): boolean {
+    if (!this.ctx) return false;
+    const now = this.ctx.currentTime;
+    let writeIdx = 0;
+    for (let i = 0; i < this.activeVoiceEnds.length; i++) {
+      if (this.activeVoiceEnds[i] > now) {
+        this.activeVoiceEnds[writeIdx++] = this.activeVoiceEnds[i];
+      }
+    }
+    this.activeVoiceEnds.length = writeIdx;
+    if (writeIdx >= this.maxActiveVoices) {
+      if (priority < 3) return false;
+      let earliestIdx = 0;
+      for (let i = 1; i < this.activeVoiceEnds.length; i++) {
+        if (this.activeVoiceEnds[i] < this.activeVoiceEnds[earliestIdx]) earliestIdx = i;
+      }
+      this.activeVoiceEnds[earliestIdx] = now + Math.max(0.04, durationSec);
+      return true;
+    }
+    this.activeVoiceEnds.push(now + Math.max(0.04, durationSec));
+    return true;
   }
 
   private syncMasterGain() {
@@ -499,12 +630,19 @@ class TramAudioEngine {
       insideSaloon: boolean;
       walkingOutside: boolean;
     },
-    isRegenBraking = false,
-    externalScale = 1.0
+    _isRegenBraking = false,
+    externalScale = 1.0,
+    pan = 0,
+    env?: {
+      nearestStationDistM: number;
+      isRuralLine: boolean;
+      exteriorTrafficFactor?: number;
+    }
   ) {
     if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const ext = Math.max(0, Math.min(1, externalScale));
+    const clampedPan = Math.max(-1, Math.min(1, pan));
 
     if (paused) {
       this.inverterGain?.gain.setTargetAtTime(0, now, 0.08);
@@ -520,8 +658,42 @@ class TramAudioEngine {
       this.brakeGroanGain?.gain.setTargetAtTime(0, now, 0.08);
       this.rainGain?.gain.setTargetAtTime(0, now, 0.08);
       this.passengerMurmurGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.platformAmbientGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.platformTrafficGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
+
+    const doorsOpen = interior?.doorsOpen ?? false;
+    const insideSaloon = interior?.insideSaloon ?? false;
+    const walkingOutside = interior?.walkingOutside ?? false;
+
+    // Séparation acoustique Intérieur rame vs Extérieur / Quai :
+    // Hors du tram, les sons propres à la caisse (onduleur, ventilation, vibrations vitres, murmure intérieur)
+    // sont fortement atténués et filtrés au profit de l'ambiance quai/environnement.
+    const intBusTarget = walkingOutside ? (doorsOpen ? 0.22 : 0.055) : insideSaloon ? 1.05 : 1.0;
+    const intCutTarget = walkingOutside ? (doorsOpen ? 4200 : 1200) : insideSaloon ? 15500 : 18000;
+    const extBusTarget = walkingOutside ? 1.0 : doorsOpen ? 0.72 : 0.44;
+    const extCutTarget = walkingOutside ? 18000 : doorsOpen ? 9200 : 2850;
+    this.interiorBus?.gain.setTargetAtTime(intBusTarget, now, 0.08);
+    this.interiorFilter?.frequency.setTargetAtTime(intCutTarget, now, 0.08);
+    this.exteriorBus?.gain.setTargetAtTime(extBusTarget, now, 0.08);
+    this.exteriorFilter?.frequency.setTargetAtTime(extCutTarget, now, 0.08);
+    this.intPanNode?.pan.setTargetAtTime(walkingOutside ? clampedPan : 0, now, 0.05);
+    this.extPanNode?.pan.setTargetAtTime(walkingOutside ? clampedPan : 0, now, 0.05);
+
+    // Ambiance quai & environnement (nettement présente quand la caméra est à l'extérieur)
+    const stDist = env?.nearestStationDistM ?? 150;
+    const nearStationFactor = Math.max(0, 1 - stDist / 75);
+    const isRural = Boolean(env?.isRuralLine);
+    const envVisScale = walkingOutside ? 1.0 : doorsOpen ? 0.62 : 0.22;
+    const ambTarget = ((isRural ? 0.042 : 0.048) + nearStationFactor * 0.036) * envVisScale;
+    const trafTarget =
+      ((isRural ? 0.016 : 0.046) * (env?.exteriorTrafficFactor ?? 1) + nearStationFactor * (isRural ? 0.012 : 0.032)) *
+      envVisScale;
+    this.platformAmbientFilter?.frequency.setTargetAtTime(isRural ? 720 : 480, now, 0.25);
+    this.platformAmbientGain?.gain.setTargetAtTime(ambTarget, now, 0.2);
+    this.platformTrafficFilter?.frequency.setTargetAtTime(isRural ? 190 : 290, now, 0.25);
+    this.platformTrafficGain?.gain.setTargetAtTime(trafTarget, now, 0.2);
 
     const speedRatio = Math.min(1, speedKmh / 70);
     const powerRatio = Math.min(
@@ -529,7 +701,7 @@ class TramAudioEngine {
       Math.max(Math.abs(throttle), Math.abs(tractionForceKn) / 210)
     );
 
-    // 1. Onduleur IGBT Citadis (courbe lisse et feutrée sans saut d'harmonique au freinage)
+    // 1. Onduleur IGBT Citadis (bus intérieur)
     const baseFreq =
       142 +
       speedRatio * 615 +
@@ -544,7 +716,7 @@ class TramAudioEngine {
         : 0;
     this.inverterGain?.gain.setTargetAtTime(invVol, now, 0.08);
 
-    // 2. Bourdonnement profond du moteur de traction Citadis selon la puissance appliquée
+    // 2. Bourdonnement profond du moteur de traction Citadis (bus intérieur)
     const motorFreq = 54 + speedRatio * 74 + powerRatio * 26;
     this.motorHumOsc?.frequency.setTargetAtTime(powered ? motorFreq : 42, now, 0.07);
     this.motorHumSubOsc?.frequency.setTargetAtTime(powered ? motorFreq * 0.72 : 34, now, 0.07);
@@ -556,11 +728,11 @@ class TramAudioEngine {
       : 0;
     this.motorHumGain?.gain.setTargetAtTime(motorGainTarget, now, 0.09);
 
-    // 3. Ventilation / convertisseur statique cabine
+    // 3. Ventilation / convertisseur statique cabine (bus intérieur)
     this.auxHumOsc?.frequency.setTargetAtTime(powered ? 98 : 40, now, 0.2);
     this.auxHumGain?.gain.setTargetAtTime(powered ? 0.016 * ext : 0, now, 0.25);
 
-    // 4. Roulement acier sur rail
+    // 4. Roulement acier sur rail (bus extérieur)
     const railVol =
       speedKmh > 0.5 ? Math.min(0.28, (speedKmh / 70) * 0.23 + (isSliding ? 0.11 : 0)) * ext : 0;
     this.railNoiseGain?.gain.setTargetAtTime(railVol, now, 0.08);
@@ -570,12 +742,12 @@ class TramAudioEngine {
       0.08
     );
 
-    // 5. Souffle aérodynamique > 26 km/h
+    // 5. Souffle aérodynamique > 26 km/h (bus extérieur)
     const windVol = speedKmh > 26 ? Math.min(0.11, ((speedKmh - 26) / 45) * 0.11) * ext : 0;
     this.windNoiseGain?.gain.setTargetAtTime(windVol, now, 0.12);
     this.windFilter?.frequency.setTargetAtTime(480 + speedRatio * 640, now, 0.12);
 
-    // 6. Cliquetis continus & micro-vibrations des vitres selon la vitesse
+    // 6. Cliquetis continus & micro-vibrations des vitres (bus intérieur)
     const rattleRatio = speedKmh > 16 ? Math.min(1, (speedKmh - 16) / 52) : 0;
     const rattlePulse = 0.72 + 0.28 * Math.sin(s * 2.4);
     this.windowRattleFilter?.frequency.setTargetAtTime(2150 + rattleRatio * 780, now, 0.1);
@@ -585,20 +757,20 @@ class TramAudioEngine {
       0.09
     );
 
-    if (ext > 0.06 && speedKmh > 20 && Math.abs(s - this.lastRattleS) >= this.nextRattleSpacingM) {
+    if (!walkingOutside && ext > 0.08 && speedKmh > 20 && Math.abs(s - this.lastRattleS) >= this.nextRattleSpacingM) {
       this.lastRattleS = s;
       this.nextRattleSpacingM = Math.max(4.5, 13 - rattleRatio * 7.5 + Math.random() * 5);
       this.playWindowRattleTick((0.02 + rattleRatio * 0.052) * ext);
     }
 
-    // Sablière active
+    // Sablière active (bus extérieur)
     const sandVol = sandingActive && speedKmh > 0.3 ? 0.065 * ext : 0;
     this.sandNoiseGain?.gain.setTargetAtTime(sandVol, now, 0.06);
 
-    // Frottement réaliste bogie & boudin en courbe (grondement mécanique + ripage + léger crissement feutré sous pluie atténuée)
+    // Frottement bogie & boudin en courbe (bus extérieur)
     const inCurve = curvatureAbs > 0.00075 && speedKmh > 3;
     const curveRatio = inCurve ? Math.min(1, (curvatureAbs - 0.00075) / 0.003) : 0;
-    const wetLubrication = Math.max(0.28, 1 - rainIntensity * 0.68); // L'eau lubrifie le rail et atténue le stick-slip aigu
+    const wetLubrication = Math.max(0.28, 1 - rainIntensity * 0.68);
     const curveSpeedFactor = Math.min(1, speedKmh / 22);
     const stickSlipPulse = 0.58 + 0.42 * Math.sin(s * 0.72) * Math.cos(s * 0.31);
 
@@ -634,7 +806,7 @@ class TramAudioEngine {
       0.12
     );
 
-    // Frottement disques de frein à basse vitesse (< 7 km/h)
+    // Frottement disques de frein à basse vitesse (bus extérieur)
     const brakeVol =
       throttle < -0.15 && speedKmh > 0.4 && speedKmh < 7.5
         ? 0.032 * (1 - speedKmh / 8) * ext
@@ -642,27 +814,24 @@ class TramAudioEngine {
     this.brakeGroanOsc?.frequency.setTargetAtTime(110 + speedKmh * 6, now, 0.06);
     this.brakeGroanGain?.gain.setTargetAtTime(brakeVol, now, 0.06);
 
-    // Pluie (toujours audible en extérieur même loin de toute rame)
-    this.rainGain?.gain.setTargetAtTime(rainIntensity * 0.09, now, 0.2);
+    // Pluie (toujours audible en extérieur)
+    this.rainGain?.gain.setTargetAtTime(rainIntensity * (walkingOutside ? 0.11 : 0.075), now, 0.2);
 
-    // Joint de rail double bogie "ba-doum, ba-doum" tous les 18m (+ léger cliquetis vitre)
+    // Joint de rail double bogie "ba-doum, ba-doum" tous les 18m
     if (ext > 0.06 && speedKmh > 6 && Math.abs(s - this.lastJointClickS) >= 18) {
       this.lastJointClickS = s;
-      this.playBogieJoint(Math.min(0.2, 0.045 + speedRatio * 0.12) * ext);
-      if (speedKmh > 28) {
+      this.playBogieJoint(Math.min(0.2, 0.045 + speedRatio * 0.12) * ext, walkingOutside ? clampedPan : 0);
+      if (!walkingOutside && speedKmh > 28) {
         this.playWindowRattleTick((0.024 + speedRatio * 0.035) * ext);
       }
     }
 
-    // 7. Ambiance intérieure voyageurs (chuchotements, bruits de sacs, validation Navigo)
+    // 7. Ambiance intérieure voyageurs (bus intérieur)
     const paxCount = interior?.passengerCount ?? 0;
     const paxMax = Math.max(1, interior?.maxPassengers ?? 300);
     const crowdRatio = Math.min(1, Math.max(0, paxCount / paxMax));
-    const doorsOpen = interior?.doorsOpen ?? false;
-    const insideSaloon = interior?.insideSaloon ?? false;
-    const walkingOutside = interior?.walkingOutside ?? false;
 
-    const listenerScale = walkingOutside ? 0.14 : insideSaloon ? 1.55 : doorsOpen ? 1.22 : 0.85;
+    const listenerScale = walkingOutside ? 0.25 : insideSaloon ? 1.55 : doorsOpen ? 1.22 : 0.85;
     const murmurBase =
       (paxCount >= 5
         ? (0.014 + Math.pow(crowdRatio, 0.82) * 0.115) * listenerScale
@@ -694,16 +863,16 @@ class TramAudioEngine {
   }
 
   private playPassengerMicroCue(crowdRatio: number, doorsOpen: boolean, insideSaloon: boolean, extScale = 1.0) {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.25, 1)) return;
     const now = this.ctx.currentTime;
     const scale = (0.35 + crowdRatio * 0.85) * (insideSaloon ? 1.35 : 0.9) * extScale;
     const roll = Math.random();
 
     if (doorsOpen && roll < 0.28) {
-      // Validation passe Navigo / ticket à la montée
       const f1 = 1920 + Math.random() * 120;
       [0, 0.07].forEach((off, idx) => {
-        if (!this.ctx || !this.masterGain) return;
+        if (!this.ctx) return;
         const t = now + off;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
@@ -712,12 +881,11 @@ class TramAudioEngine {
         g.gain.setValueAtTime(0.022 * scale, t);
         g.gain.exponentialRampToValueAtTime(0.0008, t + 0.048);
         osc.connect(g);
-        g.connect(this.masterGain);
+        g.connect(dest);
         osc.start(t);
         osc.stop(t + 0.055);
       });
     } else if (roll < 0.64 && this.noiseBuf) {
-      // Petit bruit de sac / fermeture / manteau posé
       const rustleSrc = this.ctx.createBufferSource();
       rustleSrc.buffer = this.noiseBuf;
       const hp = this.ctx.createBiquadFilter();
@@ -730,7 +898,7 @@ class TramAudioEngine {
       rg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
       rustleSrc.connect(hp);
       hp.connect(rg);
-      rg.connect(this.masterGain);
+      rg.connect(dest);
       rustleSrc.start(now, Math.random() * 1.2, 0.16);
 
       if (Math.random() < 0.55) {
@@ -742,12 +910,11 @@ class TramAudioEngine {
         tg.gain.setValueAtTime(0.032 * scale, now + 0.04);
         tg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
         thud.connect(tg);
-        tg.connect(this.masterGain);
+        tg.connect(dest);
         thud.start(now + 0.04);
         thud.stop(now + 0.13);
       }
     } else if (this.noiseBuf) {
-      // Chuchotement syllabique feutré (2 à 3 syllabes filtrées)
       const syllables = 2 + (Math.random() > 0.5 ? 1 : 0);
       const formantCenter = 880 + Math.random() * 720;
       for (let i = 0; i < syllables; i++) {
@@ -764,14 +931,15 @@ class TramAudioEngine {
         sg.gain.exponentialRampToValueAtTime(0.001, t + 0.072);
         sSrc.connect(bp);
         bp.connect(sg);
-        sg.connect(this.masterGain);
+        sg.connect(dest);
         sSrc.start(t, Math.random() * 1.3, 0.085);
       }
     }
   }
 
   private playWindowRattleTick(volume: number) {
-    if (!this.ctx || !this.masterGain || this.muted || volume <= 0.002) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || volume <= 0.002 || !this.canSpawnVoice(0.08, 1)) return;
     const now = this.ctx.currentTime;
     const clicks = Math.random() < 0.45 ? 2 : 1;
     for (let i = 0; i < clicks; i++) {
@@ -789,17 +957,18 @@ class TramAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(t);
       osc.stop(t + 0.032);
     }
   }
 
-  private playBogieJoint(volume: number) {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+  private playBogieJoint(volume: number, pan = 0) {
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.15, 1)) return;
     const now = this.ctx.currentTime;
     [0, 0.085].forEach((off, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + off;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -809,15 +978,16 @@ class TramAudioEngine {
       gain.gain.setValueAtTime(volume * (idx === 0 ? 1 : 0.8), t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(t);
       osc.stop(t + 0.06);
     });
   }
 
-  public playTurnoutClatter(speedKmh = 20, isTrackChange = true, volumeScale = 1.0) {
+  public playTurnoutClatter(speedKmh = 20, isTrackChange = true, volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.65, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const speedMs = Math.max(2.2, Math.min(20, speedKmh / 3.6));
@@ -828,9 +998,8 @@ class TramAudioEngine {
       : [0, axleGap, bogieGap, bogieGap + axleGap];
 
     hits.forEach((off, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + off;
-      // Impact lourd cœur d'aiguille
       const thump = this.ctx.createOscillator();
       const thumpG = this.ctx.createGain();
       thump.type = 'triangle';
@@ -839,11 +1008,10 @@ class TramAudioEngine {
       thumpG.gain.setValueAtTime((isTrackChange ? 0.21 : 0.16) * sc, t);
       thumpG.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
       thump.connect(thumpG);
-      thumpG.connect(this.masterGain);
+      thumpG.connect(dest);
       thump.start(t);
       thump.stop(t + 0.07);
 
-      // Résonance métallique rail / lame d'aiguille
       const ring = this.ctx.createOscillator();
       const ringG = this.ctx.createGain();
       ring.type = 'sine';
@@ -852,12 +1020,11 @@ class TramAudioEngine {
       ringG.gain.setValueAtTime(0.055 * sc, t);
       ringG.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
       ring.connect(ringG);
-      ringG.connect(this.masterGain);
+      ringG.connect(dest);
       ring.start(t);
       ring.stop(t + 0.1);
     });
 
-    // Frottement boudin dans le contre-rail d'aiguillage
     if (this.noiseBuf) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuf;
@@ -871,7 +1038,7 @@ class TramAudioEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
       src.connect(bp);
       bp.connect(ng);
-      ng.connect(this.masterGain);
+      ng.connect(dest);
       src.start(now);
       src.stop(now + 0.38);
     }
@@ -882,14 +1049,16 @@ class TramAudioEngine {
   public playCrossingClack(
     speedKmh = 20,
     kind: 'SWITCH' | 'CROSSING' | 'DOUBLE_TRACK' = 'SWITCH',
-    volumeScale = 1.0
+    volumeScale = 1.0,
+    pan = 0
   ) {
     if (kind === 'SWITCH' || kind === 'DOUBLE_TRACK') {
-      this.playTurnoutClatter(speedKmh, kind === 'DOUBLE_TRACK', volumeScale);
+      this.playTurnoutClatter(speedKmh, kind === 'DOUBLE_TRACK', volumeScale, pan);
       return;
     }
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.55, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const speedMs = Math.max(2.0, Math.min(20, speedKmh / 3.6));
@@ -907,7 +1076,7 @@ class TramAudioEngine {
       thumpG.gain.setValueAtTime(0.19 * sc, t);
       thumpG.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
       thump.connect(thumpG);
-      thumpG.connect(this.masterGain);
+      thumpG.connect(dest);
       thump.start(t);
       thump.stop(t + 0.052);
 
@@ -919,7 +1088,7 @@ class TramAudioEngine {
       clackG.gain.setValueAtTime(0.068 * sc, t);
       clackG.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
       clack.connect(clackG);
-      clackG.connect(this.masterGain);
+      clackG.connect(dest);
       clack.start(t);
       clack.stop(t + 0.064);
     }
@@ -927,9 +1096,10 @@ class TramAudioEngine {
     this.playWindowRattleTick(0.036 * sc);
   }
 
-  public playSwitchMotorThrow(volumeScale = 1.0) {
+  public playSwitchMotorThrow(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.14, 1)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const clack = this.ctx.createOscillator();
@@ -940,14 +1110,15 @@ class TramAudioEngine {
     g.gain.setValueAtTime(0.11 * sc, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
     clack.connect(g);
-    g.connect(this.masterGain);
+    g.connect(dest);
     clack.start(now);
     clack.stop(now + 0.12);
   }
 
   public playManipulatorDetent(notch: number) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.04, 3)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -958,14 +1129,15 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(isNeutral ? 0.14 : 0.09, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.035);
   }
 
   public playSwitchClick(heavy = false) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.035, 3)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -975,13 +1147,14 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(heavy ? 0.11 : 0.07, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.026);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.03);
   }
 
   public playWiperStroke(fast: boolean) {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.1, 1)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -991,14 +1164,15 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(0.06, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.1);
   }
 
-  public playParkingBrakeRelease(volumeScale = 1.0) {
+  public playParkingBrakeRelease(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.26, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     if (this.noiseBuf) {
@@ -1012,7 +1186,7 @@ class TramAudioEngine {
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
       src.connect(filter);
       filter.connect(g);
-      g.connect(this.masterGain);
+      g.connect(dest);
       src.start(now);
       src.stop(now + 0.26);
     }
@@ -1024,13 +1198,14 @@ class TramAudioEngine {
     cg.gain.setValueAtTime(0.14 * sc, now);
     cg.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     clunk.connect(cg);
-    cg.connect(this.masterGain);
+    cg.connect(dest);
     clunk.start(now);
     clunk.stop(now + 0.09);
   }
 
-  public playBrakeStopSqueak(volumeScale = 1.0) {
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+  public playBrakeStopSqueak(volumeScale = 1.0, pan = 0) {
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.25, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const squeak = this.ctx.createOscillator();
@@ -1042,7 +1217,7 @@ class TramAudioEngine {
     sg.gain.linearRampToValueAtTime(0.032 * sc, now + 0.03);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     squeak.connect(sg);
-    sg.connect(this.masterGain);
+    sg.connect(dest);
     squeak.start(now);
     squeak.stop(now + 0.2);
 
@@ -1054,13 +1229,14 @@ class TramAudioEngine {
     lg.gain.setValueAtTime(0.11 * sc, now + 0.14);
     lg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     lock.connect(lg);
-    lg.connect(this.masterGain);
+    lg.connect(dest);
     lock.start(now + 0.14);
     lock.stop(now + 0.24);
   }
 
-  public playWheelSlipChirp(volumeScale = 1.0) {
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+  public playWheelSlipChirp(volumeScale = 1.0, pan = 0) {
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.2, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -1072,13 +1248,14 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(0.055 * sc, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.19);
   }
 
   public playSacDetectionPing() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.08, 2)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -1087,16 +1264,17 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(0.05, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.075);
   }
 
   public playSignalOpenChime() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.18, 2)) return;
     const now = this.ctx.currentTime;
     [880, 1174.66].forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + idx * 0.065;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -1105,14 +1283,15 @@ class TramAudioEngine {
       gain.gain.setValueAtTime(0.06, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(t);
       osc.stop(t + 0.12);
     });
   }
 
   public playSignalWarningTone() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.09, 2)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -1121,18 +1300,19 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(0.055, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.09);
   }
 
-  public playSaeivDepartureBeep(volumeScale = 1.0) {
+  public playSaeivDepartureBeep(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getIntTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.42, 3)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     [587.33, 880, 1174.66].forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + idx * 0.09;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -1141,14 +1321,15 @@ class TramAudioEngine {
       gain.gain.setValueAtTime(0.14 * sc, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(t);
       osc.stop(t + 0.27);
     });
   }
 
   public playThunderClap() {
-    if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuf) return;
+    const dest = this.getExtTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.noiseBuf || !this.canSpawnVoice(1.9, 1)) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -1162,13 +1343,14 @@ class TramAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 1.9);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     src.start(now);
     src.stop(now + 1.95);
   }
 
   public playAirportPlaneFlyover() {
-    if (!this.ctx || !this.masterGain || this.muted || !this.noiseBuf) return;
+    const dest = this.getExtTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.noiseBuf || !this.canSpawnVoice(2.3, 1)) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -1182,7 +1364,7 @@ class TramAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 2.3);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     src.start(now);
     src.stop(now + 2.35);
   }
@@ -1279,9 +1461,10 @@ class TramAudioEngine {
     });
   }
 
-  public playPassingTramWhoosh(relativeSpeedKmh = 60, volumeScale = 1.0) {
+  public playPassingTramWhoosh(relativeSpeedKmh = 60, volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || !this.noiseBuf || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.8, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const intensity = Math.min(1, Math.max(0.25, relativeSpeedKmh / 90));
@@ -1298,7 +1481,7 @@ class TramAudioEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.masterGain);
+    g.connect(dest);
     src.start(now);
     src.stop(now + 0.8);
   }
@@ -1396,16 +1579,16 @@ class TramAudioEngine {
     return buf;
   }
 
-  public playGong(volumeScale = 1.0) {
+  public playGong(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(1.2, 3)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
 
     if (this.gongSampleBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.gongSampleBuffer;
-      // Infime variation naturelle d'attaque d'un vrai gong mécanique
       src.playbackRate.value = 0.994 + Math.random() * 0.012;
 
       const bodyFilter = this.ctx.createBiquadFilter();
@@ -1417,12 +1600,11 @@ class TramAudioEngine {
 
       src.connect(bodyFilter);
       bodyFilter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       src.start(now);
       return;
     }
 
-    // Fallback léger si AudioBuffer indisponible
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
@@ -1430,18 +1612,19 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(0.24 * sc, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.58);
   }
 
-  public playHorn(volumeScale = 1.0) {
+  public playHorn(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.5, 3)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     [220, 277.18].forEach((f) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sawtooth';
@@ -1454,23 +1637,21 @@ class TramAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(now);
       osc.stop(now + 0.5);
     });
   }
 
-  /**
-   * Trompe 2-tons SNCF / Tram-Train Alstom Citadis Dualis (accord Mi4 + Sol#4 ~330 / 415 Hz)
-   */
-  public playSncfHorn(volumeScale = 1.0) {
+  public playSncfHorn(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.65, 3)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const freqs = [329.63, 415.3];
     freqs.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const osc = this.ctx.createOscillator();
       const sub = this.ctx.createOscillator();
       const filter = this.ctx.createBiquadFilter();
@@ -1491,7 +1672,7 @@ class TramAudioEngine {
       osc.connect(filter);
       sub.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(now);
       sub.start(now);
       osc.stop(now + 0.65);
@@ -1499,19 +1680,17 @@ class TramAudioEngine {
     });
   }
 
-  /**
-   * Sonnerie de passage à niveau SAL-2 (cloche métallique rythmée)
-   */
-  public playLevelCrossingBell(volumeScale = 1.0) {
+  public playLevelCrossingBell(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.025) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.025 || !this.canSpawnVoice(0.55, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     [0, 0.28].forEach((offset) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + offset;
       [940, 1410, 2180].forEach((f, idx) => {
-        if (!this.ctx || !this.masterGain) return;
+        if (!this.ctx) return;
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         osc.type = 'sine';
@@ -1521,16 +1700,17 @@ class TramAudioEngine {
         g.gain.linearRampToValueAtTime(amp, t + 0.006);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
         osc.connect(g);
-        g.connect(this.masterGain);
+        g.connect(dest);
         osc.start(t);
         osc.stop(t + 0.26);
       });
     });
   }
 
-  public playDoorChime(closing: boolean, volumeScale = 1.0, timeScale = 1.0) {
+  public playDoorChime(closing: boolean, volumeScale = 1.0, timeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(1.8, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const ts = Math.max(1, Math.min(20, timeScale));
     const inv = 1 / ts;
@@ -1538,7 +1718,6 @@ class TramAudioEngine {
     const now = this.ctx.currentTime;
 
     if (!closing) {
-      // 1. Déverrouillage pneumatique + petit souffle d'air (0.00s)
       const latch = this.ctx.createOscillator();
       const latchG = this.ctx.createGain();
       latch.type = 'triangle';
@@ -1547,7 +1726,7 @@ class TramAudioEngine {
       latchG.gain.setValueAtTime(0.2 * sc, now);
       latchG.gain.exponentialRampToValueAtTime(0.001, now + dur(0.11));
       latch.connect(latchG);
-      latchG.connect(this.masterGain);
+      latchG.connect(dest);
       latch.start(now);
       latch.stop(now + dur(0.12));
 
@@ -1563,12 +1742,11 @@ class TramAudioEngine {
         hg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.28));
         hiss.connect(hp);
         hp.connect(hg);
-        hg.connect(this.masterGain);
+        hg.connect(dest);
         hiss.start(hStart);
         hiss.stop(now + dur(0.3));
       }
 
-      // 2. Glissement électrique sur 2.85s (~3s au total, accéléré selon timeScale)
       const motor = this.ctx.createOscillator();
       const motorG = this.ctx.createGain();
       motor.type = 'sine';
@@ -1581,11 +1759,10 @@ class TramAudioEngine {
       motorG.gain.setValueAtTime(0.068 * sc, now + dur(2.45));
       motorG.gain.exponentialRampToValueAtTime(0.001, now + dur(2.92));
       motor.connect(motorG);
-      motorG.connect(this.masterGain);
+      motorG.connect(dest);
       motor.start(mStart);
       motor.stop(now + dur(2.95));
 
-      // 3. Léger frottement feutré du rail/joint lors du coulissement
       const creak = this.ctx.createOscillator();
       const creakFilter = this.ctx.createBiquadFilter();
       const creakG = this.ctx.createGain();
@@ -1603,11 +1780,10 @@ class TramAudioEngine {
       creakG.gain.exponentialRampToValueAtTime(0.001, now + dur(2.15));
       creak.connect(creakFilter);
       creakFilter.connect(creakG);
-      creakG.connect(this.masterGain);
+      creakG.connect(dest);
       creak.start(cStart);
       creak.stop(now + dur(2.2));
 
-      // 4. Butée douce d'ouverture complète à 2.95s
       const endStop = this.ctx.createOscillator();
       const endG = this.ctx.createGain();
       endStop.type = 'sine';
@@ -1617,17 +1793,15 @@ class TramAudioEngine {
       endG.gain.setValueAtTime(0.095 * sc, eStart);
       endG.gain.exponentialRampToValueAtTime(0.001, now + dur(3.02));
       endStop.connect(endG);
-      endG.connect(this.masterGain);
+      endG.connect(dest);
       endStop.start(eStart);
       endStop.stop(now + dur(3.04));
     } else {
-      // 1. Signal sonore acoustique doux et réaliste de fermeture (0.00s..2.95s * inv = 3s de jeu)
-      // Timbre chaleureux à deux notes douces (Fa#5 -> Ré5) filtré passe-bas
       const chimeBus = this.ctx.createBiquadFilter();
       chimeBus.type = 'lowpass';
       chimeBus.frequency.value = 1750;
       chimeBus.Q.value = 0.7;
-      chimeBus.connect(this.masterGain);
+      chimeBus.connect(dest);
 
       const pulses = 8;
       for (let i = 0; i < pulses; i++) {
@@ -1647,7 +1821,6 @@ class TramAudioEngine {
         osc.stop(t + dur(0.305));
       }
 
-      // 2. Coulissement moteur velouté des vantaux (3.00s..5.95s * inv)
       const motor = this.ctx.createOscillator();
       const motorG = this.ctx.createGain();
       motor.type = 'triangle';
@@ -1663,11 +1836,10 @@ class TramAudioEngine {
       motorG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(2.95));
       motor.connect(filter);
       filter.connect(motorG);
-      motorG.connect(this.masterGain);
+      motorG.connect(dest);
       motor.start(mStart);
       motor.stop(mStart + dur(2.96));
 
-      // Léger souffle d'air du joint pneumatique en mouvement
       if (this.noiseBuf) {
         const slideAir = this.ctx.createBufferSource();
         slideAir.buffer = this.noiseBuf;
@@ -1682,12 +1854,11 @@ class TramAudioEngine {
         airG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(2.95));
         slideAir.connect(airFilter);
         airFilter.connect(airG);
-        airG.connect(this.masterGain);
+        airG.connect(dest);
         slideAir.start(mStart);
         slideAir.stop(mStart + dur(2.96));
       }
 
-      // 3. Accostage doux du joint caoutchouc + verrouillage feutré à ~5.92s * inv
       const sealAt = now + 5.92 * inv;
       const sealThud = this.ctx.createOscillator();
       const sealThudG = this.ctx.createGain();
@@ -1697,7 +1868,7 @@ class TramAudioEngine {
       sealThudG.gain.setValueAtTime(0.14 * sc, sealAt);
       sealThudG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.16));
       sealThud.connect(sealThudG);
-      sealThudG.connect(this.masterGain);
+      sealThudG.connect(dest);
       sealThud.start(sealAt);
       sealThud.stop(sealAt + dur(0.18));
 
@@ -1709,22 +1880,22 @@ class TramAudioEngine {
       latchSoftG.gain.setValueAtTime(0.09 * sc, sealAt + 0.005 * inv);
       latchSoftG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.095));
       latchSoft.connect(latchSoftG);
-      latchSoftG.connect(this.masterGain);
+      latchSoftG.connect(dest);
       latchSoft.start(sealAt + 0.005 * inv);
       latchSoft.stop(sealAt + dur(0.11));
     }
   }
 
-  public playHarshForceCloseSound(volumeScale = 1.0, timeScale = 1.0) {
+  public playHarshForceCloseSound(volumeScale = 1.0, timeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(1.2, 2)) return;
     const sc = Math.max(0.02, Math.min(1.2, volumeScale));
     const ts = Math.max(1, Math.min(20, timeScale));
     const inv = 1 / ts;
     const dur = (sec: number) => Math.max(0.004, sec * inv);
     const now = this.ctx.currentTime;
 
-    // 1. Avertisseur rapide de forçage (3 bips doux-fermes filtrés)
     const pulses = 3;
     for (let i = 0; i < pulses; i++) {
       const t = now + i * (0.16 * inv);
@@ -1742,12 +1913,11 @@ class TramAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.145));
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.155));
     }
 
-    // 2. Décharge pneumatique rapide
     if (this.noiseBuf) {
       const hiss = this.ctx.createBufferSource();
       hiss.buffer = this.noiseBuf;
@@ -1761,12 +1931,11 @@ class TramAudioEngine {
       hg.gain.exponentialRampToValueAtTime(0.001, hStart + dur(0.75));
       hiss.connect(hp);
       hp.connect(hg);
-      hg.connect(this.masterGain);
+      hg.connect(dest);
       hiss.start(hStart);
       hiss.stop(hStart + dur(0.78));
     }
 
-    // 3. Verrouillage ferme à 1.35s * inv
     const lockAt = now + 1.35 * inv;
     const boomSub = this.ctx.createOscillator();
     const boomSubG = this.ctx.createGain();
@@ -1780,7 +1949,7 @@ class TramAudioEngine {
     boomSubG.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.32));
     boomSub.connect(filter);
     filter.connect(boomSubG);
-    boomSubG.connect(this.masterGain);
+    boomSubG.connect(dest);
     boomSub.start(lockAt);
     boomSub.stop(lockAt + dur(0.34));
 
@@ -1792,18 +1961,18 @@ class TramAudioEngine {
     metalClackG.gain.setValueAtTime(0.18 * sc, lockAt + 0.005 * inv);
     metalClackG.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.13));
     metalClack.connect(metalClackG);
-    metalClackG.connect(this.masterGain);
+    metalClackG.connect(dest);
     metalClack.start(lockAt + 0.005 * inv);
     metalClack.stop(lockAt + dur(0.15));
   }
 
-  public playCrashBoom(volumeScale = 1.0) {
+  public playCrashBoom(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(1.4, 3)) return;
     const sc = Math.max(0.1, Math.min(1.5, volumeScale));
     const now = this.ctx.currentTime;
 
-    // 1. Déflagration sub-bass (onde de choc)
     const subOsc = this.ctx.createOscillator();
     const subGain = this.ctx.createGain();
     subOsc.type = 'sine';
@@ -1812,11 +1981,10 @@ class TramAudioEngine {
     subGain.gain.setValueAtTime(0.85 * sc, now);
     subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
     subOsc.connect(subGain);
-    subGain.connect(this.masterGain);
+    subGain.connect(dest);
     subOsc.start(now);
     subOsc.stop(now + 1.45);
 
-    // 2. Fracas de tôles et froissement métallique lourd
     const metalOsc = this.ctx.createOscillator();
     const metalGain = this.ctx.createGain();
     const metalFilter = this.ctx.createBiquadFilter();
@@ -1831,11 +1999,10 @@ class TramAudioEngine {
     metalGain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
     metalOsc.connect(metalFilter);
     metalFilter.connect(metalGain);
-    metalGain.connect(this.masterGain);
+    metalGain.connect(dest);
     metalOsc.start(now);
     metalOsc.stop(now + 1.15);
 
-    // 3. Éclatement / bris de verre et débris (bruit blanc filtré à haute intensité)
     if (this.noiseBuf) {
       const crashNoise = this.ctx.createBufferSource();
       crashNoise.buffer = this.noiseBuf;
@@ -1849,7 +2016,7 @@ class TramAudioEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
       crashNoise.connect(bp);
       bp.connect(ng);
-      ng.connect(this.masterGain);
+      ng.connect(dest);
       crashNoise.start(now);
       crashNoise.stop(now + 1.0);
     }
@@ -1857,7 +2024,8 @@ class TramAudioEngine {
 
   public playEmergencyAlarm() {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.5, 3)) return;
     const now = this.ctx.currentTime;
     for (let i = 0; i < 3; i++) {
       const start = now + i * 0.18;
@@ -1868,22 +2036,23 @@ class TramAudioEngine {
       gain.gain.setValueAtTime(0.16, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(start);
       osc.stop(start + 0.13);
     }
   }
 
-  public playDoorBlockedBeep(volumeScale = 1.0, timeScale = 1.0) {
+  public playDoorBlockedBeep(volumeScale = 1.0, timeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.4, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const ts = Math.max(1, Math.min(20, timeScale));
     const inv = 1 / ts;
     const dur = Math.max(0.005, 0.1 * inv);
     const now = this.ctx.currentTime;
     [0, 0.14 * inv, 0.28 * inv].forEach((offset, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + offset;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -1892,15 +2061,16 @@ class TramAudioEngine {
       gain.gain.setValueAtTime(0.16 * sc, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur + 0.004);
     });
   }
 
-  public playPassingWhoosh(relativeSpeedMs: number, volumeScale = 1.0) {
+  public playPassingWhoosh(relativeSpeedMs: number, volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(0.45, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -1913,18 +2083,19 @@ class TramAudioEngine {
     gain.gain.linearRampToValueAtTime(vol, now + 0.1);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.44);
   }
 
   public playIdfmJingle() {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.7, 3)) return;
     const now = this.ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const start = now + idx * 0.14;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -1933,7 +2104,7 @@ class TramAudioEngine {
       gain.gain.setValueAtTime(0.18, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(start);
       osc.stop(start + 0.48);
     });
@@ -1941,7 +2112,8 @@ class TramAudioEngine {
 
   public playPowerToggle(poweringOn: boolean) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.8, 3)) return;
     const now = this.ctx.currentTime;
 
     const clack = this.ctx.createOscillator();
@@ -1952,11 +2124,10 @@ class TramAudioEngine {
     clackG.gain.setValueAtTime(0.24, now);
     clackG.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     clack.connect(clackG);
-    clackG.connect(this.masterGain);
+    clackG.connect(dest);
     clack.start(now);
     clack.stop(now + 0.1);
 
-    // Pantographe + arc électrique léger
     if (poweringOn) {
       const servo = this.ctx.createOscillator();
       const sg = this.ctx.createGain();
@@ -1966,7 +2137,7 @@ class TramAudioEngine {
       sg.gain.setValueAtTime(0.08, now + 0.12);
       sg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
       servo.connect(sg);
-      sg.connect(this.masterGain);
+      sg.connect(dest);
       servo.start(now + 0.12);
       servo.stop(now + 0.5);
     }
@@ -1987,14 +2158,15 @@ class TramAudioEngine {
       humG.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
     }
     hum.connect(humG);
-    humG.connect(this.masterGain);
+    humG.connect(dest);
     hum.start(now + 0.05);
     hum.stop(now + 0.9);
   }
 
   public playCabDoor() {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.14, 2)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -2004,13 +2176,14 @@ class TramAudioEngine {
     gain.gain.setValueAtTime(0.2, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.14);
   }
 
   public playFootstep(surface: 'SALOON' | 'CONCRETE' | 'BALLAST' = 'CONCRETE') {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = surface === 'SALOON' ? this.getIntTarget(0) : this.getExtTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.06, 1)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -2032,18 +2205,19 @@ class TramAudioEngine {
     }
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.06);
   }
 
   public playRadioChirp(outbound = true) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.18, 2)) return;
     const now = this.ctx.currentTime;
     const tones = outbound ? [1320, 1760] : [1760, 1480, 1975];
     tones.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + idx * 0.055;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
@@ -2052,7 +2226,7 @@ class TramAudioEngine {
       g.gain.setValueAtTime(0.11, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
       osc.connect(g);
-      g.connect(this.masterGain);
+      g.connect(dest);
       osc.start(t);
       osc.stop(t + 0.052);
     });
@@ -2060,7 +2234,8 @@ class TramAudioEngine {
 
   public playVacmaWarning(urgent = false) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.18, 3)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -2069,14 +2244,15 @@ class TramAudioEngine {
     g.gain.setValueAtTime(urgent ? 0.14 : 0.08, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + (urgent ? 0.16 : 0.09));
     osc.connect(g);
-    g.connect(this.masterGain);
+    g.connect(dest);
     osc.start(now);
     osc.stop(now + 0.18);
   }
 
   public playVacmaAck() {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.07, 3)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -2086,17 +2262,17 @@ class TramAudioEngine {
     g.gain.setValueAtTime(0.09, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
     osc.connect(g);
-    g.connect(this.masterGain);
+    g.connect(dest);
     osc.start(now);
     osc.stop(now + 0.065);
   }
 
-  public playEmergencySiren(volumeScale = 1.0) {
+  public playEmergencySiren(volumeScale = 1.0, pan = 0) {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted || volumeScale <= 0.02) return;
+    const dest = this.getExtTarget(pan);
+    if (!this.ctx || !dest || this.muted || volumeScale <= 0.02 || !this.canSpawnVoice(1.3, 2)) return;
     const sc = Math.max(0.02, Math.min(1, volumeScale));
     const now = this.ctx.currentTime;
-    // Sirène deux-tons SAMU/Pompiers française (435 Hz / 580 Hz)
     for (let i = 0; i < 4; i++) {
       const t = now + i * 0.34;
       const osc = this.ctx.createOscillator();
@@ -2107,7 +2283,7 @@ class TramAudioEngine {
       g.gain.linearRampToValueAtTime(0.11 * sc, t + 0.04);
       g.gain.exponentialRampToValueAtTime(Math.max(0.002, 0.015 * sc), t + 0.32);
       osc.connect(g);
-      g.connect(this.masterGain);
+      g.connect(dest);
       osc.start(t);
       osc.stop(t + 0.33);
     }
@@ -2115,10 +2291,11 @@ class TramAudioEngine {
 
   public playPrecisionStopChime() {
     this.init();
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    const dest = this.getIntTarget(0);
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.3, 2)) return;
     const now = this.ctx.currentTime;
     [783.99, 1046.5].forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx) return;
       const t = now + idx * 0.09;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
@@ -2127,7 +2304,7 @@ class TramAudioEngine {
       g.gain.setValueAtTime(0.1, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       osc.connect(g);
-      g.connect(this.masterGain);
+      g.connect(dest);
       osc.start(t);
       osc.stop(t + 0.24);
     });

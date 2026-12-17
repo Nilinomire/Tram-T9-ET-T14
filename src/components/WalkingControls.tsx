@@ -287,9 +287,11 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             destinationLabel: string,
             arrivals: StationSielInfo['dir1Arrivals'],
             isCurrentPlat: boolean,
+            isEndOfService: boolean,
             maxRows = 2
           ) => {
             const rows = Array.from({ length: maxRows }, (_, i) => arrivals[i]);
+            const hasLastTram = arrivals.some((a) => a.isLastTram);
             return (
               <div
                 className={`${isT14 ? 'w-[292px] bg-[#0B2447] ' : 'w-[272px] bg-gradient-to-b from-[#23262b] via-[#17191d] to-[#111316] '}rounded-xl border px-2.5 pt-1.5 pb-1.5 shadow-2xl ${
@@ -312,57 +314,73 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                 </div>
 
                 <div className={`${isT14 ? 'rounded border border-sky-200 bg-[#F1F5F9]' : 'siel-led-screen rounded border border-zinc-800/90'} px-2 py-1.5 shadow-inner`}>
-                  <div className="flex flex-col gap-0.5 font-mono-tabular text-[13px] font-bold leading-tight tracking-wide">
-                    {rows.map((arr, idx) => {
-                      if (!arr) {
+                  {isEndOfService ? (
+                    <div className="flex flex-col items-center justify-center py-1 text-center font-mono-tabular">
+                      <span className={`text-[13px] font-extrabold tracking-wider ${isT14 ? 'text-amber-700' : 'siel-led-amber'}`}>
+                        FIN DE SERVICE
+                      </span>
+                      <span className={`text-[10px] font-semibold ${isT14 ? 'text-slate-600' : 'text-amber-300/80'}`}>
+                        {isT14 ? 'Dernier train passé' : 'Dernier tram passé'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-0.5 font-mono-tabular text-[13px] font-bold leading-tight tracking-wide">
+                      {rows.map((arr, idx) => {
+                        if (!arr) {
+                          return (
+                            <div
+                              key={idx}
+                              className={`${isT14 ? 'text-slate-500' : 'siel-led-amber'} flex items-center justify-between gap-2 opacity-60`}
+                            >
+                              <span className="truncate">{destinationLabel}</span>
+                              <span>--</span>
+                            </div>
+                          );
+                        }
+
+                        const waitText = arr.delayed
+                          ? arr.etaMinutes >= 2
+                            ? `RET. ${arr.etaMinutes} min`
+                            : 'RETARDÉ'
+                          : arr.departingImminent
+                            ? 'DÉP. IMM.'
+                            : arr.atPlatform
+                              ? isT14 ? 'À QUAI' : 'ARRIVE'
+                              : arr.approaching
+                                ? blinkOn
+                                  ? isT14 ? 'APPROCHE' : 'ARRIVE'
+                                  : ' '
+                                : isT14
+                                  ? `${arr.etaMinutes} min`
+                                  : `${arr.etaMinutes}`;
+
                         return (
                           <div
                             key={idx}
-                            className={`${isT14 ? 'text-slate-500' : 'siel-led-amber'} flex items-center justify-between gap-2 opacity-60`}
+                            className="flex items-center justify-between gap-2"
                           >
-                            <span className="truncate">{destinationLabel}</span>
-                            <span>--</span>
+                            <span className={`${isT14 ? 'text-[#0B2447]' : 'siel-led-amber'} flex min-w-0 items-center gap-1 truncate`}>
+                              <span className="truncate">{arr.destinationLabel || destinationLabel}</span>
+                              {arr.isLastTram && (
+                                <span className={`shrink-0 rounded px-1 py-0.2 text-[8px] font-extrabold ${isT14 ? 'bg-amber-200 text-amber-900' : 'bg-amber-500/20 text-amber-300'}`}>
+                                  DERNIER
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={`shrink-0 text-right ${
+                                arr.delayed
+                                  ? isT14 ? 'text-red-600 text-[11px]' : 'siel-led-red text-[11px]'
+                                  : isT14 ? 'text-[#007F73]' : 'siel-led-amber'
+                              } ${arr.departingImminent || arr.atPlatform || (isT14 && arr.approaching) ? 'text-[11px]' : ''}`}
+                            >
+                              {waitText}
+                            </span>
                           </div>
                         );
-                      }
-
-                      const waitText = arr.delayed
-                        ? arr.etaMinutes >= 2
-                          ? `RET. ${arr.etaMinutes} min`
-                          : 'RETARDÉ'
-                        : arr.departingImminent
-                          ? 'DÉP. IMM.'
-                          : arr.atPlatform
-                            ? isT14 ? 'À QUAI' : 'ARRIVE'
-                            : arr.approaching
-                              ? blinkOn
-                                ? isT14 ? 'APPROCHE' : 'ARRIVE'
-                                : ' '
-                              : isT14
-                                ? `${arr.etaMinutes} min`
-                                : `${arr.etaMinutes}`;
-
-                      return (
-                        <div
-                          key={idx}
-                          className="flex items-center justify-between gap-2"
-                        >
-                          <span className={`${isT14 ? 'text-[#0B2447]' : 'siel-led-amber'} truncate`}>
-                            {arr.destinationLabel || destinationLabel}
-                          </span>
-                          <span
-                            className={`shrink-0 text-right ${
-                              arr.delayed
-                                ? isT14 ? 'text-red-600 text-[11px]' : 'siel-led-red text-[11px]'
-                                : isT14 ? 'text-[#007F73]' : 'siel-led-amber'
-                            } ${arr.departingImminent || arr.atPlatform || (isT14 && arr.approaching) ? 'text-[11px]' : ''}`}
-                          >
-                            {waitText}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                      })}
+                    </div>
+                  )}
 
                   {/* 3e ligne LED : message statique sur l'aperçu HUD (le défilement reste actif sur le vrai écran de station) */}
                   <div className={`mt-1 border-t pt-1 font-mono-tabular text-[11px] font-bold tracking-wider ${isT14 ? 'border-slate-300' : 'border-amber-500/15'}`}>
@@ -377,6 +395,15 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                             ⚠ Trafic perturbé sur la ligne {lineId}
                           </span>
                         )}
+                        <span className={`${isT14 ? 'border-slate-300 text-slate-700' : 'border-amber-500/25 siel-led-amber'} shrink-0 border-l pl-1.5`}>
+                          {nearbyStationSiel.clockLabel}
+                        </span>
+                      </div>
+                    ) : isEndOfService || hasLastTram ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`${isT14 ? 'text-amber-700' : 'siel-led-amber'} min-w-0 flex-1 truncate text-[10px]`}>
+                          {isEndOfService ? '● FIN DE SERVICE' : '● DERNIER PASSAGE · FIN DE SERVICE'}
+                        </span>
                         <span className={`${isT14 ? 'border-slate-300 text-slate-700' : 'border-amber-500/25 siel-led-amber'} shrink-0 border-l pl-1.5`}>
                           {nearbyStationSiel.clockLabel}
                         </span>
@@ -415,6 +442,7 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                   nearbyStationSiel.dir1Label,
                   t14Arrivals,
                   true,
+                  Boolean(nearbyStationSiel.endOfService),
                   rowCount
                 )}
               </div>
@@ -426,12 +454,14 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
               {renderSielChassis(
                 nearbyStationSiel.dir1Label,
                 nearbyStationSiel.dir1Arrivals,
-                !onTrack2Plat
+                !onTrack2Plat,
+                Boolean(nearbyStationSiel.dir1EndOfService)
               )}
               {renderSielChassis(
                 nearbyStationSiel.dir2Label,
                 nearbyStationSiel.dir2Arrivals,
-                onTrack2Plat
+                onTrack2Plat,
+                Boolean(nearbyStationSiel.dir2EndOfService)
               )}
             </div>
           );

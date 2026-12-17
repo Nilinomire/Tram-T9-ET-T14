@@ -101,15 +101,38 @@ export class OverheadMapRenderer {
       const roadH = ix.widthM * pixelsPerMeter;
 
       if (ix.kind === 'INTERSECTION') {
-        // Cross street asphalt
-        ctx.fillStyle = '#273244';
-        ctx.fillRect(0, iy - roadH * 0.5, width, roadH);
+        if (ix.isRoundabout) {
+          const rbCx = ixCenter - 1.8 * pixelsPerMeter;
+          const rbR = (ix.roundaboutRadiusM ?? 16) * pixelsPerMeter;
+          // Voies d'accès est-ouest
+          ctx.fillStyle = '#273244';
+          ctx.fillRect(0, iy - 5.2 * pixelsPerMeter, width, 10.4 * pixelsPerMeter);
+          // Anneau giratoire
+          ctx.beginPath();
+          ctx.arc(rbCx, iy, rbR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#64748B';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          // Îlot central paysager
+          ctx.fillStyle = '#1E4629';
+          ctx.beginPath();
+          ctx.arc(rbCx, iy, rbR * 0.44, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#94A3B8';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          // Cross street asphalt
+          ctx.fillStyle = '#273244';
+          ctx.fillRect(0, iy - roadH * 0.5, width, roadH);
 
-        // Zebra crosswalks
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
-        for (let z = -3; z <= 3; z++) {
-          ctx.fillRect(ixCenter - 10 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
-          ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
+          // Zebra crosswalks
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+          for (let z = -3; z <= 3; z++) {
+            ctx.fillRect(ixCenter - 10 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
+            ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy + z * 2.1 * pixelsPerMeter, 2 * pixelsPerMeter, 1 * pixelsPerMeter);
+          }
         }
 
         // Road traffic light bars OR SAL-2 PN barriers at stop lines
@@ -137,9 +160,14 @@ export class OverheadMapRenderer {
         }
 
         // Draw vehicles
+        const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 16) * 0.76 : 0;
         for (const v of ix.vehicles) {
-          const vx = ixCenter + v.lateralPos * pixelsPerMeter;
-          const vy = iy + (v.lane === 0 ? 3.2 : -3.2) * pixelsPerMeter;
+          const isCirc = ix.isRoundabout && v.roundaboutAngleRad !== undefined;
+          const ang = v.roundaboutAngleRad ?? 0;
+          const vxWorld = isCirc ? -1.8 + Math.cos(ang) * ringR : v.lateralPos;
+          const vsOffset = isCirc ? Math.sin(ang) * ringR : v.lane === 0 ? -3.2 : 3.2;
+          const vx = ixCenter + vxWorld * pixelsPerMeter;
+          const vy = iy - vsOffset * pixelsPerMeter;
           const vw = v.lengthM * pixelsPerMeter;
           const vh = 2.0 * pixelsPerMeter;
 

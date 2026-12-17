@@ -79,6 +79,7 @@ export interface StationArrivalEntry {
   approaching?: boolean;
   departingImminent?: boolean;
   delayed?: boolean;
+  isLastTram?: boolean;
   destinationLabel: string;
   tramId?: string;
 }
@@ -92,11 +93,15 @@ export interface StationSielInfo {
   dir1Label: string;
   dir1Arrivals: StationArrivalEntry[];
   dir1Stops?: string[];
+  dir1EndOfService?: boolean;
   dir2Label: string;
   dir2Arrivals: StationArrivalEntry[];
   dir2Stops?: string[];
+  dir2EndOfService?: boolean;
   combinedArrivals?: StationArrivalEntry[];
   interruptedZone?: boolean;
+  endOfService?: boolean;
+  endOfServiceMessage?: string | null;
 }
 export type SignalKind =
   | 'INTERSECTION'
@@ -190,6 +195,7 @@ export interface RoadVehicle {
   braking: boolean;
   honkedAt: boolean;
   strandedOnRails?: boolean;
+  roundaboutAngleRad?: number;
 }
 
 export interface IntersectionState {
@@ -227,6 +233,8 @@ export interface IntersectionState {
   isT3aCrossing?: boolean;
   isLevelCrossing?: boolean;
   barrierCloseFrac?: number;
+  isRoundabout?: boolean;
+  roundaboutRadiusM?: number;
 }
 
 export interface T3aCrossingTram {
@@ -777,6 +785,8 @@ export interface SimulationSnapshot {
   activeRadioIncident: ActiveRadioIncident | null;
   radioHoldRemainingSec: number;
   evacuatedEmptyRun: boolean;
+  endOfService?: boolean;
+  playerLockedToOrlyDepot?: boolean;
   canCallPcc: boolean;
   pccMessage: PccMessageBanner | null;
   pccRegulation: PccRegulationState;

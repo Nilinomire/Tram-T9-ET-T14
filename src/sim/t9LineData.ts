@@ -429,11 +429,13 @@ interface RawSignalDef {
   loopRangeM: number;
   hasSwitchIndicator?: boolean;
   isT3aCrossing?: boolean;
+  isRoundabout?: boolean;
+  roundaboutRadiusM?: number;
 }
 
 const RAW_INTERSECTIONS: RawSignalDef[] = [
   // Prolongement Paris 13e (Place d'Italie -> Porte de Choisy)
-  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 16, loopRangeM: 135 },
+  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 18, loopRangeM: 135, isRoundabout: true, roundaboutRadiusM: 17.5 },
   { id: 'ix-p2', name: 'Bd Vincent-Auriol · Nationale', kind: 'INTERSECTION', distanceM: 710, widthM: 15, loopRangeM: 145 },
   { id: 'ix-p3', name: 'Carrefour Tolbiac · Ivry', kind: 'INTERSECTION', distanceM: 1210, widthM: 16, loopRangeM: 130 },
   { id: 'ix-p4', name: 'Av. de Choisy · Tolbiac', kind: 'INTERSECTION', distanceM: 1670, widthM: 14, loopRangeM: 140 },
@@ -445,22 +447,22 @@ const RAW_INTERSECTIONS: RawSignalDef[] = [
   { id: 'ix-3', name: 'Rue Paul Vaillant-Couturier', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1190, widthM: 12, loopRangeM: 110 },
   { id: 'ix-4', name: 'Carrefour La Briqueterie', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1660, widthM: 14, loopRangeM: 165 },
   { id: 'ix-5', name: 'Av. Eugène Pelletan', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2180, widthM: 13, loopRangeM: 95 },
-  { id: 'ix-6', name: 'Place de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 16, loopRangeM: 145 },
+  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 17, loopRangeM: 145, isRoundabout: true, roundaboutRadiusM: 15.5 },
   { id: 'ix-7', name: 'Carrefour MAC VAL', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3190, widthM: 14, loopRangeM: 85 },
   { id: 'ix-8', name: 'Av. Youri Gagarine', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3710, widthM: 14, loopRangeM: 150 },
   { id: 'ix-9', name: 'Rue Camille Groult', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4180, widthM: 11, loopRangeM: 120 },
   { id: 'ix-10', name: 'Carrefour RD5 / Balzac', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4680, widthM: 14, loopRangeM: 165 },
   { id: 'ix-11', name: 'Av. de la République', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5280, widthM: 15, loopRangeM: 100 },
-  { id: 'ix-12', name: 'Carrefour Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 16, loopRangeM: 170 },
+  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 17, loopRangeM: 170, isRoundabout: true, roundaboutRadiusM: 16.0 },
   { id: 'ix-13', name: 'Av. Victor Hugo', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 6460, widthM: 13, loopRangeM: 130 },
   { id: 'ix-14', name: 'Carrefour Rouget de Lisle', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7020, widthM: 18, loopRangeM: 90 },
   { id: 'ix-15', name: 'Rue du Docteur Roux', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7690, widthM: 12, loopRangeM: 140 },
   { id: 'ix-16', name: 'Carrefour Av. de Versailles', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 8350, widthM: 15, loopRangeM: 160 },
   { id: 'ix-17', name: 'Voie des Saules', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9040, widthM: 13, loopRangeM: 115 },
   { id: 'ix-18', name: 'Rue du Maréchal de Lattre', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9840, widthM: 14, loopRangeM: 150 },
-  { id: 'ix-19', name: 'Place du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 17, loopRangeM: 95 },
+  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 17, loopRangeM: 125, isRoundabout: true, roundaboutRadiusM: 16.5 },
   { id: 'ix-20', name: 'Av. de l’Aérodrome', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 11490, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 16, loopRangeM: 125 },
+  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 18, loopRangeM: 135, isRoundabout: true, roundaboutRadiusM: 17.5 },
 ];
 
 // Traversées piétonnes protégées par R17 + SAC (même hors carrefour routier)
@@ -500,46 +502,91 @@ const RAW_SPACING_SIGNALS: RawSignalDef[] = [
 ];
 
 const RAW_SPEED_ZONES: SpeedZone[] = [
-  { startS: 0, endS: 2120, limitKmh: 45, label: "Paris 13e · Place d'Italie & Olympiades" },
-  { startS: 2120, endS: NORTH_EXTENSION_M + 40, limitKmh: 40, label: 'Croisement T3a · Porte de Choisy' },
-  { startS: NORTH_EXTENSION_M + 40, endS: NORTH_EXTENSION_M + 2700, limitKmh: 50, label: 'Porte de Choisy · RD5 Ivry' },
-  { startS: NORTH_EXTENSION_M + 2700, endS: NORTH_EXTENSION_M + 3550, limitKmh: 45, label: 'Esplanade MAC VAL / Mairie' },
-  { startS: NORTH_EXTENSION_M + 3550, endS: NORTH_EXTENSION_M + 6600, limitKmh: 50, label: 'Avenue de Choisy' },
-  { startS: NORTH_EXTENSION_M + 6600, endS: NORTH_EXTENSION_M + 7150, limitKmh: 40, label: 'Pôle Rouget de Lisle' },
-  { startS: NORTH_EXTENSION_M + 7150, endS: NORTH_EXTENSION_M + 10150, limitKmh: 65, label: 'Corridor Choisy · Thiais · Orly' },
-  { startS: NORTH_EXTENSION_M + 10150, endS: NORTH_EXTENSION_M + 10750, limitKmh: 45, label: 'Courbe Orly Centre' },
-  { startS: NORTH_EXTENSION_M + 10750, endS: NORTH_EXTENSION_M + 12550, limitKmh: 70, label: "Voie rapide Cœur d'Orly" },
-  { startS: NORTH_EXTENSION_M + 12550, endS: NORTH_EXTENSION_M + 13060, limitKmh: 50, label: 'Approche Orly T4' },
+  { startS: 0, endS: 360, limitKmh: 30, label: "Rond-Point Place d'Italie" },
+  { startS: 360, endS: 920, limitKmh: 45, label: 'Paris 13e · Bd Vincent-Auriol' },
+  { startS: 920, endS: 1420, limitKmh: 35, label: 'Courbe serrée Olympiades · Tolbiac' },
+  { startS: 1420, endS: 2120, limitKmh: 45, label: 'Av. de Choisy · Descente Masséna' },
+  { startS: 2120, endS: NORTH_EXTENSION_M + 40, limitKmh: 35, label: 'Croisement T3a · Porte de Choisy' },
+  { startS: NORTH_EXTENSION_M + 40, endS: NORTH_EXTENSION_M + 1200, limitKmh: 50, label: 'Porte de Choisy · RD5 Ivry' },
+  { startS: NORTH_EXTENSION_M + 1200, endS: NORTH_EXTENSION_M + 1650, limitKmh: 40, label: 'Courbe La Briqueterie' },
+  { startS: NORTH_EXTENSION_M + 1650, endS: NORTH_EXTENSION_M + 2580, limitKmh: 50, label: 'Vitry Nord · Descente RD5' },
+  { startS: NORTH_EXTENSION_M + 2580, endS: NORTH_EXTENSION_M + 3320, limitKmh: 35, label: 'Rond-Point Libération & Virage MAC VAL' },
+  { startS: NORTH_EXTENSION_M + 3320, endS: NORTH_EXTENSION_M + 4850, limitKmh: 50, label: 'Avenue de Choisy · Vitry Centre' },
+  { startS: NORTH_EXTENSION_M + 4850, endS: NORTH_EXTENSION_M + 5450, limitKmh: 40, label: 'Descente & Courbe Watteau' },
+  { startS: NORTH_EXTENSION_M + 5450, endS: NORTH_EXTENSION_M + 5760, limitKmh: 55, label: 'Corridor Trois Communes' },
+  { startS: NORTH_EXTENSION_M + 5760, endS: NORTH_EXTENSION_M + 6100, limitKmh: 35, label: 'Rond-Point Trois Communes' },
+  { startS: NORTH_EXTENSION_M + 6100, endS: NORTH_EXTENSION_M + 6600, limitKmh: 50, label: 'Choisy · Verdun - Hoche' },
+  { startS: NORTH_EXTENSION_M + 6600, endS: NORTH_EXTENSION_M + 7160, limitKmh: 35, label: 'Virage serré & Pôle Rouget de Lisle' },
+  { startS: NORTH_EXTENSION_M + 7160, endS: NORTH_EXTENSION_M + 8600, limitKmh: 65, label: 'Corridor Choisy · Thiais' },
+  { startS: NORTH_EXTENSION_M + 8600, endS: NORTH_EXTENSION_M + 9100, limitKmh: 45, label: 'Courbe Christophe Colomb' },
+  { startS: NORTH_EXTENSION_M + 9100, endS: NORTH_EXTENSION_M + 10020, limitKmh: 60, label: 'Corridor Les Saules · Orly' },
+  { startS: NORTH_EXTENSION_M + 10020, endS: NORTH_EXTENSION_M + 10820, limitKmh: 30, label: 'Courbe Orly & Rond-Point Fer à Cheval' },
+  { startS: NORTH_EXTENSION_M + 10820, endS: NORTH_EXTENSION_M + 12180, limitKmh: 70, label: "Rampe & Voie rapide Cœur d'Orly" },
+  { startS: NORTH_EXTENSION_M + 12180, endS: NORTH_EXTENSION_M + 12560, limitKmh: 35, label: "Giratoire Cœur d'Orly" },
+  { startS: NORTH_EXTENSION_M + 12560, endS: NORTH_EXTENSION_M + 13060, limitKmh: 45, label: 'Approche Orly T4' },
 ];
 
 const RAW_TRACK_SEGMENTS: TrackSegment[] = [
-  // Paris 13e : Place d'Italie -> Jeanne-d'Arc -> courbe Olympiades -> Tolbiac/Choisy -> Maison Blanche -> Porte de Choisy
-  { startS: 0, endS: 520, curvature: 0.0012, gradePerMille: 4, grassTrack: false, scenery: 'PARIS_HAUSSMANN' },
-  { startS: 520, endS: 1020, curvature: 0.0029, gradePerMille: 6, grassTrack: false, scenery: 'PARIS_13E_DALLE' },
-  { startS: 1020, endS: 1580, curvature: -0.0026, gradePerMille: -4, grassTrack: false, scenery: 'PARIS_13E_DALLE' },
-  { startS: 1580, endS: 2080, curvature: 0.0014, gradePerMille: -3, grassTrack: true, scenery: 'PARIS_13E_DALLE' },
-  { startS: 2080, endS: NORTH_EXTENSION_M + 850, curvature: 0, gradePerMille: 3, grassTrack: false, scenery: 'PARIS_HAUSSMANN' },
-  { startS: NORTH_EXTENSION_M + 850, endS: NORTH_EXTENSION_M + 1220, curvature: 0.0011, gradePerMille: -4, grassTrack: true, scenery: 'URBAN_RD5' },
-  { startS: NORTH_EXTENSION_M + 1220, endS: NORTH_EXTENSION_M + 2550, curvature: 0, gradePerMille: 5, grassTrack: false, scenery: 'URBAN_RD5' },
-  { startS: NORTH_EXTENSION_M + 2550, endS: NORTH_EXTENSION_M + 2950, curvature: -0.0028, gradePerMille: 2, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 2950, endS: NORTH_EXTENSION_M + 3380, curvature: 0.0032, gradePerMille: 0, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 3380, endS: NORTH_EXTENSION_M + 4900, curvature: 0, gradePerMille: 8, grassTrack: false, scenery: 'URBAN_RD5' },
-  { startS: NORTH_EXTENSION_M + 4900, endS: NORTH_EXTENSION_M + 5320, curvature: -0.0014, gradePerMille: -6, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 5320, endS: NORTH_EXTENSION_M + 6500, curvature: 0, gradePerMille: -4, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 6500, endS: NORTH_EXTENSION_M + 6960, curvature: -0.0034, gradePerMille: 5, grassTrack: false, scenery: 'URBAN_RD5' },
-  { startS: NORTH_EXTENSION_M + 6960, endS: NORTH_EXTENSION_M + 8450, curvature: 0, gradePerMille: -6, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 8450, endS: NORTH_EXTENSION_M + 8880, curvature: 0.0015, gradePerMille: 4, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 8880, endS: NORTH_EXTENSION_M + 10050, curvature: 0, gradePerMille: -3, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 10050, endS: NORTH_EXTENSION_M + 10520, curvature: 0.0036, gradePerMille: 10, grassTrack: false, scenery: 'URBAN_RD5' },
-  { startS: NORTH_EXTENSION_M + 10520, endS: NORTH_EXTENSION_M + 11550, curvature: 0, gradePerMille: 5, grassTrack: true, scenery: 'GREEN_AVENUE' },
-  { startS: NORTH_EXTENSION_M + 11550, endS: NORTH_EXTENSION_M + 11920, curvature: -0.0021, gradePerMille: 2, grassTrack: false, scenery: 'AIRPORT_CORRIDOR' },
-  { startS: NORTH_EXTENSION_M + 11920, endS: NORTH_EXTENSION_M + 13060, curvature: 0, gradePerMille: 0, grassTrack: false, scenery: 'AIRPORT_CORRIDOR' },
+  // Paris 13e : Place d'Italie -> Jeanne-d'Arc -> courbe serrée Olympiades -> Tolbiac/Choisy -> Maison Blanche -> Porte de Choisy
+  { startS: 0, endS: 380, curvature: 0.0024, gradePerMille: 6, grassTrack: false, scenery: 'PARIS_HAUSSMANN' },
+  { startS: 380, endS: 760, curvature: -0.0018, gradePerMille: 18, grassTrack: false, scenery: 'PARIS_HAUSSMANN' },
+  { startS: 760, endS: 1220, curvature: 0.0046, gradePerMille: 22, grassTrack: false, scenery: 'PARIS_13E_DALLE' },
+  { startS: 1220, endS: 1680, curvature: -0.0042, gradePerMille: -16, grassTrack: false, scenery: 'PARIS_13E_DALLE' },
+  { startS: 1680, endS: 2120, curvature: 0.0022, gradePerMille: -22, grassTrack: true, scenery: 'PARIS_13E_DALLE' },
+  { startS: 2120, endS: NORTH_EXTENSION_M + 420, curvature: 0.0006, gradePerMille: -8, grassTrack: false, scenery: 'PARIS_HAUSSMANN' },
+  { startS: NORTH_EXTENSION_M + 420, endS: NORTH_EXTENSION_M + 950, curvature: -0.0022, gradePerMille: 14, grassTrack: true, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 950, endS: NORTH_EXTENSION_M + 1650, curvature: 0.0038, gradePerMille: -18, grassTrack: false, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 1650, endS: NORTH_EXTENSION_M + 2250, curvature: -0.0016, gradePerMille: -20, grassTrack: false, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 2250, endS: NORTH_EXTENSION_M + 2860, curvature: -0.0044, gradePerMille: 12, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 2860, endS: NORTH_EXTENSION_M + 3380, curvature: 0.0048, gradePerMille: 6, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 3380, endS: NORTH_EXTENSION_M + 4250, curvature: -0.0012, gradePerMille: 24, grassTrack: false, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 4250, endS: NORTH_EXTENSION_M + 4850, curvature: 0.0015, gradePerMille: 16, grassTrack: false, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 4850, endS: NORTH_EXTENSION_M + 5450, curvature: -0.0035, gradePerMille: -24, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 5450, endS: NORTH_EXTENSION_M + 6150, curvature: 0.0026, gradePerMille: -12, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 6150, endS: NORTH_EXTENSION_M + 6560, curvature: 0.0008, gradePerMille: -14, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 6560, endS: NORTH_EXTENSION_M + 7120, curvature: -0.0051, gradePerMille: 14, grassTrack: false, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 7120, endS: NORTH_EXTENSION_M + 7950, curvature: 0.0014, gradePerMille: -18, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 7950, endS: NORTH_EXTENSION_M + 8550, curvature: -0.0018, gradePerMille: 10, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 8550, endS: NORTH_EXTENSION_M + 9120, curvature: 0.0036, gradePerMille: 20, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 9120, endS: NORTH_EXTENSION_M + 10020, curvature: -0.0012, gradePerMille: -10, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 10020, endS: NORTH_EXTENSION_M + 10780, curvature: 0.0052, gradePerMille: 28, grassTrack: false, scenery: 'URBAN_RD5' },
+  { startS: NORTH_EXTENSION_M + 10780, endS: NORTH_EXTENSION_M + 11550, curvature: -0.0019, gradePerMille: 16, grassTrack: true, scenery: 'GREEN_AVENUE' },
+  { startS: NORTH_EXTENSION_M + 11550, endS: NORTH_EXTENSION_M + 12180, curvature: 0.0024, gradePerMille: -22, grassTrack: false, scenery: 'AIRPORT_CORRIDOR' },
+  { startS: NORTH_EXTENSION_M + 12180, endS: NORTH_EXTENSION_M + 12620, curvature: -0.0038, gradePerMille: 8, grassTrack: false, scenery: 'AIRPORT_CORRIDOR' },
+  { startS: NORTH_EXTENSION_M + 12620, endS: NORTH_EXTENSION_M + 13060, curvature: 0.0005, gradePerMille: 0, grassTrack: false, scenery: 'AIRPORT_CORRIDOR' },
 ];
 
 const CAR_COLORS = ['#E2E8F0', '#334155', '#1E40AF', '#B91C1C', '#475569', '#0F766E', '#D97706'];
 
-function makeInitialVehicles(ixIndex: number, startGreen: boolean): RoadVehicle[] {
+function makeInitialVehicles(
+  ixIndex: number,
+  startGreen: boolean,
+  isRoundabout = false,
+  roundaboutRadiusM = 16
+): RoadVehicle[] {
   const vehicles: RoadVehicle[] = [];
+  if (isRoundabout) {
+    const ringR = roundaboutRadiusM * 0.76;
+    const angles = [0.18, 1.05, 2.55, 3.65, 5.45];
+    angles.forEach((ang, idx) => {
+      const type: RoadVehicle['type'] =
+        (ixIndex + idx) % 6 === 0 ? 'BUS' : idx % 3 === 1 ? 'SUV' : 'SEDAN';
+      vehicles.push({
+        id: `v-${ixIndex}-rb-${idx}`,
+        lane: Math.sin(ang) >= 0 ? 1 : 0,
+        lateralPos: -1.8 + Math.cos(ang) * ringR,
+        roundaboutAngleRad: ang,
+        speedMs: 6.8 + (idx % 3) * 0.9,
+        maxSpeedMs: type === 'BUS' ? 7.8 : 9.2,
+        lengthM: type === 'BUS' ? 9.2 : 4.3,
+        color: CAR_COLORS[(ixIndex + idx) % CAR_COLORS.length],
+        type,
+        braking: false,
+        honkedAt: false,
+      });
+    });
+    return vehicles;
+  }
   if (startGreen) {
     vehicles.push({
       id: `v-${ixIndex}-a`,
@@ -671,6 +718,8 @@ export function buildRouteData(
       minRoadGreenLeft: minGreen,
       hasSwitchIndicator: sig.hasSwitchIndicator,
       isT3aCrossing: sig.isT3aCrossing,
+      isRoundabout: sig.isRoundabout,
+      roundaboutRadiusM: sig.roundaboutRadiusM,
       phase: 'ROAD_GREEN' as const,
       phaseTimer: 6 + (idx % 5) * 2.5,
       tramActiveElapsed: 0,
@@ -680,7 +729,10 @@ export function buildRouteData(
       sacBlinkPhase: 0,
       loopTriggered: false,
       clearanceTimeLeft: 0,
-      vehicles: sig.kind === 'INTERSECTION' && !sig.isT3aCrossing ? makeInitialVehicles(idx, true) : [],
+      vehicles:
+        sig.kind === 'INTERSECTION' && !sig.isT3aCrossing
+          ? makeInitialVehicles(idx, true, sig.isRoundabout, sig.roundaboutRadiusM)
+          : [],
       pedestriansOffset: 0,
       spawnCooldown: 1.5 + (idx % 3),
       violationLogged: false,
@@ -981,6 +1033,47 @@ export function getSmoothCurvatureAt(segments: TrackSegment[], s: number): numbe
     return prevSeg.curvature * (1 - smooth) + seg.curvature * smooth;
   }
   return seg.curvature;
+}
+
+/**
+ * Déclivité continue (C1 smoothstep aux jonctions de tronçons) pour des transitions
+ * progressives de rampe/pente sur la physique de traction et le relief 3D.
+ */
+export function getSmoothGradePerMilleAt(segments: TrackSegment[], s: number): number {
+  const n = segments.length;
+  if (n === 0) return 0;
+  let idx = n - 1;
+  if (s <= segments[0].endS) {
+    idx = 0;
+  } else if (s < segments[n - 1].startS) {
+    let lo = 0;
+    let hi = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const seg = segments[mid];
+      if (s <= seg.endS) {
+        idx = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+  }
+  const seg = segments[idx];
+  const blendHalf = 35;
+  if (idx < n - 1 && s > seg.endS - blendHalf) {
+    const nextSeg = segments[idx + 1];
+    const t = Math.max(0, Math.min(1, (s - (seg.endS - blendHalf)) / (blendHalf * 2)));
+    const smooth = t * t * (3 - 2 * t);
+    return seg.gradePerMille * (1 - smooth) + nextSeg.gradePerMille * smooth;
+  }
+  if (idx > 0 && s < seg.startS + blendHalf) {
+    const prevSeg = segments[idx - 1];
+    const t = Math.max(0, Math.min(1, (s - (seg.startS - blendHalf)) / (blendHalf * 2)));
+    const smooth = t * t * (3 - 2 * t);
+    return prevSeg.gradePerMille * (1 - smooth) + seg.gradePerMille * smooth;
+  }
+  return seg.gradePerMille;
 }
 
 /**

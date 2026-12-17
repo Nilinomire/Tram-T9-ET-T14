@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -172,11 +172,132 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onDebugResetAllSignals,
 }) => {
   const [selectedTramId, setSelectedTramId] = useState<string>('PLAYER');
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
   const [trackFilter, setTrackFilter] = useState<'ALL' | 'T1' | 'T2' | 'ALERT'>('ALL');
   const [tpSelection, setTpSelection] = useState<string>(
     snapshot.pccRegulation.provisionalTerminusId ?? 'porte-de-choisy'
   );
   const [tramTpSelection, setTramTpSelection] = useState<string>('');
+  const [isMapSwiping, setIsMapSwiping] = useState(false);
+
+  const mapScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    movedPx: number;
+    lockedAxis: 'NONE' | 'X' | 'Y';
+  }>({
+    active: false,
+    pointerId: null,
+    pointerType: 'mouse',
+    startX: 0,
+    startY: 0,
+    startScrollLeft: 0,
+    movedPx: 0,
+    lockedAxis: 'NONE',
+  });
+  const suppressMapClickRef = useRef(false);
+
+  const handleMapPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const el = mapScrollRef.current;
+    if (!el) return;
+    suppressMapClickRef.current = false;
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScrollLeft: el.scrollLeft,
+      movedPx: 0,
+      lockedAxis: 'NONE',
+    };
+    if (e.pointerType !== 'touch') {
+      setIsMapSwiping(true);
+    }
+  }, []);
+
+  const handleMapPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    const el = mapScrollRef.current;
+    if (!st.active || !el) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > st.movedPx) st.movedPx = dist;
+    if (dist > 6) {
+      suppressMapClickRef.current = true;
+    }
+
+    if (st.lockedAxis === 'NONE' && dist > 5) {
+      if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+        st.lockedAxis = 'X';
+        setIsMapSwiping(true);
+      } else {
+        st.lockedAxis = 'Y';
+      }
+    }
+
+    if (st.pointerType !== 'touch' && st.lockedAxis !== 'Y') {
+      el.scrollLeft = st.startScrollLeft - dx;
+    }
+  }, []);
+
+  const handleMapPointerEnd = useCallback(() => {
+    const st = dragStateRef.current;
+    if (!st.active) return;
+    st.active = false;
+    st.pointerId = null;
+    st.lockedAxis = 'NONE';
+    setIsMapSwiping(false);
+    if (suppressMapClickRef.current) {
+      window.setTimeout(() => {
+        suppressMapClickRef.current = false;
+      }, 60);
+    }
+  }, []);
+
+  const handleMapTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const el = mapScrollRef.current;
+    if (!el) return;
+    suppressMapClickRef.current = false;
+    dragStateRef.current = {
+      active: true,
+      pointerId: null,
+      pointerType: 'touch',
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startScrollLeft: el.scrollLeft,
+      movedPx: 0,
+      lockedAxis: 'X',
+    };
+    setIsMapSwiping(true);
+  }, []);
+
+  const handleMapTouchMove = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const st = dragStateRef.current;
+    if (!st.active) return;
+    const dx = touch.clientX - st.startX;
+    const dy = touch.clientY - st.startY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > st.movedPx) st.movedPx = dist;
+    if (dist > 6) {
+      suppressMapClickRef.current = true;
+    }
+    e.stopPropagation();
+  }, []);
+
+  const handleMapTouchEnd = useCallback(() => {
+    handleMapPointerEnd();
+  }, [handleMapPointerEnd]);
 
   const {
     direction,
@@ -453,11 +574,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     return preferred?.id ?? tramTpOptions[0]?.id ?? '';
   }, [selectedTram?.shortTurnStationId, tramTpOptions, tramTpSelection]);
 
-  // Coordonnées carte schématique SVG (27 stations + 2 tiroirs)
-  const SVG_W = 1480;
+  // Coordonnées carte schématique SVG (stations + 2 tiroirs)
+  const SVG_W = 1680;
   const SVG_H = 196;
   const TRACK_LEFT_X = 95;
-  const TRACK_RIGHT_X = 1385;
+  const TRACK_RIGHT_X = 1585;
   const TRACK_SPAN_X = TRACK_RIGHT_X - TRACK_LEFT_X;
   const Y_TRACK1 = 62;
   const Y_TRACK2 = 118;
@@ -466,6 +587,21 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     const ratio = Math.max(-0.045, Math.min(1.045, sVal / Math.max(1, routeLengthM)));
     return TRACK_LEFT_X + ratio * TRACK_SPAN_X;
   };
+
+  const centerMapOnS = useCallback(
+    (sVal: number) => {
+      const container = mapScrollRef.current;
+      if (!container) return;
+      const ratio = Math.max(-0.045, Math.min(1.045, sVal / Math.max(1, routeLengthM)));
+      const svgX = TRACK_LEFT_X + ratio * TRACK_SPAN_X;
+      const targetLeft = (svgX / SVG_W) * container.scrollWidth - container.clientWidth * 0.5;
+      container.scrollTo({
+        left: Math.max(0, Math.min(container.scrollWidth - container.clientWidth, targetLeft)),
+        behavior: 'smooth',
+      });
+    },
+    [SVG_W, TRACK_LEFT_X, TRACK_SPAN_X, routeLengthM]
+  );
 
   const crossoverCandidates = useMemo(
     () =>
@@ -553,7 +689,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         </header>
 
         {/* Scrollable Workspace */}
-        <div className="saeiv-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
+        <div
+          className={`saeiv-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4 ${
+            isMapSwiping ? 'pcc-scroll-locked' : ''
+          }`}
+        >
           {/* 1. MODE D'EXPLOITATION (RÔLE) & FRÉQUENCE CIBLE À MAINTENIR */}
           <section className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-[#0F1722] p-3 lg:grid-cols-12">
             {/* Sélecteur de rôle */}
@@ -727,11 +867,27 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
           {/* 2. CARTE SYNOPTIQUE TEMPS RÉEL DE TOUTE LA LIGNE */}
           <section className="rounded-xl border border-slate-800 bg-[#0F1722] p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Activity className="h-4 w-4 text-sky-400" />
                 <h3 className="font-display text-xs font-bold uppercase tracking-wide text-slate-200">
                   Carte temps réel · Position et retard des rames
                 </h3>
+                <span className="rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                  Glisser ↔ pour parcourir toute la ligne
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    centerMapOnS(
+                      snapshot.tram.controlMode === 'WALKING' && !snapshot.walk.insideTram
+                        ? snapshot.walk.s
+                        : tram.s
+                    )
+                  }
+                  className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[10px] font-semibold text-sky-200 transition hover:bg-sky-900/70"
+                >
+                  Centrer sur ma position
+                </button>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
                 <span className="flex items-center gap-1.5">
@@ -759,10 +915,24 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-800/90 bg-[#090F17]">
+            <div
+              ref={mapScrollRef}
+              onPointerDown={handleMapPointerDown}
+              onPointerMove={handleMapPointerMove}
+              onPointerUp={handleMapPointerEnd}
+              onPointerCancel={handleMapPointerEnd}
+              onPointerLeave={handleMapPointerEnd}
+              onTouchStart={handleMapTouchStart}
+              onTouchMove={handleMapTouchMove}
+              onTouchEnd={handleMapTouchEnd}
+              onTouchCancel={handleMapTouchEnd}
+              className={`pcc-map-scroll overflow-x-auto overflow-y-hidden rounded-lg border border-slate-800/90 bg-[#090F17] ${
+                isMapSwiping ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
+            >
               <svg
                 viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                className="h-[190px] w-[1420px] min-w-full select-none"
+                className="block h-[196px] w-[1680px] shrink-0 select-none"
                 role="img"
                 aria-label={`Carte synoptique temps réel de la ligne ${snapshot.lineShortCode ?? 'T9'}`}
               >
@@ -1027,38 +1197,59 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   );
                 })()}
 
-                {/* Marqueurs des 27 stations */}
+                {/* Marqueurs des stations */}
                 {stations.map((st, idx) => {
                   const x = sToSvgX(st.s);
                   const isMajor =
                     idx === 0 ||
                     idx === stations.length - 1 ||
                     st.connections.length > 0;
+                  const isStationSelected = selectedStationId === st.id;
                   const shortLabel =
                     st.name.length > 15 ? `${st.name.slice(0, 14)}…` : st.name;
                   return (
-                    <g key={st.id}>
+                    <g
+                      key={st.id}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        if (suppressMapClickRef.current) return;
+                        setSelectedStationId((prev) => (prev === st.id ? null : st.id));
+                        if (crossoverCandidates.some((c) => c.id === st.id)) {
+                          setTpSelection(st.id);
+                        }
+                        if (tramTpOptions.some((c) => c.id === st.id)) {
+                          setTramTpSelection(st.id);
+                        }
+                      }}
+                    >
+                      <rect
+                        x={x - 14}
+                        y={Y_TRACK1 - 12}
+                        width={28}
+                        height={Y_TRACK2 - Y_TRACK1 + 78}
+                        fill="transparent"
+                      />
                       <line
                         x1={x}
                         y1={Y_TRACK1 - 5}
                         x2={x}
                         y2={Y_TRACK2 + 5}
-                        stroke={isMajor ? '#475569' : '#334155'}
-                        strokeWidth={1}
+                        stroke={isStationSelected ? '#38BDF8' : isMajor ? '#475569' : '#334155'}
+                        strokeWidth={isStationSelected ? 2 : 1}
                       />
                       <circle
                         cx={x}
                         cy={Y_TRACK1}
-                        r={isMajor ? 4 : 3}
-                        fill={st.isExtension ? '#38BDF8' : '#E2E8F0'}
+                        r={isStationSelected ? 5 : isMajor ? 4 : 3}
+                        fill={isStationSelected ? '#38BDF8' : st.isExtension ? '#38BDF8' : '#E2E8F0'}
                         stroke="#090F17"
                         strokeWidth={1.2}
                       />
                       <circle
                         cx={x}
                         cy={Y_TRACK2}
-                        r={isMajor ? 4 : 3}
-                        fill={st.isExtension ? '#818CF8' : '#CBD5E1'}
+                        r={isStationSelected ? 5 : isMajor ? 4 : 3}
+                        fill={isStationSelected ? '#38BDF8' : st.isExtension ? '#818CF8' : '#CBD5E1'}
                         stroke="#090F17"
                         strokeWidth={1.2}
                       />
@@ -1066,9 +1257,9 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         x={x}
                         y={idx % 2 === 0 ? 156 : 173}
                         textAnchor="middle"
-                        fill={isMajor ? '#E2E8F0' : '#94A3B8'}
+                        fill={isStationSelected ? '#7DD3FC' : isMajor ? '#E2E8F0' : '#94A3B8'}
                         fontSize={isMajor ? '8.5' : '7.5'}
-                        fontWeight={isMajor ? '700' : '500'}
+                        fontWeight={isStationSelected || isMajor ? '700' : '500'}
                       >
                         {shortLabel}
                       </text>
@@ -1104,8 +1295,19 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     <g
                       key={entry.id}
                       className="cursor-pointer"
-                      onClick={() => setSelectedTramId(entry.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (suppressMapClickRef.current) return;
+                        setSelectedTramId(entry.id);
+                      }}
                     >
+                      <rect
+                        x={x - 18}
+                        y={y - 14}
+                        width={36}
+                        height={28}
+                        fill="transparent"
+                      />
                       {isSel && (
                         <rect
                           x={x - 16}
@@ -1284,6 +1486,51 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 </div>
               </div>
             )}
+
+            {selectedStationId && (() => {
+              const st = stations.find((item) => item.id === selectedStationId);
+              if (!st) return null;
+              const nearestTram = fleetEntries.reduce<FleetEntry | null>((best, curr) => {
+                if (!best) return curr;
+                return Math.abs(curr.s - st.s) < Math.abs(best.s - st.s) ? curr : best;
+              }, null);
+              return (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-950/25 px-3 py-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded border border-sky-500/50 bg-sky-950/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-sky-200">
+                      Station #{st.order}
+                    </span>
+                    <span className="font-bold text-white">{st.name}</span>
+                    <span className="font-mono-tabular text-[11px] text-slate-400">
+                      PK {(st.s / 1000).toFixed(2)} km
+                    </span>
+                    {st.connections.length > 0 && (
+                      <span className="text-[11px] text-sky-300">
+                        · {st.connections.join(' · ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {nearestTram && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTramId(nearestTram.id)}
+                        className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/70"
+                      >
+                        Sélectionner {nearestTram.isPlayer ? 'ma rame' : nearestTram.label}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStationId(null)}
+                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+                    >
+                      Fermer
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
 
           {/* 3. CORPS PRINCIPAL : COMMANDES & PARC À GAUCHE · T3a & JOURNAL IA À DROITE */}
@@ -1558,8 +1805,15 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onSendToOrlyDepot(selectedTram.id)}
-                            disabled={selectedTram.turnaroundPhase === 'TO_DEPOT'}
-                            title="Diriger cette rame vers la voie du dépôt d'Orly après le tiroir"
+                            disabled={
+                              selectedTram.turnaroundPhase === 'TO_DEPOT' ||
+                              (selectedTram.isPlayer && Boolean(snapshot.playerLockedToOrlyDepot))
+                            }
+                            title={
+                              selectedTram.isPlayer && snapshot.playerLockedToOrlyDepot
+                                ? "Fin de service : rentrée au dépôt d'Orly verrouillée"
+                                : "Diriger cette rame vers la voie du dépôt d'Orly après le tiroir"
+                            }
                             className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 disabled:opacity-55 ${
                               selectedTram.retiringToOrlyDepot
                                 ? 'border-amber-400 bg-amber-500/30 text-amber-100 ring-1 ring-amber-400/60'
@@ -1572,9 +1826,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                             <span>
                               {selectedTram.turnaroundPhase === 'TO_DEPOT'
                                 ? 'En route Dépôt'
-                                : selectedTram.retiringToOrlyDepot
-                                  ? 'Dépôt Orly (Annuler)'
-                                  : 'Renvoyer dépôt Orly'}
+                                : selectedTram.isPlayer && snapshot.playerLockedToOrlyDepot
+                                  ? 'Dépôt Orly (Verrouillé)'
+                                  : selectedTram.retiringToOrlyDepot
+                                    ? 'Dépôt Orly (Annuler)'
+                                    : 'Renvoyer dépôt Orly'}
                             </span>
                           </button>
                         )}
