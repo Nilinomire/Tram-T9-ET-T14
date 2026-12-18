@@ -167,21 +167,21 @@ const RAW_T14_LEVEL_CROSSINGS: RawT14SignalDef[] = [
 
 
 const RAW_T14_SPEED_ZONES: SpeedZone[] = [
-  { startS: -55, endS: 170, limitKmh: 30, label: 'Gare d’Esbly · Voie en impasse' },
-  { startS: 170, endS: 680, limitKmh: 45, label: 'Courbe serrée Esbly · PN n°1' },
-  { startS: 680, endS: 1320, limitKmh: 50, label: 'Rampe & Pont Canal de Chalifert' },
-  { startS: 1320, endS: 2380, limitKmh: 70, label: 'Montry - Condé · Vallée' },
-  { startS: 2380, endS: 3250, limitKmh: 50, label: 'Descente & Courbe Grand Morin' },
-  { startS: 3250, endS: 3980, limitKmh: 65, label: 'Approche Couilly' },
-  { startS: 3980, endS: 4620, limitKmh: 45, label: 'Traversée de Couilly - St-Germain - Quincy' },
-  { startS: 4620, endS: 5180, limitKmh: 55, label: 'Courbe & Descente Vallée Grand Morin' },
-  { startS: 5180, endS: 6820, limitKmh: 75, label: 'Viaduc A4 · Pont sur le Grand Morin' },
-  { startS: 6820, endS: 7260, limitKmh: 60, label: 'Halte Villiers - Montbarbin' },
-  { startS: 7260, endS: 8050, limitKmh: 75, label: 'Plaine briarde · Montée plateau' },
-  { startS: 8050, endS: 8780, limitKmh: 55, label: 'Courbe du Bocage briard' },
-  { startS: 8780, endS: 9420, limitKmh: 65, label: 'Descente vers Crécy' },
-  { startS: 9420, endS: 9740, limitKmh: 45, label: 'Entrée Crécy-la-Chapelle' },
-  { startS: 9740, endS: 9960, limitKmh: 30, label: 'Terminus Crécy · Heurtoir' },
+  { startS: -55, endS: 170, limitKmh: 40, label: 'Gare d’Esbly · Voie en impasse' },
+  { startS: 170, endS: 680, limitKmh: 60, label: 'Courbe serrée Esbly · PN n°1' },
+  { startS: 680, endS: 1320, limitKmh: 65, label: 'Rampe & Pont Canal de Chalifert' },
+  { startS: 1320, endS: 2380, limitKmh: 85, label: 'Montry - Condé · Vallée' },
+  { startS: 2380, endS: 3250, limitKmh: 65, label: 'Descente & Courbe Grand Morin' },
+  { startS: 3250, endS: 3980, limitKmh: 80, label: 'Approche Couilly' },
+  { startS: 3980, endS: 4620, limitKmh: 60, label: 'Traversée de Couilly - St-Germain - Quincy' },
+  { startS: 4620, endS: 5180, limitKmh: 70, label: 'Courbe & Descente Vallée Grand Morin' },
+  { startS: 5180, endS: 6820, limitKmh: 90, label: 'Viaduc A4 · Pont sur le Grand Morin' },
+  { startS: 6820, endS: 7260, limitKmh: 75, label: 'Halte Villiers - Montbarbin' },
+  { startS: 7260, endS: 8050, limitKmh: 90, label: 'Plaine briarde · Montée plateau' },
+  { startS: 8050, endS: 8780, limitKmh: 70, label: 'Courbe du Bocage briard' },
+  { startS: 8780, endS: 9420, limitKmh: 80, label: 'Descente vers Crécy' },
+  { startS: 9420, endS: 9740, limitKmh: 60, label: 'Entrée Crécy-la-Chapelle' },
+  { startS: 9740, endS: 9960, limitKmh: 40, label: 'Terminus Crécy · Heurtoir' },
 ];
 
 const RAW_T14_SEGMENTS: TrackSegment[] = [

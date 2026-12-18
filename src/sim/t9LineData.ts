@@ -440,9 +440,93 @@ interface RawSignalDef {
   roundaboutRadiusM?: number;
 }
 
+export const ROUNDABOUT_CENTER_X = -1.8;
+export const ROUNDABOUT_JOIN_ALPHA = 0.38;
+
+export function getRoundaboutLaneRadius(R: number, laneIdx: 0 | 1): number {
+  return R * (laneIdx === 1 ? 0.62 : 0.79);
+}
+
+export interface RoundaboutRampSample {
+  x: number;
+  sOff: number;
+  headingRad: number;
+}
+
+export function evaluateRoundaboutRampPoint(
+  R: number,
+  side: -1 | 1,
+  kind: 'APPROACH' | 'EXIT',
+  laneR: number,
+  uRaw: number,
+  out: RoundaboutRampSample
+): void {
+  const u = uRaw < 0 ? 0 : uRaw > 1 ? 1 : uRaw;
+  const omt = 1 - u;
+  const alpha = ROUNDABOUT_JOIN_ALPHA;
+  const cosA = Math.cos(alpha);
+  const sinA = Math.sin(alpha);
+  const dxFar = R + 28;
+  const tanLen = Math.max(8, R * 0.38);
+  const armTan = Math.max(10, R * 0.44);
+
+  let p0x: number;
+  let p0s: number;
+  let c0x: number;
+  let c0s: number;
+  let c1x: number;
+  let c1s: number;
+  let p1x: number;
+  let p1s: number;
+
+  if (kind === 'APPROACH') {
+    p0x = dxFar;
+    p0s = 3.3;
+    c0x = dxFar - armTan;
+    c0s = 3.3;
+    p1x = laneR * cosA;
+    p1s = laneR * sinA;
+    c1x = p1x + sinA * tanLen;
+    c1s = p1s - cosA * tanLen;
+  } else {
+    p0x = laneR * cosA;
+    p0s = -laneR * sinA;
+    c0x = p0x + sinA * tanLen;
+    c0s = p0s + cosA * tanLen;
+    p1x = dxFar;
+    p1s = -3.3;
+    c1x = dxFar - armTan;
+    c1s = -3.3;
+  }
+
+  const b0 = omt * omt * omt;
+  const b1 = 3 * omt * omt * u;
+  const b2 = 3 * omt * u * u;
+  const b3 = u * u * u;
+
+  const lx = b0 * p0x + b1 * c0x + b2 * c1x + b3 * p1x;
+  const ls = b0 * p0s + b1 * c0s + b2 * c1s + b3 * p1s;
+
+  const d0 = 3 * omt * omt;
+  const d1 = 6 * omt * u;
+  const d2 = 3 * u * u;
+  const tx = d0 * (c0x - p0x) + d1 * (c1x - c0x) + d2 * (p1x - c1x);
+  const ts = d0 * (c0s - p0s) + d1 * (c1s - c0s) + d2 * (p1s - c1s);
+
+  if (side === 1) {
+    out.x = ROUNDABOUT_CENTER_X + lx;
+    out.sOff = ls;
+    out.headingRad = Math.atan2(ts, tx);
+  } else {
+    out.x = ROUNDABOUT_CENTER_X - lx;
+    out.sOff = -ls;
+    out.headingRad = Math.atan2(-ts, -tx);
+  }
+}
+
 const RAW_INTERSECTIONS: RawSignalDef[] = [
   // Prolongement Paris 13e (Place d'Italie -> Porte de Choisy)
-  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 27, loopRangeM: 145, isRoundabout: true, roundaboutRadiusM: 25.0 },
+  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 36, loopRangeM: 165, isRoundabout: true, roundaboutRadiusM: 31.0 },
   { id: 'ix-p2', name: 'Bd Vincent-Auriol · Nationale', kind: 'INTERSECTION', distanceM: 710, widthM: 15, loopRangeM: 145 },
   { id: 'ix-p3', name: 'Carrefour Tolbiac · Ivry', kind: 'INTERSECTION', distanceM: 1210, widthM: 16, loopRangeM: 130 },
   { id: 'ix-p4', name: 'Av. de Choisy · Tolbiac', kind: 'INTERSECTION', distanceM: 1670, widthM: 14, loopRangeM: 140 },
@@ -454,22 +538,22 @@ const RAW_INTERSECTIONS: RawSignalDef[] = [
   { id: 'ix-3', name: 'Rue Paul Vaillant-Couturier', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1190, widthM: 12, loopRangeM: 110 },
   { id: 'ix-4', name: 'Carrefour La Briqueterie', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1660, widthM: 14, loopRangeM: 165 },
   { id: 'ix-5', name: 'Av. Eugène Pelletan', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2180, widthM: 13, loopRangeM: 95 },
-  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 24, loopRangeM: 155, isRoundabout: true, roundaboutRadiusM: 22.5 },
+  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 32, loopRangeM: 165, isRoundabout: true, roundaboutRadiusM: 27.5 },
   { id: 'ix-7', name: 'Carrefour MAC VAL', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3190, widthM: 14, loopRangeM: 85 },
   { id: 'ix-8', name: 'Av. Youri Gagarine', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3710, widthM: 14, loopRangeM: 150 },
   { id: 'ix-9', name: 'Rue Camille Groult', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4180, widthM: 11, loopRangeM: 120 },
   { id: 'ix-10', name: 'Carrefour RD5 / Balzac', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4680, widthM: 14, loopRangeM: 165 },
   { id: 'ix-11', name: 'Av. de la République', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5280, widthM: 15, loopRangeM: 100 },
-  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 25, loopRangeM: 175, isRoundabout: true, roundaboutRadiusM: 23.0 },
+  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 33, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 28.5 },
   { id: 'ix-13', name: 'Av. Victor Hugo', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 6460, widthM: 13, loopRangeM: 130 },
   { id: 'ix-14', name: 'Carrefour Rouget de Lisle', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7020, widthM: 18, loopRangeM: 90 },
   { id: 'ix-15', name: 'Rue du Docteur Roux', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7690, widthM: 12, loopRangeM: 140 },
   { id: 'ix-16', name: 'Carrefour Av. de Versailles', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 8350, widthM: 15, loopRangeM: 160 },
   { id: 'ix-17', name: 'Voie des Saules', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9040, widthM: 13, loopRangeM: 115 },
   { id: 'ix-18', name: 'Rue du Maréchal de Lattre', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9840, widthM: 14, loopRangeM: 150 },
-  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 25, loopRangeM: 140, isRoundabout: true, roundaboutRadiusM: 23.5 },
+  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 33, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 29.0 },
   { id: 'ix-20', name: 'Av. de l’Aérodrome', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 11490, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 27, loopRangeM: 150, isRoundabout: true, roundaboutRadiusM: 25.0 },
+  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 36, loopRangeM: 165, isRoundabout: true, roundaboutRadiusM: 31.0 },
 ];
 
 // Traversées piétonnes protégées par R17 + SAC (même hors carrefour routier)
@@ -509,28 +593,28 @@ const RAW_SPACING_SIGNALS: RawSignalDef[] = [
 ];
 
 const RAW_SPEED_ZONES: SpeedZone[] = [
-  { startS: 0, endS: 360, limitKmh: 30, label: "Rond-Point Place d'Italie" },
-  { startS: 360, endS: 920, limitKmh: 45, label: 'Paris 13e · Bd Vincent-Auriol' },
-  { startS: 920, endS: 1420, limitKmh: 35, label: 'Courbe serrée Olympiades · Tolbiac' },
-  { startS: 1420, endS: 2120, limitKmh: 45, label: 'Av. de Choisy · Descente Masséna' },
-  { startS: 2120, endS: NORTH_EXTENSION_M + 40, limitKmh: 35, label: 'Croisement T3a · Porte de Choisy' },
-  { startS: NORTH_EXTENSION_M + 40, endS: NORTH_EXTENSION_M + 1200, limitKmh: 50, label: 'Porte de Choisy · RD5 Ivry' },
-  { startS: NORTH_EXTENSION_M + 1200, endS: NORTH_EXTENSION_M + 1650, limitKmh: 40, label: 'Courbe La Briqueterie' },
-  { startS: NORTH_EXTENSION_M + 1650, endS: NORTH_EXTENSION_M + 2580, limitKmh: 50, label: 'Vitry Nord · Descente RD5' },
-  { startS: NORTH_EXTENSION_M + 2580, endS: NORTH_EXTENSION_M + 3320, limitKmh: 35, label: 'Rond-Point Libération & Virage MAC VAL' },
-  { startS: NORTH_EXTENSION_M + 3320, endS: NORTH_EXTENSION_M + 4850, limitKmh: 50, label: 'Avenue de Choisy · Vitry Centre' },
-  { startS: NORTH_EXTENSION_M + 4850, endS: NORTH_EXTENSION_M + 5450, limitKmh: 40, label: 'Descente & Courbe Watteau' },
-  { startS: NORTH_EXTENSION_M + 5450, endS: NORTH_EXTENSION_M + 5760, limitKmh: 55, label: 'Corridor Trois Communes' },
-  { startS: NORTH_EXTENSION_M + 5760, endS: NORTH_EXTENSION_M + 6100, limitKmh: 35, label: 'Rond-Point Trois Communes' },
-  { startS: NORTH_EXTENSION_M + 6100, endS: NORTH_EXTENSION_M + 6600, limitKmh: 50, label: 'Choisy · Verdun - Hoche' },
-  { startS: NORTH_EXTENSION_M + 6600, endS: NORTH_EXTENSION_M + 7160, limitKmh: 35, label: 'Virage serré & Pôle Rouget de Lisle' },
-  { startS: NORTH_EXTENSION_M + 7160, endS: NORTH_EXTENSION_M + 8600, limitKmh: 65, label: 'Corridor Choisy · Thiais' },
-  { startS: NORTH_EXTENSION_M + 8600, endS: NORTH_EXTENSION_M + 9100, limitKmh: 45, label: 'Courbe Christophe Colomb' },
-  { startS: NORTH_EXTENSION_M + 9100, endS: NORTH_EXTENSION_M + 10020, limitKmh: 60, label: 'Corridor Les Saules · Orly' },
-  { startS: NORTH_EXTENSION_M + 10020, endS: NORTH_EXTENSION_M + 10820, limitKmh: 30, label: 'Courbe Orly & Rond-Point Fer à Cheval' },
-  { startS: NORTH_EXTENSION_M + 10820, endS: NORTH_EXTENSION_M + 12180, limitKmh: 70, label: "Rampe & Voie rapide Cœur d'Orly" },
-  { startS: NORTH_EXTENSION_M + 12180, endS: NORTH_EXTENSION_M + 12560, limitKmh: 35, label: "Giratoire Cœur d'Orly" },
-  { startS: NORTH_EXTENSION_M + 12560, endS: NORTH_EXTENSION_M + 13060, limitKmh: 45, label: 'Approche Orly T4' },
+  { startS: 0, endS: 360, limitKmh: 40, label: "Rond-Point Place d'Italie" },
+  { startS: 360, endS: 920, limitKmh: 60, label: 'Paris 13e · Bd Vincent-Auriol' },
+  { startS: 920, endS: 1420, limitKmh: 45, label: 'Courbe serrée Olympiades · Tolbiac' },
+  { startS: 1420, endS: 2120, limitKmh: 60, label: 'Av. de Choisy · Descente Masséna' },
+  { startS: 2120, endS: NORTH_EXTENSION_M + 40, limitKmh: 45, label: 'Croisement T3a · Porte de Choisy' },
+  { startS: NORTH_EXTENSION_M + 40, endS: NORTH_EXTENSION_M + 1200, limitKmh: 65, label: 'Porte de Choisy · RD5 Ivry' },
+  { startS: NORTH_EXTENSION_M + 1200, endS: NORTH_EXTENSION_M + 1650, limitKmh: 55, label: 'Courbe La Briqueterie' },
+  { startS: NORTH_EXTENSION_M + 1650, endS: NORTH_EXTENSION_M + 2580, limitKmh: 65, label: 'Vitry Nord · Descente RD5' },
+  { startS: NORTH_EXTENSION_M + 2580, endS: NORTH_EXTENSION_M + 3320, limitKmh: 45, label: 'Rond-Point Libération & Virage MAC VAL' },
+  { startS: NORTH_EXTENSION_M + 3320, endS: NORTH_EXTENSION_M + 4850, limitKmh: 65, label: 'Avenue de Choisy · Vitry Centre' },
+  { startS: NORTH_EXTENSION_M + 4850, endS: NORTH_EXTENSION_M + 5450, limitKmh: 55, label: 'Descente & Courbe Watteau' },
+  { startS: NORTH_EXTENSION_M + 5450, endS: NORTH_EXTENSION_M + 5760, limitKmh: 70, label: 'Corridor Trois Communes' },
+  { startS: NORTH_EXTENSION_M + 5760, endS: NORTH_EXTENSION_M + 6100, limitKmh: 45, label: 'Rond-Point Trois Communes' },
+  { startS: NORTH_EXTENSION_M + 6100, endS: NORTH_EXTENSION_M + 6600, limitKmh: 65, label: 'Choisy · Verdun - Hoche' },
+  { startS: NORTH_EXTENSION_M + 6600, endS: NORTH_EXTENSION_M + 7160, limitKmh: 50, label: 'Virage & Pôle Rouget de Lisle' },
+  { startS: NORTH_EXTENSION_M + 7160, endS: NORTH_EXTENSION_M + 8600, limitKmh: 80, label: 'Corridor Choisy · Thiais' },
+  { startS: NORTH_EXTENSION_M + 8600, endS: NORTH_EXTENSION_M + 9100, limitKmh: 60, label: 'Courbe Christophe Colomb' },
+  { startS: NORTH_EXTENSION_M + 9100, endS: NORTH_EXTENSION_M + 10020, limitKmh: 75, label: 'Corridor Les Saules · Orly' },
+  { startS: NORTH_EXTENSION_M + 10020, endS: NORTH_EXTENSION_M + 10820, limitKmh: 45, label: 'Courbe Orly & Rond-Point Fer à Cheval' },
+  { startS: NORTH_EXTENSION_M + 10820, endS: NORTH_EXTENSION_M + 12180, limitKmh: 85, label: "Rampe & Voie rapide Cœur d'Orly" },
+  { startS: NORTH_EXTENSION_M + 12180, endS: NORTH_EXTENSION_M + 12560, limitKmh: 45, label: "Giratoire Cœur d'Orly" },
+  { startS: NORTH_EXTENSION_M + 12560, endS: NORTH_EXTENSION_M + 13060, limitKmh: 55, label: 'Approche Orly T4' },
 ];
 
 const RAW_TRACK_SEGMENTS: TrackSegment[] = [
@@ -569,24 +653,29 @@ function makeInitialVehicles(
   ixIndex: number,
   startGreen: boolean,
   isRoundabout = false,
-  roundaboutRadiusM = 16
+  roundaboutRadiusM = 28
 ): RoadVehicle[] {
   const vehicles: RoadVehicle[] = [];
   if (isRoundabout) {
-    const ringR = roundaboutRadiusM * 0.75;
-    const angles = [0.24, 1.38, 2.75, 4.15, 5.42];
+    const sample: RoundaboutRampSample = { x: 0, sOff: 0, headingRad: 0 };
+    const angles = [0.22, 1.32, 2.38, 3.45, 4.48, 5.48];
     angles.forEach((ang, idx) => {
+      const laneIdx: 0 | 1 = idx % 2 === 0 ? 0 : 1;
+      const laneR = getRoundaboutLaneRadius(roundaboutRadiusM, laneIdx);
       const type: RoadVehicle['type'] =
         (ixIndex + idx) % 6 === 0 ? 'BUS' : idx % 3 === 1 ? 'SUV' : 'SEDAN';
       vehicles.push({
         id: `v-${ixIndex}-rb-${idx}`,
         lane: Math.sin(ang) >= 0 ? 1 : 0,
-        lateralPos: -1.8 + Math.cos(ang) * ringR,
+        lateralPos: ROUNDABOUT_CENTER_X + Math.cos(ang) * laneR,
         roundaboutAngleRad: ang,
         roundaboutPhase: 'RING',
-        roundaboutRingDistM: ((idx * 17) % Math.max(24, ringR * 2.4)),
-        speedMs: 6.4 + (idx % 3) * 0.8,
-        maxSpeedMs: type === 'BUS' ? 7.5 : 8.8,
+        roundaboutLaneIdx: laneIdx,
+        roundaboutRingRadiusM: laneR,
+        roundaboutHeadingRad: ang + Math.PI * 0.5,
+        roundaboutRingDistM: (idx * 19) % Math.max(28, laneR * 2.4),
+        speedMs: 6.8 + (idx % 3) * 0.7,
+        maxSpeedMs: type === 'BUS' ? 7.6 : 9.2,
         lengthM: type === 'BUS' ? 9.2 : 4.3,
         color: CAR_COLORS[(ixIndex + idx) % CAR_COLORS.length],
         type,
@@ -594,22 +683,31 @@ function makeInitialVehicles(
         honkedAt: false,
       });
     });
-    const armSide: -1 | 1 = ixIndex % 2 === 0 ? 1 : -1;
-    vehicles.push({
-      id: `v-${ixIndex}-rb-app`,
-      lane: armSide === 1 ? 1 : 0,
-      lateralPos: -1.8 + armSide * (roundaboutRadiusM + 14),
-      roundaboutPhase: 'APPROACH',
-      roundaboutArmSide: armSide,
-      roundaboutArmS: armSide === 1 ? 3.1 : -3.1,
-      speedMs: 8.5,
-      maxSpeedMs: 10.5,
-      lengthM: 4.3,
-      color: CAR_COLORS[(ixIndex + 3) % CAR_COLORS.length],
-      type: 'SEDAN',
-      braking: false,
-      honkedAt: false,
-    });
+    for (const armSide of [1, -1] as const) {
+      const laneIdx: 0 | 1 = armSide === 1 ? 0 : 1;
+      const laneR = getRoundaboutLaneRadius(roundaboutRadiusM, laneIdx);
+      const uInit = armSide === 1 ? 0.35 : 0.22;
+      evaluateRoundaboutRampPoint(roundaboutRadiusM, armSide, 'APPROACH', laneR, uInit, sample);
+      vehicles.push({
+        id: `v-${ixIndex}-rb-app-${armSide}`,
+        lane: armSide === 1 ? 1 : 0,
+        lateralPos: sample.x,
+        roundaboutPhase: 'APPROACH',
+        roundaboutArmSide: armSide,
+        roundaboutArmProgress: uInit,
+        roundaboutArmS: sample.sOff,
+        roundaboutLaneIdx: laneIdx,
+        roundaboutRingRadiusM: laneR,
+        roundaboutHeadingRad: sample.headingRad,
+        speedMs: 8.6,
+        maxSpeedMs: 10.6,
+        lengthM: 4.3,
+        color: CAR_COLORS[(ixIndex + (armSide === 1 ? 3 : 4)) % CAR_COLORS.length],
+        type: armSide === 1 ? 'SEDAN' : 'SUV',
+        braking: false,
+        honkedAt: false,
+      });
+    }
     return vehicles;
   }
   if (startGreen) {

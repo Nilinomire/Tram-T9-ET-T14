@@ -200,6 +200,10 @@ export interface RoadVehicle {
   roundaboutArmSide?: -1 | 1;
   roundaboutRingDistM?: number;
   roundaboutArmS?: number;
+  roundaboutArmProgress?: number;
+  roundaboutLaneIdx?: 0 | 1;
+  roundaboutRingRadiusM?: number;
+  roundaboutHeadingRad?: number;
 }
 
 export interface IntersectionState {
@@ -589,6 +593,9 @@ export interface PccRegulationState {
   interruptionUpstreamTpName?: string | null;
   interruptionDownstreamTpId?: string | null;
   interruptionDownstreamTpName?: string | null;
+  closedStationIds?: string[];
+  stationSignalOverrides?: Record<string, 'FORCE_OPEN' | 'HOLD_RED'>;
+  stationIncidents?: Record<string, string>;
 }
 
 export type WorldIncidentVisualKind =

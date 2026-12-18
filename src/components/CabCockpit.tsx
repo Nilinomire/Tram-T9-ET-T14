@@ -2100,6 +2100,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       {showPccModal && (
         <PccControlModal
           snapshot={snapshot}
+          getStationSiel={(stationId) => engine.getStationSielInfo(stationId)}
           onClose={() => setShowPccModal(false)}
           onSetPlayerRole={(role) => {
             engine.setPlayerRole(role);
@@ -2167,6 +2168,38 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           }}
           onDebugResetAllSignals={() => {
             engine.pccDebugResetAllSignals();
+            setSnapshot(engine.getSnapshot());
+          }}
+          onToggleStationSectionInterruption={(stationId) => {
+            engine.pccToggleStationSectionInterruption(stationId);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onSetStationClosed={(stationId, closed) => {
+            engine.pccSetStationClosed(stationId, closed);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onStationHoldAction={(stationId, action) => {
+            engine.pccStationHoldAction(stationId, action);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onStationSignalControl={(stationId, mode) => {
+            engine.pccStationSignalControl(stationId, mode);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onStationCrowdAction={(stationId, action) => {
+            engine.pccStationCrowdAction(stationId, action);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onStationAnnouncement={(stationId, preset) => {
+            engine.pccStationAnnouncement(stationId, preset);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onStationIncidentAction={(stationId, kind) => {
+            engine.pccStationIncidentAction(stationId, kind);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onTramExtraAction={(tramId, action) => {
+            engine.pccTramExtraAction(tramId, action);
             setSnapshot(engine.getSnapshot());
           }}
         />

@@ -3,11 +3,14 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  Ban,
   Camera,
   Check,
   Clock,
   FastForward,
   Gauge,
+  MapPin,
+  Megaphone,
   PauseCircle,
   PlayCircle,
   PlusCircle,
@@ -17,23 +20,28 @@ import {
   ShieldCheck,
   SkipForward,
   Sliders,
+  TrafficCone,
   TrainFront,
   Trash2,
   User,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
+import { PROVISIONAL_CROSSOVER_STATION_IDS } from '../sim/t9LineData';
 import {
   PccDecisionCategory,
   PccTramDebugAction,
   PlayerRole,
   SandboxSettings,
   SimulationSnapshot,
+  StationSielInfo,
   TerminusSwitchAspect,
 } from '../sim/types';
 
 interface PccControlModalProps {
   snapshot: SimulationSnapshot;
+  getStationSiel?: (stationId: string) => StationSielInfo;
   onClose: () => void;
   onSetPlayerRole: (role: PlayerRole) => void;
   onSetHeadwayOverride: (headwayMin: number | null) => void;
@@ -52,6 +60,26 @@ interface PccControlModalProps {
   onUpdateSandbox?: (partial: Partial<SandboxSettings>) => void;
   onDebugTramAction?: (tramId: string, action: PccTramDebugAction) => void;
   onDebugResetAllSignals?: () => void;
+  onToggleStationSectionInterruption?: (stationId: string) => void;
+  onSetStationClosed?: (stationId: string, closed?: boolean) => void;
+  onStationHoldAction?: (stationId: string, action: 'HOLD_60' | 'RELEASE') => void;
+  onStationSignalControl?: (
+    stationId: string,
+    mode: 'AUTO' | 'FORCE_OPEN' | 'HOLD_RED'
+  ) => void;
+  onStationCrowdAction?: (stationId: string, action: 'EVACUATE' | 'SURGE') => void;
+  onStationAnnouncement?: (
+    stationId: string,
+    preset: 'PERTURBATION' | 'RETARD' | 'EVACUATION' | 'NORMAL'
+  ) => void;
+  onStationIncidentAction?: (
+    stationId: string,
+    kind: 'BAGAGE_OUBLIE' | 'MALAISE_VOYAGEUR' | 'DEFAUT_SIGNAL' | 'CLEAR'
+  ) => void;
+  onTramExtraAction?: (
+    tramId: string,
+    action: 'HOLD_30' | 'EVACUATE_HLP' | 'RADIO_CALL'
+  ) => void;
 }
 
 interface FleetEntry {
@@ -154,6 +182,7 @@ const T14_HEADWAY_OPTIONS: { value: number | null; label: string }[] = [
 
 export const PccControlModal: React.FC<PccControlModalProps> = ({
   snapshot,
+  getStationSiel,
   onClose,
   onSetPlayerRole,
   onSetHeadwayOverride,
@@ -172,7 +201,16 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onUpdateSandbox,
   onDebugTramAction,
   onDebugResetAllSignals,
+  onToggleStationSectionInterruption,
+  onSetStationClosed,
+  onStationHoldAction,
+  onStationSignalControl,
+  onStationCrowdAction,
+  onStationAnnouncement,
+  onStationIncidentAction,
+  onTramExtraAction,
 }) => {
+  const [selectionMode, setSelectionMode] = useState<'TRAM' | 'STATION'>('TRAM');
   const [selectedTramId, setSelectedTramId] = useState<string>('PLAYER');
   const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
   const [trackFilter, setTrackFilter] = useState<'ALL' | 'T1' | 'T2' | 'ALERT'>('ALL');
@@ -610,11 +648,76 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     () =>
       stations.filter(
         (st) =>
-          ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules'].includes(
-            st.id
-          ) && st.order < stations.length
+          (PROVISIONAL_CROSSOVER_STATION_IDS as readonly string[]).includes(st.id) &&
+          st.order < stations.length
       ),
     [stations]
+  );
+
+  const selectedStation = useMemo(
+    () =>
+      selectedStationId
+        ? (stations.find((st) => st.id === selectedStationId) ?? null)
+        : null,
+    [selectedStationId, stations]
+  );
+
+  const selectTram = useCallback((tramId: string) => {
+    setSelectedTramId(tramId);
+    setSelectionMode('TRAM');
+  }, []);
+
+  const selectStation = useCallback(
+    (stationId: string) => {
+      setSelectedStationId(stationId);
+      setSelectionMode('STATION');
+      if (crossoverCandidates.some((c) => c.id === stationId)) {
+        setTpSelection(stationId);
+      }
+      if (tramTpOptions.some((c) => c.id === stationId)) {
+        setTramTpSelection(stationId);
+      }
+    },
+    [crossoverCandidates, tramTpOptions]
+  );
+
+  const selectedStationBounds = useMemo(() => {
+    if (!selectedStation) return null;
+    const crossoverSet = new Set<string>(PROVISIONAL_CROSSOVER_STATION_IDS);
+    const crossoverPoints = stations
+      .filter((st, idx) => idx === 0 || idx === stations.length - 1 || crossoverSet.has(st.id))
+      .sort((a, b) => a.s - b.s);
+    const upCand =
+      [...crossoverPoints].reverse().find((st) => st.s <= selectedStation.s - 95) ?? null;
+    const downCand =
+      crossoverPoints.find((st) => st.s >= selectedStation.s + 95) ?? null;
+    const upstreamTp =
+      upCand && upCand.order > 1 && upCand.order < stations.length ? upCand : stations[0] ?? null;
+    const downstreamTp =
+      downCand && downCand.order > 1 && downCand.order < stations.length
+        ? downCand
+        : stations[stations.length - 1] ?? null;
+    const isInCutSection =
+      pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+      pccRegulation.interruptionZoneMinS != null &&
+      pccRegulation.interruptionZoneMaxS != null &&
+      selectedStation.s >= pccRegulation.interruptionZoneMinS - 65 &&
+      selectedStation.s <= pccRegulation.interruptionZoneMaxS + 65;
+    return {
+      upstreamName: upstreamTp?.name ?? 'Origine',
+      downstreamName: downstreamTp?.name ?? 'Terminus',
+      isInCutSection,
+    };
+  }, [pccRegulation, selectedStation, stations]);
+
+  const selectedStationSiel = useMemo(() => {
+    if (selectionMode !== 'STATION' || !selectedStation || !getStationSiel) return null;
+    return getStationSiel(selectedStation.id);
+  }, [getStationSiel, selectedStation, selectionMode]);
+
+  const closedStationSet = useMemo(
+    () => new Set(pccRegulation.closedStationIds ?? []),
+    [pccRegulation.closedStationIds]
   );
 
   const delayedCount = fleetEntries.filter((f) => f.delaySec >= 60).length;
@@ -1297,7 +1400,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     idx === 0 ||
                     idx === stations.length - 1 ||
                     st.connections.length > 0;
-                  const isStationSelected = selectedStationId === st.id;
+                  const isStationSelected =
+                    selectionMode === 'STATION' && selectedStationId === st.id;
+                  const isStationClosed = closedStationSet.has(st.id);
+                  const stSignalOverride = pccRegulation.stationSignalOverrides?.[st.id];
+                  const stIncident = pccRegulation.stationIncidents?.[st.id];
                   const shortLabel =
                     st.name.length > 15 ? `${st.name.slice(0, 14)}…` : st.name;
                   return (
@@ -1306,13 +1413,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       className="cursor-pointer"
                       onClick={() => {
                         if (suppressMapClickRef.current) return;
-                        setSelectedStationId((prev) => (prev === st.id ? null : st.id));
-                        if (crossoverCandidates.some((c) => c.id === st.id)) {
-                          setTpSelection(st.id);
-                        }
-                        if (tramTpOptions.some((c) => c.id === st.id)) {
-                          setTramTpSelection(st.id);
-                        }
+                        selectStation(st.id);
                       }}
                     >
                       <rect
@@ -1322,35 +1423,97 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         height={Y_TRACK2 - Y_TRACK1 + 78}
                         fill="transparent"
                       />
+                      {isStationSelected && (
+                        <rect
+                          x={x - 10}
+                          y={Y_TRACK1 - 10}
+                          width={20}
+                          height={Y_TRACK2 - Y_TRACK1 + 20}
+                          rx={5}
+                          fill="rgba(56, 189, 248, 0.14)"
+                          stroke="#38BDF8"
+                          strokeWidth={1.6}
+                        />
+                      )}
                       <line
                         x1={x}
                         y1={Y_TRACK1 - 5}
                         x2={x}
                         y2={Y_TRACK2 + 5}
-                        stroke={isStationSelected ? '#38BDF8' : isMajor ? '#475569' : '#334155'}
-                        strokeWidth={isStationSelected ? 2 : 1}
+                        stroke={
+                          isStationClosed || stIncident
+                            ? '#EF4444'
+                            : isStationSelected
+                              ? '#38BDF8'
+                              : isMajor
+                                ? '#475569'
+                                : '#334155'
+                        }
+                        strokeWidth={isStationSelected || isStationClosed ? 2 : 1}
                       />
                       <circle
                         cx={x}
                         cy={Y_TRACK1}
-                        r={isStationSelected ? 5 : isMajor ? 4 : 3}
-                        fill={isStationSelected ? '#38BDF8' : st.isExtension ? '#38BDF8' : '#E2E8F0'}
+                        r={isStationSelected ? 5.2 : isMajor ? 4 : 3}
+                        fill={
+                          isStationClosed
+                            ? '#EF4444'
+                            : stSignalOverride === 'HOLD_RED'
+                              ? '#F97316'
+                              : stSignalOverride === 'FORCE_OPEN'
+                                ? '#22C55E'
+                                : isStationSelected
+                                  ? '#38BDF8'
+                                  : st.isExtension
+                                    ? '#38BDF8'
+                                    : '#E2E8F0'
+                        }
                         stroke="#090F17"
                         strokeWidth={1.2}
                       />
                       <circle
                         cx={x}
                         cy={Y_TRACK2}
-                        r={isStationSelected ? 5 : isMajor ? 4 : 3}
-                        fill={isStationSelected ? '#38BDF8' : st.isExtension ? '#818CF8' : '#CBD5E1'}
+                        r={isStationSelected ? 5.2 : isMajor ? 4 : 3}
+                        fill={
+                          isStationClosed
+                            ? '#EF4444'
+                            : stSignalOverride === 'HOLD_RED'
+                              ? '#F97316'
+                              : stSignalOverride === 'FORCE_OPEN'
+                                ? '#22C55E'
+                                : isStationSelected
+                                  ? '#38BDF8'
+                                  : st.isExtension
+                                    ? '#818CF8'
+                                    : '#CBD5E1'
+                        }
                         stroke="#090F17"
                         strokeWidth={1.2}
                       />
+                      {stIncident && (
+                        <circle
+                          cx={x}
+                          cy={(Y_TRACK1 + Y_TRACK2) * 0.5}
+                          r={3.2}
+                          fill="#F59E0B"
+                          stroke="#090F17"
+                          strokeWidth={1}
+                        />
+                      )}
                       <text
                         x={x}
                         y={idx % 2 === 0 ? 156 : 173}
                         textAnchor="middle"
-                        fill={isStationSelected ? '#7DD3FC' : isMajor ? '#E2E8F0' : '#94A3B8'}
+                        fill={
+                          isStationClosed
+                            ? '#FCA5A5'
+                            : isStationSelected
+                              ? '#7DD3FC'
+                              : isMajor
+                                ? '#E2E8F0'
+                                : '#94A3B8'
+                        }
                         fontSize={isMajor ? '8.5' : '7.5'}
                         fontWeight={isStationSelected || isMajor ? '700' : '500'}
                       >
@@ -1369,7 +1532,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   } else if (entry.s < -65 && (entry.turnaroundPhase === 'IN_TIROIR' || entry.turnaroundPhase === 'SHUNT_TO_TIROIR')) {
                     y = (entry.tiroirBranch ?? 1) === 2 ? Y_TRACK2 - 12 : Y_TRACK2 + 12;
                   }
-                  const isSel = selectedTram?.id === entry.id;
+                  const isSel = selectionMode === 'TRAM' && selectedTram?.id === entry.id;
                   const delayInfo = formatDelayLabel(entry.delaySec);
                   const fillColor = entry.inInterruptedZone
                     ? '#090D14'
@@ -1391,7 +1554,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         if (suppressMapClickRef.current) return;
-                        setSelectedTramId(entry.id);
+                        selectTram(entry.id);
                       }}
                     >
                       <rect
@@ -1513,9 +1676,9 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               </svg>
             </div>
 
-            {/* Barre inspecteur de la rame sélectionnée */}
-            {selectedTram && selectedDelayInfo && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0B1117] px-3 py-2 text-xs">
+            {/* Barre inspecteur contextuelle (strictement Rame OU Station selon la sélection) */}
+            {selectionMode === 'TRAM' && selectedTram && selectedDelayInfo && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/35 bg-[#0B1117] px-3 py-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded border px-1.5 py-0.5 font-mono-tabular text-[11px] font-bold ${
@@ -1526,7 +1689,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                           : 'border-indigo-500/50 bg-indigo-950/60 text-indigo-200'
                     }`}
                   >
-                    Voie {selectedTram.track}
+                    Rame · Voie {selectedTram.track}
                   </span>
                   <span className="font-bold text-white">{selectedTram.label}</span>
                   <span className="text-slate-400">·</span>
@@ -1580,15 +1743,17 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               </div>
             )}
 
-            {selectedStationId && (() => {
-              const st = stations.find((item) => item.id === selectedStationId);
-              if (!st) return null;
+            {selectionMode === 'STATION' && selectedStation && (() => {
+              const st = selectedStation;
+              const isClosed = closedStationSet.has(st.id);
+              const sigOverride = pccRegulation.stationSignalOverrides?.[st.id];
+              const incidentText = pccRegulation.stationIncidents?.[st.id];
               const nearestTram = fleetEntries.reduce<FleetEntry | null>((best, curr) => {
                 if (!best) return curr;
                 return Math.abs(curr.s - st.s) < Math.abs(best.s - st.s) ? curr : best;
               }, null);
               return (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-950/25 px-3 py-1.5 text-xs">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/45 bg-sky-950/25 px-3 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded border border-sky-500/50 bg-sky-950/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-sky-200">
                       Station #{st.order}
@@ -1597,6 +1762,35 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     <span className="font-mono-tabular text-[11px] text-slate-400">
                       PK {(st.s / 1000).toFixed(2)} km
                     </span>
+                    <span className="rounded border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-200">
+                      {st.platformPassengers} voy. à quai
+                    </span>
+                    {isClosed && (
+                      <span className="rounded border border-red-500/60 bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
+                        STATION FERMÉE
+                      </span>
+                    )}
+                    {selectedStationBounds?.isInCutSection && (
+                      <span className="rounded border border-red-500/60 bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
+                        SECTION COUPÉE
+                      </span>
+                    )}
+                    {sigOverride && (
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                          sigOverride === 'HOLD_RED'
+                            ? 'border-orange-500/60 bg-orange-950/80 text-orange-200'
+                            : 'border-emerald-500/60 bg-emerald-950/80 text-emerald-200'
+                        }`}
+                      >
+                        {sigOverride === 'HOLD_RED' ? 'SIGNAL ROUGE' : 'SIGNAL VERT FORCÉ'}
+                      </span>
+                    )}
+                    {incidentText && (
+                      <span className="rounded border border-amber-500/60 bg-amber-950/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                        {incidentText}
+                      </span>
+                    )}
                     {st.connections.length > 0 && (
                       <span className="text-[11px] text-sky-300">
                         · {st.connections.join(' · ')}
@@ -1607,18 +1801,18 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     {nearestTram && (
                       <button
                         type="button"
-                        onClick={() => setSelectedTramId(nearestTram.id)}
+                        onClick={() => selectTram(nearestTram.id)}
                         className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/70"
                       >
-                        Sélectionner {nearestTram.isPlayer ? 'ma rame' : nearestTram.label}
+                        Inspecter {nearestTram.isPlayer ? 'ma rame' : nearestTram.label}
                       </button>
                     )}
                     <button
                       type="button"
-                      onClick={() => setSelectedStationId(null)}
+                      onClick={() => setSelectionMode('TRAM')}
                       className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
                     >
-                      Fermer
+                      Retour rame
                     </button>
                   </div>
                 </div>
@@ -1630,17 +1824,19 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {/* Colonne gauche (7 cols) */}
             <div className="space-y-3 lg:col-span-7">
-              {/* Boîte à outils commande PCC séparée Ligne vs Rame */}
+              {/* Boîte à outils commande PCC contextuelle : Global + (Rame OU Station) */}
               <section className="space-y-3 rounded-xl border border-slate-800 bg-[#111924] p-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Sliders className="h-4 w-4 text-sky-400" />
                     <h3 className="font-display text-xs font-bold uppercase tracking-wide text-slate-200">
-                      Commandes PCC · Ligne & Rame ciblée
+                      {selectionMode === 'STATION' && selectedStation
+                        ? `Commandes PCC · Ligne & Station (${selectedStation.name})`
+                        : 'Commandes PCC · Ligne & Rame ciblée'}
                     </h3>
                   </div>
                   <span className="text-[11px] text-slate-400">
-                    Cliquez une rame sur la carte ou le tableau
+                    Cliquez une rame ou une station sur la carte
                   </span>
                 </div>
 
@@ -1771,12 +1967,12 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   )}
                 </div>
 
-                {/* Sous-bloc B : Commandes précises sur la rame sélectionnée */}
-                {selectedTram && (
-                  <div className="space-y-2.5 rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
+                {/* Sous-bloc B (mode TRAM uniquement) : Commandes précises sur la rame sélectionnée */}
+                {selectionMode === 'TRAM' && selectedTram && (
+                  <div className="space-y-2.5 rounded-lg border border-cyan-500/35 bg-[#0B1117] p-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-cyan-300">
                           Ordres sur la rame :
                         </span>
                         <span className="font-bold text-white">{selectedTram.label}</span>
@@ -1808,6 +2004,17 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {onTramExtraAction && (
+                        <button
+                          type="button"
+                          onClick={() => onTramExtraAction(selectedTram.id, 'HOLD_30')}
+                          className="flex min-h-[34px] items-center gap-1 rounded-lg border border-orange-500/45 bg-orange-950/40 px-2.5 py-1 text-xs font-semibold text-orange-200 transition hover:bg-orange-900/60 whitespace-nowrap shrink-0"
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          <span>Retenir +30s</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => onHoldOrReleaseTram(selectedTram.id, 'HOLD_60')}
@@ -1911,6 +2118,59 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                             : 'Sauter prochain arrêt'}
                         </span>
                       </button>
+
+                      {onTramExtraAction && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onTramExtraAction(selectedTram.id, 'EVACUATE_HLP')}
+                            className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                              (selectedTram.isPlayer && snapshot.evacuatedEmptyRun) ||
+                              selectedTram.destination.includes('HLP')
+                                ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                                : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:border-amber-400/60 hover:bg-slate-800'
+                            }`}
+                          >
+                            <Users className="h-3.5 w-3.5 text-amber-300" />
+                            <span>
+                              {(selectedTram.isPlayer && snapshot.evacuatedEmptyRun) ||
+                              selectedTram.destination.includes('HLP')
+                                ? 'Remettre en service'
+                                : 'Évacuer rame (HLP)'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onTramExtraAction(selectedTram.id, 'RADIO_CALL')}
+                            className="flex min-h-[34px] items-center gap-1 rounded-lg border border-sky-500/45 bg-sky-950/45 px-2.5 py-1 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/65 whitespace-nowrap shrink-0"
+                          >
+                            <Radio className="h-3.5 w-3.5 text-sky-300" />
+                            <span>Appel radio</span>
+                          </button>
+                        </>
+                      )}
+
+                      {selectedTram.isPlayer && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSetPlayerRole(playerRole === 'DRIVER' ? 'PASSENGER' : 'DRIVER')
+                          }
+                          className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                            playerRole === 'PASSENGER'
+                              ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:border-emerald-400/60'
+                          }`}
+                        >
+                          <User className="h-3.5 w-3.5 text-emerald-300" />
+                          <span>
+                            {playerRole === 'PASSENGER'
+                              ? 'Reprendre conduite'
+                              : 'Confier conduite IA'}
+                          </span>
+                        </button>
+                      )}
 
                       {onSendToOrlyDepot &&
                         pccRegulation.provisionalTerminusS === null &&
@@ -2094,6 +2354,367 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     )}
                   </div>
                 )}
+
+                {/* Sous-bloc B-bis (mode STATION uniquement) : Pilotage PCC complet de la station sélectionnée */}
+                {selectionMode === 'STATION' && selectedStation && (() => {
+                  const st = selectedStation;
+                  const isClosed = closedStationSet.has(st.id);
+                  const isMainTerminus = st.order === 1 || st.order === stations.length;
+                  const sigMode = pccRegulation.stationSignalOverrides?.[st.id] ?? 'AUTO';
+                  const activeStationIncident = pccRegulation.stationIncidents?.[st.id] ?? null;
+                  const isProvisionalHere = pccRegulation.provisionalTerminusId === st.id;
+                  const isInCut = Boolean(selectedStationBounds?.isInCutSection);
+
+                  return (
+                    <div className="space-y-3 rounded-lg border border-sky-500/45 bg-[#0B1117] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <MapPin className="h-3.5 w-3.5 text-sky-400" />
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">
+                            Station PCC :
+                          </span>
+                          <span className="font-bold text-white">{st.name}</span>
+                          <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-300">
+                            #{st.order} · PK {(st.s / 1000).toFixed(2)} km
+                          </span>
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-slate-300">
+                          {st.platformPassengers} voy. sur quai
+                        </span>
+                      </div>
+
+                      {/* Interruption partielle de la section encadrée par les terminus provisoires */}
+                      {onToggleStationSectionInterruption && (
+                        <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-2.5">
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                            <span className="font-bold uppercase tracking-wide text-amber-200">
+                              Coupure partielle de section
+                            </span>
+                            <span className="font-mono-tabular text-slate-300">
+                              {selectedStationBounds?.upstreamName} ↔ {selectedStationBounds?.downstreamName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onToggleStationSectionInterruption(st.id)}
+                            className={`flex min-h-[38px] w-full items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                              isInCut
+                                ? 'border-emerald-400 bg-emerald-950/70 text-emerald-100 hover:bg-emerald-900/75'
+                                : 'border-red-500/65 bg-red-950/65 text-red-100 hover:bg-red-900/75'
+                            }`}
+                          >
+                            <ShieldAlert className="h-4 w-4 shrink-0" />
+                            <span>
+                              {isInCut
+                                ? `Réouvrir cette section (${selectedStationBounds?.upstreamName} ↔ ${selectedStationBounds?.downstreamName})`
+                                : `Interrompre le trafic partiellement sur cette section (${selectedStationBounds?.upstreamName} ↔ ${selectedStationBounds?.downstreamName})`}
+                            </span>
+                          </button>
+                          <p className="mt-1 text-[10px] leading-snug text-slate-400">
+                            Ferme uniquement la section contenant {st.name} entre les terminus provisoires amont et aval et retourne les autres rames en diagonale.
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Exploitation, fermeture & signalisation station */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                            Desserte & Terminus Provisoire
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {onSetStationClosed && (
+                              <button
+                                type="button"
+                                disabled={isMainTerminus}
+                                onClick={() => onSetStationClosed(st.id)}
+                                className={`flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap disabled:opacity-40 ${
+                                  isClosed
+                                    ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-100 hover:bg-emerald-900/70'
+                                    : 'border-red-500/55 bg-red-950/55 text-red-100 hover:bg-red-900/70'
+                                }`}
+                              >
+                                <Ban className="h-3.5 w-3.5 shrink-0" />
+                                <span>{isClosed ? 'Réouvrir station' : 'Fermer aux arrêts'}</span>
+                              </button>
+                            )}
+                            {!isMainTerminus && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSetProvisionalTerminus(isProvisionalHere ? null : st.id)
+                                }
+                                className={`flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap ${
+                                  isProvisionalHere
+                                    ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-100'
+                                    : 'border-amber-500/55 bg-amber-950/55 text-amber-100 hover:bg-amber-900/70'
+                                }`}
+                              >
+                                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                                <span>{isProvisionalHere ? 'Lever TP ici' : 'TP ligne ici'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                            Régulation & Signalisation quai
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {onStationHoldAction && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onStationHoldAction(st.id, 'HOLD_60')}
+                                  className="flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-orange-500/55 bg-orange-950/55 px-2 py-1 text-xs font-semibold text-orange-100 transition hover:bg-orange-900/70 whitespace-nowrap"
+                                >
+                                  <PauseCircle className="h-3.5 w-3.5" />
+                                  <span>Retenir +60s</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onStationHoldAction(st.id, 'RELEASE')}
+                                  className="flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-500/55 bg-emerald-950/55 px-2 py-1 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-900/70 whitespace-nowrap"
+                                >
+                                  <PlayCircle className="h-3.5 w-3.5" />
+                                  <span>Libérer quai</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Signalisation + Affluence */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {onStationSignalControl && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <TrafficCone className="h-3 w-3 text-amber-300" />
+                                Signaux entrée / sortie
+                              </span>
+                              <span className="text-slate-300">
+                                {sigMode === 'FORCE_OPEN'
+                                  ? 'Vert forcé'
+                                  : sigMode === 'HOLD_RED'
+                                    ? 'Rouge maintenu'
+                                    : 'Auto'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { id: 'AUTO', label: 'Auto' },
+                                  { id: 'FORCE_OPEN', label: 'Vert forcé' },
+                                  { id: 'HOLD_RED', label: 'Rouge' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => onStationSignalControl(st.id, opt.id)}
+                                  className={`min-h-[32px] rounded border px-2 py-1 text-[11px] font-bold transition ${
+                                    sigMode === opt.id
+                                      ? opt.id === 'HOLD_RED'
+                                        ? 'border-red-400 bg-red-500/25 text-red-100'
+                                        : opt.id === 'FORCE_OPEN'
+                                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                          : 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {onStationCrowdAction && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <Users className="h-3 w-3 text-sky-300" />
+                                Gestion affluence quai
+                              </span>
+                              <span className="font-mono-tabular text-slate-200">
+                                {st.platformPassengers} voy.
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onStationCrowdAction(st.id, 'EVACUATE')}
+                                className="min-h-[32px] rounded border border-emerald-500/50 bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-900/65"
+                              >
+                                Évacuer quai (0)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationCrowdAction(st.id, 'SURGE')}
+                                className="min-h-[32px] rounded border border-amber-500/50 bg-amber-950/50 px-2 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/65"
+                              >
+                                +Affluence (+65)
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Annonces sonores quai & Incidents locaux station */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {onStationAnnouncement && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <Megaphone className="h-3 w-3 text-cyan-300" />
+                              Annonces voyageurs quai
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  { id: 'PERTURBATION', label: 'Perturbation' },
+                                  { id: 'RETARD', label: 'Retard' },
+                                  { id: 'EVACUATION', label: 'Évacuation' },
+                                  { id: 'NORMAL', label: 'Retour normal' },
+                                ] as const
+                              ).map((btn) => (
+                                <button
+                                  key={btn.id}
+                                  type="button"
+                                  onClick={() => onStationAnnouncement(st.id, btn.id)}
+                                  className="min-h-[30px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:bg-slate-800"
+                                >
+                                  {btn.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {onStationIncidentAction && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <AlertTriangle className="h-3 w-3 text-amber-300" />
+                                Incidents en station
+                              </span>
+                              {activeStationIncident && (
+                                <span className="text-[10px] font-semibold text-amber-300">
+                                  Actif
+                                </span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'BAGAGE_OUBLIE')}
+                                className="min-h-[30px] rounded border border-red-500/50 bg-red-950/50 px-2 py-1 text-[11px] font-semibold text-red-100 transition hover:bg-red-900/65"
+                              >
+                                Bagage oublié
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'MALAISE_VOYAGEUR')}
+                                className="min-h-[30px] rounded border border-amber-500/50 bg-amber-950/50 px-2 py-1 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-900/65"
+                              >
+                                Malaise voy.
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'DEFAUT_SIGNAL')}
+                                className="min-h-[30px] rounded border border-orange-500/50 bg-orange-950/50 px-2 py-1 text-[11px] font-semibold text-orange-100 transition hover:bg-orange-900/65"
+                              >
+                                Défaut signal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'CLEAR')}
+                                className="min-h-[30px] rounded border border-emerald-500/50 bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-900/65"
+                              >
+                                Lever incident
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Aperçu temps réel de l'écran SIEL de cette station */}
+                      {selectedStationSiel && (
+                        <div className="rounded-lg border border-slate-800 bg-[#080E15] p-2.5">
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-bold uppercase tracking-wide text-sky-300">
+                              Aperçu Écran Quai SIEL · {selectedStationSiel.stationName}
+                            </span>
+                            {selectedStationSiel.lineDisruptionMessage && (
+                              <span className="rounded border border-red-500/50 bg-red-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-red-200">
+                                {selectedStationSiel.lineDisruptionMessage}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {[
+                              {
+                                trackLabel: `Voie 1 · ${selectedStationSiel.dir1Label}`,
+                                entries: selectedStationSiel.dir1Arrivals,
+                                eos: selectedStationSiel.dir1EndOfService,
+                              },
+                              {
+                                trackLabel: `Voie 2 · ${selectedStationSiel.dir2Label}`,
+                                entries: selectedStationSiel.dir2Arrivals,
+                                eos: selectedStationSiel.dir2EndOfService,
+                              },
+                            ].map((col) => (
+                              <div
+                                key={col.trackLabel}
+                                className="rounded border border-slate-800/90 bg-[#0D1520] p-2 text-[11px]"
+                              >
+                                <div className="mb-1 font-bold text-slate-200">
+                                  {col.trackLabel}
+                                </div>
+                                {selectedStationSiel.interruptedZone ? (
+                                  <div className="font-semibold text-red-300">
+                                    Trafic interrompu / Station fermée
+                                  </div>
+                                ) : col.eos ? (
+                                  <div className="font-semibold text-amber-300">
+                                    FIN DE SERVICE
+                                  </div>
+                                ) : col.entries.length === 0 ? (
+                                  <div className="text-slate-400">Aucune circulation annoncée</div>
+                                ) : (
+                                  <div className="space-y-1 font-mono-tabular">
+                                    {col.entries.slice(0, 2).map((arr, idx) => (
+                                      <div
+                                        key={`${col.trackLabel}-${idx}`}
+                                        className="flex items-center justify-between gap-2 text-slate-300"
+                                      >
+                                        <span className="truncate">
+                                          → {arr.destinationLabel}
+                                          {arr.isLastTram ? ' (Dernier)' : ''}
+                                        </span>
+                                        <span className="shrink-0 font-bold text-amber-300">
+                                          {arr.atPlatform
+                                            ? 'À QUAI'
+                                            : arr.approaching
+                                              ? 'APPROCHE'
+                                              : arr.delayed
+                                                ? 'RETARDÉ'
+                                                : `${arr.etaMinutes} min`}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </section>
 
               {/* Liste des rames & Avance / Retard exact */}
@@ -2142,13 +2763,14 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     </div>
                   ) : (
                     filteredFleet.map((entry) => {
-                      const isSel = selectedTram?.id === entry.id;
+                      const isSel =
+                        selectionMode === 'TRAM' && selectedTram?.id === entry.id;
                       const delayInfo = formatDelayLabel(entry.delaySec);
                       return (
                         <button
                           key={entry.id}
                           type="button"
-                          onClick={() => setSelectedTramId(entry.id)}
+                          onClick={() => selectTram(entry.id)}
                           className={`grid w-full grid-cols-12 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
                             isSel
                               ? 'border-sky-400 bg-[#0066CC]/20 text-white'

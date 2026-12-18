@@ -1,13 +1,16 @@
 import {
+  ROUNDABOUT_CENTER_X,
   buildCurveLookup,
   evaluateDiagonalTurnoutX,
   evaluateOriginDiagonalTurnoutX,
   evaluateOrlyDepotBranchX,
   evaluateOriginTiroirBranchX,
   evaluateOriginTiroirCrossoverX,
+  evaluateRoundaboutRampPoint,
   evaluateTerminusTiroirBranchX,
   evaluateTiroirCrossoverX,
   getOppositeTrackCenterOffsetAt,
+  getRoundaboutLaneRadius,
   getSceneryAt,
 } from '../sim/t9LineData';
 import { TramSimulationEngine } from '../sim/tramEngine';
@@ -104,18 +107,51 @@ export class OverheadMapRenderer {
 
       if (ix.kind === 'INTERSECTION') {
         if (ix.isRoundabout) {
-          const rbCx = ixCenter - 1.8 * pixelsPerMeter;
-          const rbR = (ix.roundaboutRadiusM ?? 23) * pixelsPerMeter;
-          // Voies d'accès est-ouest élargies
+          const R = ix.roundaboutRadiusM ?? 28;
+          const rbCx = ixCenter + ROUNDABOUT_CENTER_X * pixelsPerMeter;
+          const rbR = R * pixelsPerMeter;
+          const outerLaneR = getRoundaboutLaneRadius(R, 0);
+          const sOutA = { x: 0, sOff: 0, headingRad: 0 };
+
+          // Voies d'accès est-ouest élargies + bretelles tangentielles courbes
           ctx.fillStyle = '#273244';
-          ctx.fillRect(0, iy - 6.6 * pixelsPerMeter, width, 13.2 * pixelsPerMeter);
-          // Anneau giratoire imposant
+          ctx.fillRect(0, iy - 6.4 * pixelsPerMeter, width, 12.8 * pixelsPerMeter);
+          for (const sideSign of [-1, 1] as const) {
+            for (const kind of ['APPROACH', 'EXIT'] as const) {
+              ctx.beginPath();
+              for (let k = 0; k <= 8; k++) {
+                evaluateRoundaboutRampPoint(R, sideSign, kind, outerLaneR, k / 8, sOutA);
+                const px = ixCenter + sOutA.x * pixelsPerMeter;
+                const py = iy - sOutA.sOff * pixelsPerMeter;
+                if (k === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              }
+              ctx.lineWidth = 6.8 * pixelsPerMeter;
+              ctx.strokeStyle = '#273244';
+              ctx.lineCap = 'round';
+              ctx.stroke();
+            }
+          }
+
+          // Anneau giratoire 2 voies imposant
+          ctx.fillStyle = '#273244';
           ctx.beginPath();
           ctx.arc(rbCx, iy, rbR, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#64748B';
           ctx.lineWidth = 1.6;
           ctx.stroke();
+
+          // Séparateur 2 voies en pointillés sur l'anneau
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(rbCx, iy, rbR * 0.72, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
           // Îlot central paysager
           ctx.fillStyle = '#1E4629';
           ctx.beginPath();
@@ -157,22 +193,31 @@ export class OverheadMapRenderer {
                 ? '#F59E0B'
                 : '#EF4444';
           ctx.fillStyle = roadColor;
-          ctx.fillRect(ixCenter - 8 * pixelsPerMeter, iy - roadH * 0.5, 1.5, roadH * 0.5);
-          ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy, 1.5, roadH * 0.5);
+          if (ix.isRoundabout) {
+            const outerLaneR = getRoundaboutLaneRadius(ix.roundaboutRadiusM ?? 28, 0);
+            ctx.fillRect(ixCenter - 6.8 * pixelsPerMeter, iy + (outerLaneR - 6) * pixelsPerMeter, 2.0, 12 * pixelsPerMeter);
+            ctx.fillRect(ixCenter + 3.2 * pixelsPerMeter, iy - (outerLaneR + 6) * pixelsPerMeter, 2.0, 12 * pixelsPerMeter);
+          } else {
+            ctx.fillRect(ixCenter - 8 * pixelsPerMeter, iy - roadH * 0.5, 1.5, roadH * 0.5);
+            ctx.fillRect(ixCenter + 8 * pixelsPerMeter, iy, 1.5, roadH * 0.5);
+          }
         }
 
         // Draw vehicles
-        const ringR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 23) * 0.75 : 0;
+        const rbR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 28) : 0;
         for (const v of ix.vehicles) {
           const isRoundaboutArm =
             ix.isRoundabout && (v.roundaboutPhase === 'APPROACH' || v.roundaboutPhase === 'EXIT');
           const isCirc = ix.isRoundabout && !isRoundaboutArm && v.roundaboutAngleRad !== undefined;
           const ang = v.roundaboutAngleRad ?? 0;
-          const vxWorld = isCirc ? -1.8 + Math.cos(ang) * ringR : v.lateralPos;
+          const laneR = isCirc
+            ? (v.roundaboutRingRadiusM ?? getRoundaboutLaneRadius(rbR, v.roundaboutLaneIdx ?? 0))
+            : 0;
+          const vxWorld = isCirc ? ROUNDABOUT_CENTER_X + Math.cos(ang) * laneR : v.lateralPos;
           const vsOffset = isRoundaboutArm
             ? (v.roundaboutArmS ?? (v.lane === 0 ? -3.1 : 3.1))
             : isCirc
-              ? Math.sin(ang) * ringR
+              ? (v.roundaboutArmS ?? Math.sin(ang) * laneR)
               : v.lane === 0
                 ? -3.2
                 : 3.2;
@@ -181,13 +226,25 @@ export class OverheadMapRenderer {
           const vw = v.lengthM * pixelsPerMeter;
           const vh = 2.0 * pixelsPerMeter;
 
-          ctx.fillStyle = v.type === 'BUS' ? '#0066CC' : v.color;
-          ctx.fillRect(vx - vw * 0.5, vy - vh * 0.5, vw, vh);
-
-          if (v.braking) {
-            ctx.fillStyle = '#EF4444';
-            const tailX = v.lane === 0 ? vx - vw * 0.5 : vx + vw * 0.5 - 2;
-            ctx.fillRect(tailX, vy - vh * 0.4, 2, vh * 0.8);
+          if (ix.isRoundabout && v.roundaboutHeadingRad !== undefined) {
+            ctx.save();
+            ctx.translate(vx, vy);
+            ctx.rotate(-v.roundaboutHeadingRad);
+            ctx.fillStyle = v.type === 'BUS' ? '#0066CC' : v.color;
+            ctx.fillRect(-vw * 0.5, -vh * 0.5, vw, vh);
+            if (v.braking) {
+              ctx.fillStyle = '#EF4444';
+              ctx.fillRect(-vw * 0.5, -vh * 0.4, 2, vh * 0.8);
+            }
+            ctx.restore();
+          } else {
+            ctx.fillStyle = v.type === 'BUS' ? '#0066CC' : v.color;
+            ctx.fillRect(vx - vw * 0.5, vy - vh * 0.5, vw, vh);
+            if (v.braking) {
+              ctx.fillStyle = '#EF4444';
+              const tailX = v.lane === 0 ? vx - vw * 0.5 : vx + vw * 0.5 - 2;
+              ctx.fillRect(tailX, vy - vh * 0.4, 2, vh * 0.8);
+            }
           }
           if (v.strandedOnRails && Math.floor(performance.now() / 280) % 2 === 0) {
             ctx.strokeStyle = '#F59E0B';
