@@ -12094,7 +12094,13 @@ export class TramSimulationEngine {
       maxDistM: 75,
     };
     const siel = this.getStationSielInfo(nearestSt.id);
-    const disruptKey = `${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${siel.lineDisruptionMessage ?? ''}`;
+    const provName = this.pccRegulation.provisionalTerminusName;
+    const provId = this.pccRegulation.provisionalTerminusId;
+    const provSt = provId ? this.stationById.get(provId) : undefined;
+    const isProvActive =
+      this.pccRegulation.mode === 'PROVISIONAL_TERMINUS' && Boolean(provName && provSt);
+    const disruptKey = `${this.pccRegulation.mode}|${provId ?? ''}|${siel.lineDisruptionMessage ?? ''}`;
+    let spokeProvOnChange = false;
     if (disruptKey !== this.lastStationVoiceDisruptKey) {
       this.lastStationVoiceDisruptKey = disruptKey;
       if (this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED') {
@@ -12105,26 +12111,35 @@ export class TramSimulationEngine {
           0.9,
           stationSource
         );
-      } else if (this.pccRegulation.mode === 'PROVISIONAL_TERMINUS' && this.pccRegulation.provisionalTerminusName) {
-        const nextEntry =
-          siel.dir1Arrivals.find((a) => !a.delayed && a.etaMinutes > 0) ??
-          siel.dir2Arrivals.find((a) => !a.delayed && a.etaMinutes > 0);
-        const waitText = nextEntry
-          ? `prochain train dans ${nextEntry.etaMinutes === 1 ? '1 minute' : `${nextEntry.etaMinutes} minutes`}`
-          : 'prochain train prochainement';
-        audioEngine.speakAnnouncement(
-          `Terminus provisoire ${this.pccRegulation.provisionalTerminusName}, ${waitText}.`,
-          true,
-          false,
-          0.9,
-          stationSource
-        );
+      } else if (isProvActive && provName && provSt) {
+        if (nearestSt.order < provSt.order) {
+          const nextEntry = siel.dir1Arrivals.find((a) => !a.delayed && a.etaMinutes > 0);
+          const waitText = nextEntry
+            ? `prochain train dans ${nextEntry.etaMinutes === 1 ? '1 minute' : `${nextEntry.etaMinutes} minutes`}`
+            : 'prochain train prochainement';
+          if (nextEntry) {
+            this.stationVoiceSpokenThresholds.set(`${nearestSt.id}:dir1`, nextEntry.etaMinutes);
+          }
+          spokeProvOnChange = true;
+          audioEngine.speakAnnouncement(
+            `Terminus provisoire ${provName}, ${waitText}.`,
+            true,
+            false,
+            0.9,
+            stationSource
+          );
+        }
       } else if (siel.lineDisruptionMessage && !this.lineDisruption?.isRecovery) {
         audioEngine.speakAnnouncement(siel.lineDisruptionMessage, true, false, 0.9, stationSource);
       }
     }
-    const milestones = [14, 7, 4, 1];
-    const checkDir = (dirKey: string, label: string, first?: StationArrivalEntry) => {
+    const milestones = [14, 10, 7, 4, 1];
+    const checkDir = (
+      dirKey: string,
+      label: string,
+      first?: StationArrivalEntry,
+      provisionalLabel?: string
+    ) => {
       if (!first || first.delayed || first.atPlatform || first.approaching || first.departingImminent) return;
       const eta = first.etaMinutes;
       if (!milestones.includes(eta)) return;
@@ -12133,15 +12148,12 @@ export class TramSimulationEngine {
       this.stationVoiceSpokenThresholds.set(mapKey, eta);
       const minText = eta === 1 ? '1 minute' : `${eta} minutes`;
       const isTerminus = nearestSt!.order === 1 || nearestSt!.order === this.stations.length;
-      audioEngine.speakAnnouncement(
-        isTerminus
+      const phrase = provisionalLabel
+        ? `Terminus provisoire ${provisionalLabel}, prochain train dans ${minText}.`
+        : isTerminus
           ? `Départ direction ${label} dans ${minText}.`
-          : `Direction ${label}, prochain tramway dans ${minText}.`,
-        true,
-        false,
-        0.9,
-        stationSource
-      );
+          : `Direction ${label}, prochain tramway dans ${minText}.`;
+      audioEngine.speakAnnouncement(phrase, true, false, 0.9, stationSource);
     };
     if (this.isSingleTrack) {
       const nextSingle = siel.combinedArrivals?.[0];
@@ -12150,7 +12162,13 @@ export class TramSimulationEngine {
       }
     } else {
       if (nearestSt.order < this.stations.length) {
-        checkDir('dir1', siel.dir1Label, siel.dir1Arrivals[0]);
+        if (isProvActive && provSt && provName) {
+          if (nearestSt.order < provSt.order && !spokeProvOnChange) {
+            checkDir('dir1', provName, siel.dir1Arrivals[0], provName);
+          }
+        } else {
+          checkDir('dir1', siel.dir1Label, siel.dir1Arrivals[0]);
+        }
       }
       if (nearestSt.order > 1) {
         checkDir('dir2', siel.dir2Label, siel.dir2Arrivals[0]);
@@ -18582,7 +18600,10 @@ export class TramSimulationEngine {
         switch (ix.phase) {
           case 'ROAD_GREEN': {
             ix.r17 = 'HORIZONTAL';
-            ix.sacDiamond = ix.loopTriggered || playerInApproach;
+            ix.sacDiamond =
+              ix.kind === 'STATION_EXIT'
+                ? ix.loopTriggered
+                : ix.loopTriggered || playerInApproach;
             ix.sacExclamation = false;
             ix.sacExclamationActive = false;
             ix.tramActiveElapsed = 0;
@@ -22175,6 +22196,12 @@ export class TramSimulationEngine {
       return;
     }
     this.t3aCrossingS = ix.s;
+    const viewS = this.tram.controlMode === 'WALKING' ? this.walk.s : this.tram.s;
+    if (Math.abs(viewS - ix.s) > 260) {
+      this.t3aSignalAspect = 'VERTICAL';
+      return;
+    }
+
     const T3A_LEN = 32;
     const cabPos = this.getCabWorldPositions();
     const boxPad = ix.widthM * 0.5 + 4;
@@ -22184,9 +22211,7 @@ export class TramSimulationEngine {
       this.oppositeTrams.some((o) => o.s + TRAM_LENGTH_M > ix.s - boxPad && o.s < ix.s + boxPad);
 
     const t3aOpen =
-      ix.phase === 'ROAD_GREEN' &&
-      !t9OccupiesBox &&
-      this.pccRegulation.mode !== 'TRAFFIC_INTERRUPTED';
+      !t9OccupiesBox && (ix.phase === 'ROAD_GREEN' || this.isTrafficInterruptedAt(ix.s));
     this.t3aSignalAspect = t3aOpen ? 'VERTICAL' : 'HORIZONTAL';
 
     if (this.lastT3aLogAspect !== this.t3aSignalAspect) {
@@ -22207,7 +22232,8 @@ export class TramSimulationEngine {
 
     this.t3aSpawnCooldownSec -= dt;
     if (this.t3aSpawnCooldownSec <= 0 && this.t3aTrams.length < 3) {
-      this.t3aSpawnCooldownSec = 14 + Math.random() * 10;
+      const t9HeadwaySec = Math.max(60, this.getEffectiveHeadwayPhysicalSec());
+      this.t3aSpawnCooldownSec = t9HeadwaySec;
       const dir: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
       const spawnX = dir === 1 ? -64 : 60;
       const clearSameDir = !this.t3aTrams.some(
