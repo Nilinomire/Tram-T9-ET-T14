@@ -25,7 +25,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: ['Ligne P'],
     platformSideSouthbound: 'RIGHT',
     scenery: 'ESBLY_GARE_P',
-    dwellSeconds: 18,
+    dwellSeconds: 30,
     crowdLevel: 'MEDIUM',
     platformPassengers: 6,
     paxPer30Sec: 0.7,
@@ -40,7 +40,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'BRIE_VILLAGE',
-    dwellSeconds: 13,
+    dwellSeconds: 22,
     crowdLevel: 'LOW',
     platformPassengers: 3,
     paxPer30Sec: 0.35,
@@ -54,7 +54,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'BRIE_VILLAGE',
-    dwellSeconds: 16,
+    dwellSeconds: 26,
     crowdLevel: 'MEDIUM',
     platformPassengers: 5,
     paxPer30Sec: 0.55,
@@ -69,7 +69,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'VALLEE_GRAND_MORIN',
-    dwellSeconds: 12,
+    dwellSeconds: 20,
     crowdLevel: 'LOW',
     platformPassengers: 2,
     paxPer30Sec: 0.18,
@@ -83,7 +83,7 @@ export const T14_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'CRECY_HISTORIQUE',
-    dwellSeconds: 18,
+    dwellSeconds: 30,
     crowdLevel: 'LOW',
     platformPassengers: 4,
     paxPer30Sec: 0.45,
@@ -365,33 +365,47 @@ export function buildT14RouteData(
     }
   });
 
-  // Panneaux S (Sifflet ferroviaire SNCF) placés avant chaque passage à niveau dans les 2 sens, hors emprise des quais
+  // Panneaux S (Sifflet ferroviaire SNCF) placés avant chaque passage à niveau dans les 2 sens, hors emprise des quais et des signaux
   const isInsideT14Station = (sPos: number) =>
-    stations.some((st) => sPos >= st.s - 58 && sPos <= st.s + 8);
+    stations.some((st) => sPos >= st.s - 62 && sPos <= st.s + 14);
+  const isNearT14Signal = (sPos: number) =>
+    intersections.some((ix) => Math.abs(sPos - ix.s) < ix.widthM * 0.5 + 18);
+
+  const nudgeT14SignS = (rawS: number, dirSign: 1 | -1): number => {
+    let sPos = rawS;
+    for (let step = 0; step < 6; step++) {
+      if (!isInsideT14Station(sPos) && !isNearT14Signal(sPos)) return sPos;
+      sPos += dirSign * 22;
+    }
+    return sPos;
+  };
 
   intersections.forEach((sig) => {
     if (sig.s > 130) {
-      const sSb = sig.s - 120;
-      // Sens aller (Cab A, vers +s) : implanté 120m avant le PN à droite (x = +2.2m), ou à gauche (-2.15m) si en zone quai
-      signs.push({
-        id: `t14-sifflet-${sig.id}-sb`,
-        s: sSb,
-        kind: 'GONG',
-        label: 'S',
-        lateralX: isInsideT14Station(sSb) ? -2.15 : 2.2,
-        faceDir: -1,
-      });
+      const sSb = nudgeT14SignS(sig.s - 120, -1);
+      if (sSb > 20 && !isInsideT14Station(sSb)) {
+        signs.push({
+          id: `t14-sifflet-${sig.id}-sb`,
+          s: sSb,
+          kind: 'GONG',
+          label: 'S',
+          lateralX: 2.35,
+          faceDir: -1,
+        });
+      }
     }
     if (sig.s < T14_TOTAL_LINE_LENGTH_M - 130) {
-      // Sens retour (Cab B, vers -s) : implanté 120m avant le PN à droite dans le sens retour (x = -2.2m), face dirigée vers +s (+1)
-      signs.push({
-        id: `t14-sifflet-${sig.id}-nb`,
-        s: sig.s + 120,
-        kind: 'GONG',
-        label: 'S',
-        lateralX: -2.2,
-        faceDir: 1,
-      });
+      const sNb = nudgeT14SignS(sig.s + 120, 1);
+      if (sNb < T14_TOTAL_LINE_LENGTH_M - 20 && !isInsideT14Station(sNb)) {
+        signs.push({
+          id: `t14-sifflet-${sig.id}-nb`,
+          s: sNb,
+          kind: 'GONG',
+          label: 'S',
+          lateralX: -2.35,
+          faceDir: 1,
+        });
+      }
     }
   });
   signs.sort((a, b) => a.s - b.s);

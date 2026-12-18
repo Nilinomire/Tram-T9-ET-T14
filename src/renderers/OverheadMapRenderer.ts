@@ -77,16 +77,30 @@ export class OverheadMapRenderer {
         ctx.lineTo(x1 + bedCenterShift, y1);
         ctx.stroke();
       } else {
-        // Adjacent road lanes
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 24 * pixelsPerMeter;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
+        const sMidCorridor = (s0 + s1) * 0.5;
+        let inRbCorridor = false;
+        for (const ix of intersections) {
+          if (ix.isRoundabout) {
+            const rbR = ix.roundaboutRadiusM ?? 38;
+            if (Math.abs(sMidCorridor - ix.s) < rbR + 5) {
+              inRbCorridor = true;
+              break;
+            }
+          }
+        }
+
+        // Adjacent road lanes (coupées dans l'emprise circulaire des grands ronds-points)
+        if (!inRbCorridor) {
+          ctx.strokeStyle = '#1E293B';
+          ctx.lineWidth = 24 * pixelsPerMeter;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.stroke();
+        }
 
         // Tramway dedicated bed spanning both tracks
-        const oppOff = engine.getOppTrackOffsetAt((s0 + s1) * 0.5);
+        const oppOff = engine.getOppTrackOffsetAt(sMidCorridor);
         const bedCenterShift = (oppOff * 0.5) * pixelsPerMeter;
         const bedWidth = (Math.abs(oppOff) + 4.2) * pixelsPerMeter;
         ctx.strokeStyle = seg.grassTrack ? '#1E4629' : '#334155';
@@ -107,15 +121,42 @@ export class OverheadMapRenderer {
 
       if (ix.kind === 'INTERSECTION') {
         if (ix.isRoundabout) {
-          const R = ix.roundaboutRadiusM ?? 28;
+          const R = ix.roundaboutRadiusM ?? 38;
           const rbCx = ixCenter + ROUNDABOUT_CENTER_X * pixelsPerMeter;
           const rbR = R * pixelsPerMeter;
+          const apronR = (R + 4.8) * pixelsPerMeter;
           const outerLaneR = getRoundaboutLaneRadius(R, 0);
           const sOutA = { x: 0, sOff: 0, headingRad: 0 };
 
-          // Voies d'accès est-ouest élargies + bretelles tangentielles courbes
+          // Collier de trottoir / esplanade circulaire autour du giratoire
+          ctx.fillStyle = '#334155';
+          ctx.beginPath();
+          ctx.arc(rbCx, iy, apronR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Évasements nord & sud raccordant le boulevard droit à l'anneau giratoire
+          for (const endSign of [-1, 1] as const) {
+            const yJoin = iy + endSign * (R + 12) * pixelsPerMeter;
+            const yNeck = iy + endSign * (R * 0.78) * pixelsPerMeter;
+            const halfBlvd = 12 * pixelsPerMeter;
+            const halfFlare = R * 0.62 * pixelsPerMeter;
+            ctx.fillStyle = '#1E293B';
+            ctx.beginPath();
+            ctx.moveTo(ixCenter - halfBlvd, yJoin);
+            ctx.lineTo(ixCenter + halfBlvd, yJoin);
+            ctx.lineTo(rbCx + halfFlare, yNeck);
+            ctx.lineTo(rbCx - halfFlare, yNeck);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Voies d'accès est-ouest uniquement à l'extérieur du cercle + bretelles tangentielles courbes
+          const armH = 12.8 * pixelsPerMeter;
           ctx.fillStyle = '#273244';
-          ctx.fillRect(0, iy - 6.4 * pixelsPerMeter, width, 12.8 * pixelsPerMeter);
+          const westEnd = Math.max(0, rbCx - rbR + 2);
+          if (westEnd > 0) ctx.fillRect(0, iy - armH * 0.5, westEnd, armH);
+          const eastStart = Math.min(width, rbCx + rbR - 2);
+          if (eastStart < width) ctx.fillRect(eastStart, iy - armH * 0.5, width - eastStart, armH);
           for (const sideSign of [-1, 1] as const) {
             for (const kind of ['APPROACH', 'EXIT'] as const) {
               ctx.beginPath();
@@ -126,7 +167,7 @@ export class OverheadMapRenderer {
                 if (k === 0) ctx.moveTo(px, py);
                 else ctx.lineTo(px, py);
               }
-              ctx.lineWidth = 6.8 * pixelsPerMeter;
+              ctx.lineWidth = 7.4 * pixelsPerMeter;
               ctx.strokeStyle = '#273244';
               ctx.lineCap = 'round';
               ctx.stroke();
@@ -139,7 +180,7 @@ export class OverheadMapRenderer {
           ctx.arc(rbCx, iy, rbR, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#64748B';
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 1.8;
           ctx.stroke();
 
           // Séparateur 2 voies en pointillés sur l'anneau
@@ -160,6 +201,15 @@ export class OverheadMapRenderer {
           ctx.strokeStyle = '#94A3B8';
           ctx.lineWidth = 1.2;
           ctx.stroke();
+
+          // Traversées tramway nettes sur les deux arcs nord et sud
+          const oppOffMid = engine.getOppTrackOffsetAt(ix.s);
+          const bedCx = ixCenter + oppOffMid * 0.5 * pixelsPerMeter;
+          const bedW = (Math.abs(oppOffMid) + 4.2) * pixelsPerMeter;
+          const bandH = Math.min(9.5, R * 0.2) * 2 * pixelsPerMeter;
+          ctx.fillStyle = '#2C333D';
+          ctx.fillRect(bedCx - bedW * 0.5, iy - rbR * 0.72 - bandH * 0.5, bedW, bandH);
+          ctx.fillRect(bedCx - bedW * 0.5, iy + rbR * 0.72 - bandH * 0.5, bedW, bandH);
         } else {
           // Cross street asphalt
           ctx.fillStyle = '#273244';
@@ -268,7 +318,8 @@ export class OverheadMapRenderer {
       // R17 & SAC Mini Indicator beside track (Haut = Horizontale, Milieu = Disque, Bas = Verticale)
       const isSingle = engine.lineId === 'T14';
       const sigX = ixCenter + (isSingle ? 2.6 : 5.6) * pixelsPerMeter;
-      const sigY = iy + roadH * 0.5 + 8;
+      const sigOffsetY = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 38) * pixelsPerMeter + 12 : roadH * 0.5 + 8;
+      const sigY = iy + sigOffsetY;
       ctx.fillStyle = '#090D12';
       ctx.strokeStyle = '#64748B';
       ctx.lineWidth = 1;

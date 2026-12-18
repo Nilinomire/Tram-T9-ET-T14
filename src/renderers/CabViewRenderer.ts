@@ -165,6 +165,9 @@ export class CabViewRenderer {
   private rbRampQuadScratch: ProjectedPoint[] = new Array(4);
   private rbSampleA: RoundaboutRampSample = { x: 0, sOff: 0, headingRad: 0 };
   private rbSampleB: RoundaboutRampSample = { x: 0, sOff: 0, headingRad: 0 };
+  private activeRoundaboutsScratch: IntersectionState[] = [];
+  private placedSignRightS: number[] = [];
+  private placedSignLeftS: number[] = [];
   private shadeCache = new Map<string, string>();
   private hexRgbCache = new Map<string, readonly [number, number, number]>();
   private cachedStationsRef: RouteStation[] | null = null;
@@ -893,6 +896,82 @@ export class CabViewRenderer {
       if (ix.kind === 'INTERSECTION') return true;
     }
     return false;
+  }
+
+  private isInsideStationPlatform(
+    stations: RouteStation[],
+    sVal: number,
+    marginBefore = 12,
+    marginAfter = 16
+  ): boolean {
+    for (let i = 0; i < stations.length; i++) {
+      const st = stations[i];
+      if (sVal >= st.s - 50 - marginBefore && sVal <= st.s + marginAfter) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isTooCloseToSignal(
+    intersections: IntersectionState[],
+    sVal: number,
+    minGapM = 18
+  ): boolean {
+    for (let i = 0; i < intersections.length; i++) {
+      const ix = intersections[i];
+      if (ix.isRoundabout) {
+        const rbR = ix.roundaboutRadiusM ?? 38;
+        if (
+          Math.abs(sVal - ix.s) < rbR + 10 ||
+          Math.abs(sVal - (ix.s - rbR - 3.5)) < minGapM ||
+          Math.abs(sVal - (ix.s + rbR + 3.5)) < minGapM
+        ) {
+          return true;
+        }
+      } else {
+        const sSigF = ix.s - ix.widthM * 0.5 - 2.5;
+        const sSigR = ix.s + ix.widthM * 0.5 + 2.5;
+        if (
+          Math.abs(sVal - sSigF) < minGapM ||
+          Math.abs(sVal - sSigR) < minGapM ||
+          Math.abs(sVal - ix.s) < ix.widthM * 0.5 + 6
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private findSafeSignS(
+    preferredS: number,
+    dir: -1 | 1,
+    stations: RouteStation[],
+    intersections: IntersectionState[],
+    placedList: number[],
+    minS: number,
+    maxS: number
+  ): number | null {
+    const offsets = [0, 14, -14, 28, -28, 42, -42, 58, -58, 76, -76, 94, -94, 114, -114];
+    for (let i = 0; i < offsets.length; i++) {
+      const candidate = preferredS + offsets[i] * dir;
+      if (candidate < minS || candidate > maxS) continue;
+      if (this.isInsideStationPlatform(stations, candidate, 12, 16)) continue;
+      if (this.isTooCloseToSignal(intersections, candidate, 18)) continue;
+      let overlaps = false;
+      for (let j = 0; j < placedList.length; j++) {
+        if (Math.abs(placedList[j] - candidate) < 10) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        placedList.push(candidate);
+        return candidate;
+      }
+    }
+    return null;
   }
 
   private buildBidirectionalCurveLookup(
@@ -1624,27 +1703,105 @@ export class CabViewRenderer {
     if (sAnchors.length === 0 || sAnchors[0] > minRenderS) sAnchors.unshift(minRenderS);
     if (sAnchors[sAnchors.length - 1] < maxRenderS) sAnchors.push(maxRenderS);
 
-    // Ailes transversales des carrefours urbains T9 avant les bandes de chaussée / plateforme
+    // Architecture routière circulaire des grands ronds-points et ailes transversales T9
+    this.activeRoundaboutsScratch.length = 0;
     const crossRoadCol = this.shadeHex(
       weather.active === 'STORM' ? '#1F262E' : '#28303A',
       (weather.rainIntensity > 0.3 ? 0.8 : 1) * tod.dayFactor
     );
+    const rbSideUrbanCol = this.shadeHex('#434C56', tod.dayFactor);
     if (!isT14Line) {
       const rbCurbCol = this.shadeHex('#94A3B8', tod.dayFactor);
       const rbTurfCol = this.shadeHex('#24582C', tod.dayFactor);
       const rbApronCol = this.shadeHex('#475569', tod.dayFactor);
       for (const ix of intersections) {
         if (ix.kind !== 'INTERSECTION') continue;
-        if (Math.abs(ix.s - cam.camS) > maxDrawDist + 24) continue;
+        const rbSpan = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 38) + 48 : 24;
+        if (Math.abs(ix.s - cam.camS) > maxDrawDist + rbSpan) continue;
         if (ix.isRoundabout) {
-          const R = ix.roundaboutRadiusM ?? 28;
+          this.activeRoundaboutsScratch.push(ix);
+          const R = ix.roundaboutRadiusM ?? 38;
           const cx = ROUNDABOUT_CENTER_X;
           const rbCenterRingCol = this.shadeHex('#364152', tod.dayFactor);
           const outerLaneR = getRoundaboutLaneRadius(R, 0);
-          // Anneau giratoire gauche (x <= -5.6) et droit (x >= +2.0) + bordures granit + îlot central paysager
+          const rimOuter = R + 1.6;
+          const rimPlaza = R + 6.8;
+          const rIsl = R * 0.44;
+          const segs = 18;
+
+          // 1. Anneau extérieur trottoir/esplanade, bordure granit, chaussée 2 voies et îlot central
           for (const sideSign of [-1, 1] as const) {
             const xEdge = sideSign < 0 ? -5.6 : 2.0;
-            const rimOuter = R + 1.45;
+            const plazaPoly = this.rbRoadScratch;
+            plazaPoly.length = 0;
+            for (let k = 0; k <= segs; k++) {
+              const frac = k / segs;
+              const ang =
+                sideSign > 0
+                  ? -Math.PI * 0.48 + frac * Math.PI * 0.96
+                  : Math.PI * 0.52 + frac * Math.PI * 0.96;
+              plazaPoly.push(
+                cam.projectRaw(cx + Math.cos(ang) * rimPlaza, 0.008, ix.s + Math.sin(ang) * rimPlaza)
+              );
+            }
+            plazaPoly.push(
+              cam.projectRaw(xEdge, 0.008, ix.s + (sideSign > 0 ? rimPlaza : -rimPlaza)),
+              cam.projectRaw(xEdge, 0.008, ix.s + (sideSign > 0 ? -rimPlaza : rimPlaza))
+            );
+            this.drawClippedQuad(ctx, cam, plazaPoly, rbSideUrbanCol);
+
+            // Évasements courbés nord & sud raccordant le boulevard droit (-14.5..+14.5) au rond-point
+            for (const endSign of [-1, 1] as const) {
+              const sJoin = ix.s + endSign * (R + 14.5);
+              const sNeck = ix.s + endSign * (R * 0.86);
+              const sMidF = ix.s + endSign * (R * 0.98);
+              const xRoadOuter = sideSign < 0 ? -14.5 : 14.5;
+              const xWalkOuter = sideSign < 0 ? -19.5 : 19.5;
+              const flareRoadX = cx + sideSign * (R * 0.56);
+              const flareMidX = cx + sideSign * (R * 0.36);
+              const flareWalkX = cx + sideSign * (R * 0.56 + 5.2);
+              const flareWalkMidX = cx + sideSign * (R * 0.36 + 5.0);
+
+              this.rbRampQuadScratch[0] = cam.projectRaw(sideSign < 0 ? xWalkOuter : xEdge, 0.009, sJoin);
+              this.rbRampQuadScratch[1] = cam.projectRaw(sideSign < 0 ? xEdge : xWalkOuter, 0.009, sJoin);
+              this.rbRampQuadScratch[2] = cam.projectRaw(sideSign < 0 ? xEdge : flareWalkX, 0.009, sNeck);
+              this.rbRampQuadScratch[3] = cam.projectRaw(sideSign < 0 ? flareWalkX : xEdge, 0.009, sNeck);
+              this.drawClippedQuad(ctx, cam, this.rbRampQuadScratch, rbSideUrbanCol);
+
+              // Bordure de l'évasement
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(xRoadOuter, 0.016, sJoin),
+                cam.projectRaw(flareMidX, 0.016, sMidF),
+                rbCurbCol,
+                2.0
+              );
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(flareMidX, 0.016, sMidF),
+                cam.projectRaw(flareRoadX, 0.016, sNeck),
+                rbCurbCol,
+                2.0
+              );
+              // Chaussée d'évasement nord/sud
+              this.rbRampQuadScratch[0] = cam.projectRaw(sideSign < 0 ? xRoadOuter : xEdge, 0.014, sJoin);
+              this.rbRampQuadScratch[1] = cam.projectRaw(sideSign < 0 ? xEdge : xRoadOuter, 0.014, sJoin);
+              this.rbRampQuadScratch[2] = cam.projectRaw(sideSign < 0 ? xEdge : flareRoadX, 0.014, sNeck);
+              this.rbRampQuadScratch[3] = cam.projectRaw(sideSign < 0 ? flareRoadX : xEdge, 0.014, sNeck);
+              this.drawClippedQuad(ctx, cam, this.rbRampQuadScratch, crossRoadCol);
+              // Ligne de bordure extérieure trottoir
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(xWalkOuter, 0.012, sJoin),
+                cam.projectRaw(flareWalkMidX, 0.012, sMidF),
+                rbApronCol,
+                1.4
+              );
+            }
+
             const curbPoly = this.rbCurbScratch;
             const roadPoly = this.rbRoadScratch;
             const islandCurbPoly = this.rbIslCurbScratch;
@@ -1656,26 +1813,24 @@ export class CabViewRenderer {
             islandApronPoly.length = 0;
             islandTurfPoly.length = 0;
 
-            const rIsl = R * 0.44;
-            const segs = 12;
             for (let k = 0; k <= segs; k++) {
               const frac = k / segs;
               const ang =
                 sideSign > 0
-                  ? -Math.PI * 0.47 + frac * Math.PI * 0.94
-                  : Math.PI * 0.53 + frac * Math.PI * 0.94;
+                  ? -Math.PI * 0.48 + frac * Math.PI * 0.96
+                  : Math.PI * 0.52 + frac * Math.PI * 0.96;
               const cosA = Math.cos(ang);
               const sinA = Math.sin(ang);
               curbPoly.push(cam.projectRaw(cx + cosA * rimOuter, 0.011, ix.s + sinA * rimOuter));
               roadPoly.push(cam.projectRaw(cx + cosA * R, 0.015, ix.s + sinA * R));
-              const ixC = cx + cosA * (rIsl + 1.45);
-              const ixA = cx + cosA * (rIsl + 0.65);
+              const ixC = cx + cosA * (rIsl + 1.6);
+              const ixA = cx + cosA * (rIsl + 0.75);
               const ixT = cx + cosA * rIsl;
               const clC = sideSign < 0 ? Math.min(-5.85, ixC) : Math.max(2.25, ixC);
               const clA = sideSign < 0 ? Math.min(-6.05, ixA) : Math.max(2.45, ixA);
               const clT = sideSign < 0 ? Math.min(-6.25, ixT) : Math.max(2.65, ixT);
-              islandCurbPoly.push(cam.projectRaw(clC, 0.023, ix.s + sinA * (rIsl + 1.45)));
-              islandApronPoly.push(cam.projectRaw(clA, 0.028, ix.s + sinA * (rIsl + 0.65)));
+              islandCurbPoly.push(cam.projectRaw(clC, 0.023, ix.s + sinA * (rIsl + 1.6)));
+              islandApronPoly.push(cam.projectRaw(clA, 0.028, ix.s + sinA * (rIsl + 0.75)));
               islandTurfPoly.push(cam.projectRaw(clT, 0.034, ix.s + sinA * rIsl));
             }
             curbPoly.push(
@@ -1695,8 +1850,8 @@ export class CabViewRenderer {
             }
 
             // Bretelles tangentielles courbées d'entrée et de sortie (Est et Ouest)
-            const rampSegs = 5;
-            const rampHalfW = 3.55;
+            const rampSegs = 7;
+            const rampHalfW = 4.2;
             for (const kind of ['APPROACH', 'EXIT'] as const) {
               for (let rk = 0; rk < rampSegs; rk++) {
                 const u0 = rk / rampSegs;
@@ -1732,16 +1887,16 @@ export class CabViewRenderer {
             }
 
             // Axe élargi central reliant les bretelles au giratoire + séparateur médian
-            const armX0 = sideSign < 0 ? cx - R - 30 : cx + R - 3.2;
-            const armX1 = sideSign < 0 ? cx - R + 3.2 : cx + R + 30;
-            this.rbRampQuadScratch[0] = cam.projectRaw(armX0, 0.013, ix.s + 6.4);
-            this.rbRampQuadScratch[1] = cam.projectRaw(armX1, 0.013, ix.s + 6.4);
-            this.rbRampQuadScratch[2] = cam.projectRaw(armX1, 0.013, ix.s - 6.4);
-            this.rbRampQuadScratch[3] = cam.projectRaw(armX0, 0.013, ix.s - 6.4);
+            const armX0 = sideSign < 0 ? cx - R - 38 : cx + R - 3.4;
+            const armX1 = sideSign < 0 ? cx - R + 3.4 : cx + R + 38;
+            this.rbRampQuadScratch[0] = cam.projectRaw(armX0, 0.013, ix.s + 6.8);
+            this.rbRampQuadScratch[1] = cam.projectRaw(armX1, 0.013, ix.s + 6.8);
+            this.rbRampQuadScratch[2] = cam.projectRaw(armX1, 0.013, ix.s - 6.8);
+            this.rbRampQuadScratch[3] = cam.projectRaw(armX0, 0.013, ix.s - 6.8);
             this.drawClippedQuad(ctx, cam, this.rbRampQuadScratch, crossRoadCol);
             for (
-              let dashX = sideSign < 0 ? cx - R - 28 : cx + R + 1.5;
-              dashX <= (sideSign < 0 ? cx - R - 1.5 : cx + R + 28);
+              let dashX = sideSign < 0 ? cx - R - 35 : cx + R + 1.8;
+              dashX <= (sideSign < 0 ? cx - R - 1.8 : cx + R + 35);
               dashX += 4.2
             ) {
               this.drawClippedLine(
@@ -1918,147 +2073,161 @@ export class CabViewRenderer {
       const inOriginTiroir = sMid < originS - 5;
       const inTiroir = inTerminusTiroir || inOriginTiroir;
 
-      // Roadway / Esplanade (-14.5m .. +14.5m)
-      const fL = cam.projectRaw(-14.5, 0, stp.s1);
-      const fR = cam.projectRaw(14.5, 0, stp.s1);
-      const nR = cam.projectRaw(14.5, 0, stp.s0);
-      const nL = cam.projectRaw(-14.5, 0, stp.s0);
-
-      let roadFill: string;
-      if (inTiroir) {
-        roadFill = roadTiroirCol;
-      } else if (nearPorteDeChoisy) {
-        roadFill = Math.floor(sMid / 4) % 2 === 0 ? roadChoisyEven : roadChoisyOdd;
-      } else {
-        roadFill = roadMainCol;
-      }
-      this.drawClippedQuad4(ctx, cam, fL, fR, nR, nL, roadFill);
-
-      // Micro-grain minéral AAA sur la chaussée proche (sans moiré au loin)
-      if (surfacePats && stp.dist < 46) {
-        const grainPat = nearPorteDeChoisy ? surfacePats.stone : surfacePats.asphalt;
-        if (grainPat) {
-          ctx.globalAlpha = nearPorteDeChoisy ? 0.24 : 0.2;
-          this.drawClippedQuad4(ctx, cam, fL, fR, nR, nL, grainPat);
-          ctx.globalAlpha = 1;
+      // Couper le boulevard droit, les trottoirs et les pistes cyclables à l'intérieur des grands ronds-points
+      let insideRoundabout = false;
+      for (let ri = 0; ri < this.activeRoundaboutsScratch.length; ri++) {
+        const rb = this.activeRoundaboutsScratch[ri];
+        const rbR = rb.roundaboutRadiusM ?? 38;
+        if (Math.abs(sMid - rb.s) < rbR + 13) {
+          insideRoundabout = true;
+          break;
         }
       }
 
-      // Reflets diffus & flaques spéculaires sur chaussée mouillée par temps de pluie
-      if (!inTiroir && hasRainSheen && Math.floor(sMid / 6) % 2 === 0) {
-        for (const sheenX of [-11.8, 9.8]) {
-          this.drawClippedQuad4(
-            ctx,
-            cam,
-            cam.projectRaw(sheenX - 1.25, 0.008, stp.s1),
-            cam.projectRaw(sheenX + 1.25, 0.008, stp.s1),
-            cam.projectRaw(sheenX + 1.25, 0.008, stp.s0),
-            cam.projectRaw(sheenX - 1.25, 0.008, stp.s0),
-            sheenCol
-          );
-        }
-      }
+      const isParisSidewalk = seg.scenery === 'PARIS_HAUSSMANN' || seg.scenery === 'PARIS_13E_DALLE';
 
-      // Marquages de voies routières & grilles d'évacuation (visibles à portée proche)
-      if (!inTiroir && stp.dist < 105 && Math.floor(sMid / 8) % 2 === 0) {
-        for (const laneLineX of [-11.6, 9.6]) {
-          this.drawClippedQuad4(
-            ctx,
-            cam,
-            cam.projectRaw(laneLineX - 0.08, 0.012, stp.s1),
-            cam.projectRaw(laneLineX + 0.08, 0.012, stp.s1),
-            cam.projectRaw(laneLineX + 0.08, 0.012, stp.s0),
-            cam.projectRaw(laneLineX - 0.08, 0.012, stp.s0),
-            dashCol
-          );
+      if (!insideRoundabout) {
+        // Roadway / Esplanade (-14.5m .. +14.5m)
+        const fL = cam.projectRaw(-14.5, 0, stp.s1);
+        const fR = cam.projectRaw(14.5, 0, stp.s1);
+        const nR = cam.projectRaw(14.5, 0, stp.s0);
+        const nL = cam.projectRaw(-14.5, 0, stp.s0);
+
+        let roadFill: string;
+        if (inTiroir) {
+          roadFill = roadTiroirCol;
+        } else if (nearPorteDeChoisy) {
+          roadFill = Math.floor(sMid / 4) % 2 === 0 ? roadChoisyEven : roadChoisyOdd;
+        } else {
+          roadFill = roadMainCol;
         }
-        if (stp.dist < 55 && Math.floor(sMid / 24) % 2 === 0) {
-          for (const gx of [-14.05, 13.75]) {
+        this.drawClippedQuad4(ctx, cam, fL, fR, nR, nL, roadFill);
+
+        // Micro-grain minéral AAA sur la chaussée proche (sans moiré au loin)
+        if (surfacePats && stp.dist < 46) {
+          const grainPat = nearPorteDeChoisy ? surfacePats.stone : surfacePats.asphalt;
+          if (grainPat) {
+            ctx.globalAlpha = nearPorteDeChoisy ? 0.24 : 0.2;
+            this.drawClippedQuad4(ctx, cam, fL, fR, nR, nL, grainPat);
+            ctx.globalAlpha = 1;
+          }
+        }
+
+        // Reflets diffus & flaques spéculaires sur chaussée mouillée par temps de pluie
+        if (!inTiroir && hasRainSheen && Math.floor(sMid / 6) % 2 === 0) {
+          for (const sheenX of [-11.8, 9.8]) {
             this.drawClippedQuad4(
               ctx,
               cam,
-              cam.projectRaw(gx, 0.014, stp.s0 + 0.65),
-              cam.projectRaw(gx + 0.34, 0.014, stp.s0 + 0.65),
-              cam.projectRaw(gx + 0.34, 0.014, stp.s0 + 0.1),
-              cam.projectRaw(gx, 0.014, stp.s0 + 0.1),
-              grateCol
+              cam.projectRaw(sheenX - 1.25, 0.008, stp.s1),
+              cam.projectRaw(sheenX + 1.25, 0.008, stp.s1),
+              cam.projectRaw(sheenX + 1.25, 0.008, stp.s0),
+              cam.projectRaw(sheenX - 1.25, 0.008, stp.s0),
+              sheenCol
             );
           }
         }
-      }
 
-      // Trottoirs extérieurs + bordures verticales en granit + pistes cyclables continues
-      const isParisSidewalk = seg.scenery === 'PARIS_HAUSSMANN' || seg.scenery === 'PARIS_13E_DALLE';
-      const sideCol = isParisSidewalk ? sideParisCol : sideUrbanCol;
-      this.drawClippedQuad4(
-        ctx,
-        cam,
-        cam.projectRaw(-14.5, 0, stp.s1),
-        cam.projectRaw(-14.5, 0.14, stp.s1),
-        cam.projectRaw(-14.5, 0.14, stp.s0),
-        cam.projectRaw(-14.5, 0, stp.s0),
-        curbFaceCol
-      );
-      this.drawClippedQuad4(
-        ctx,
-        cam,
-        cam.projectRaw(-19.5, 0.14, stp.s1),
-        cam.projectRaw(-14.5, 0.14, stp.s1),
-        cam.projectRaw(-14.5, 0.14, stp.s0),
-        cam.projectRaw(-19.5, 0.14, stp.s0),
-        sideCol
-      );
-      this.drawClippedQuad4(
-        ctx,
-        cam,
-        cam.projectRaw(14.5, 0, stp.s1),
-        cam.projectRaw(14.5, 0.14, stp.s1),
-        cam.projectRaw(14.5, 0.14, stp.s0),
-        cam.projectRaw(14.5, 0, stp.s0),
-        curbFaceCol
-      );
-      this.drawClippedQuad4(
-        ctx,
-        cam,
-        cam.projectRaw(14.5, 0.14, stp.s1),
-        cam.projectRaw(19.5, 0.14, stp.s1),
-        cam.projectRaw(19.5, 0.14, stp.s0),
-        cam.projectRaw(14.5, 0.14, stp.s0),
-        sideCol
-      );
-
-      // Pistes cyclables bidirectionnelles protégées sur toute la ligne urbaine ([-16.1..-14.65] & [+14.65..+16.1])
-      if (!inTiroir && stp.dist < 145) {
-        const bikeCol = nearPorteDeChoisy || isParisSidewalk ? bikeParisCol : bikeGreenCol;
-        this.drawClippedQuad4(
-          ctx,
-          cam,
-          cam.projectRaw(-16.1, 0.146, stp.s1),
-          cam.projectRaw(-14.68, 0.146, stp.s1),
-          cam.projectRaw(-14.68, 0.146, stp.s0),
-          cam.projectRaw(-16.1, 0.146, stp.s0),
-          bikeCol
-        );
-        this.drawClippedQuad4(
-          ctx,
-          cam,
-          cam.projectRaw(14.68, 0.146, stp.s1),
-          cam.projectRaw(16.1, 0.146, stp.s1),
-          cam.projectRaw(16.1, 0.146, stp.s0),
-          cam.projectRaw(14.68, 0.146, stp.s0),
-          bikeCol
-        );
-        if (stp.dist < 65 && Math.floor(sMid / 12) % 2 === 0) {
-          for (const bxMark of [-15.39, 15.39]) {
+        // Marquages de voies routières & grilles d'évacuation (visibles à portée proche)
+        if (!inTiroir && stp.dist < 105 && Math.floor(sMid / 8) % 2 === 0) {
+          for (const laneLineX of [-11.6, 9.6]) {
             this.drawClippedQuad4(
               ctx,
               cam,
-              cam.projectRaw(bxMark - 0.11, 0.15, stp.s0 + 0.9),
-              cam.projectRaw(bxMark + 0.11, 0.15, stp.s0 + 0.9),
-              cam.projectRaw(bxMark + 0.11, 0.15, stp.s0 + 0.15),
-              cam.projectRaw(bxMark - 0.11, 0.15, stp.s0 + 0.15),
-              bikeDashCol
+              cam.projectRaw(laneLineX - 0.08, 0.012, stp.s1),
+              cam.projectRaw(laneLineX + 0.08, 0.012, stp.s1),
+              cam.projectRaw(laneLineX + 0.08, 0.012, stp.s0),
+              cam.projectRaw(laneLineX - 0.08, 0.012, stp.s0),
+              dashCol
             );
+          }
+          if (stp.dist < 55 && Math.floor(sMid / 24) % 2 === 0) {
+            for (const gx of [-14.05, 13.75]) {
+              this.drawClippedQuad4(
+                ctx,
+                cam,
+                cam.projectRaw(gx, 0.014, stp.s0 + 0.65),
+                cam.projectRaw(gx + 0.34, 0.014, stp.s0 + 0.65),
+                cam.projectRaw(gx + 0.34, 0.014, stp.s0 + 0.1),
+                cam.projectRaw(gx, 0.014, stp.s0 + 0.1),
+                grateCol
+              );
+            }
+          }
+        }
+
+        // Trottoirs extérieurs + bordures verticales en granit + pistes cyclables continues
+        const sideCol = isParisSidewalk ? sideParisCol : sideUrbanCol;
+        this.drawClippedQuad4(
+          ctx,
+          cam,
+          cam.projectRaw(-14.5, 0, stp.s1),
+          cam.projectRaw(-14.5, 0.14, stp.s1),
+          cam.projectRaw(-14.5, 0.14, stp.s0),
+          cam.projectRaw(-14.5, 0, stp.s0),
+          curbFaceCol
+        );
+        this.drawClippedQuad4(
+          ctx,
+          cam,
+          cam.projectRaw(-19.5, 0.14, stp.s1),
+          cam.projectRaw(-14.5, 0.14, stp.s1),
+          cam.projectRaw(-14.5, 0.14, stp.s0),
+          cam.projectRaw(-19.5, 0.14, stp.s0),
+          sideCol
+        );
+        this.drawClippedQuad4(
+          ctx,
+          cam,
+          cam.projectRaw(14.5, 0, stp.s1),
+          cam.projectRaw(14.5, 0.14, stp.s1),
+          cam.projectRaw(14.5, 0.14, stp.s0),
+          cam.projectRaw(14.5, 0, stp.s0),
+          curbFaceCol
+        );
+        this.drawClippedQuad4(
+          ctx,
+          cam,
+          cam.projectRaw(14.5, 0.14, stp.s1),
+          cam.projectRaw(19.5, 0.14, stp.s1),
+          cam.projectRaw(19.5, 0.14, stp.s0),
+          cam.projectRaw(14.5, 0.14, stp.s0),
+          sideCol
+        );
+
+        // Pistes cyclables bidirectionnelles protégées sur toute la ligne urbaine ([-16.1..-14.65] & [+14.65..+16.1])
+        if (!inTiroir && stp.dist < 145) {
+          const bikeCol = nearPorteDeChoisy || isParisSidewalk ? bikeParisCol : bikeGreenCol;
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(-16.1, 0.146, stp.s1),
+            cam.projectRaw(-14.68, 0.146, stp.s1),
+            cam.projectRaw(-14.68, 0.146, stp.s0),
+            cam.projectRaw(-16.1, 0.146, stp.s0),
+            bikeCol
+          );
+          this.drawClippedQuad4(
+            ctx,
+            cam,
+            cam.projectRaw(14.68, 0.146, stp.s1),
+            cam.projectRaw(16.1, 0.146, stp.s1),
+            cam.projectRaw(16.1, 0.146, stp.s0),
+            cam.projectRaw(14.68, 0.146, stp.s0),
+            bikeCol
+          );
+          if (stp.dist < 65 && Math.floor(sMid / 12) % 2 === 0) {
+            for (const bxMark of [-15.39, 15.39]) {
+              this.drawClippedQuad4(
+                ctx,
+                cam,
+                cam.projectRaw(bxMark - 0.11, 0.15, stp.s0 + 0.9),
+                cam.projectRaw(bxMark + 0.11, 0.15, stp.s0 + 0.9),
+                cam.projectRaw(bxMark + 0.11, 0.15, stp.s0 + 0.15),
+                cam.projectRaw(bxMark - 0.11, 0.15, stp.s0 + 0.15),
+                bikeDashCol
+              );
+            }
           }
         }
       }
@@ -2839,16 +3008,26 @@ export class CabViewRenderer {
         scenerySegIdx++;
       }
       const seg = segLenScenery > 0 ? segments[scenerySegIdx] : getSceneryAt(segments, sPos);
-      while (ixScan < ixCount && intersections[ixScan].s <= sPos - 14) {
-        ixScan++;
+      while (ixScan < ixCount) {
+        const ixS = intersections[ixScan];
+        const backSpan = ixS.isRoundabout ? (ixS.roundaboutRadiusM ?? 38) + 24 : 14;
+        if (ixS.s + backSpan <= sPos) ixScan++;
+        else break;
       }
       let nearIx = false;
+      let nearSignalSightline = false;
       for (let j = ixScan; j < ixCount; j++) {
         const ix = intersections[j];
-        if (ix.s >= sPos + 34) break;
+        const fwdSpan = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 38) + 24 : 34;
+        if (ix.s - fwdSpan >= sPos) break;
         if (ix.kind === 'INTERSECTION') {
           nearIx = true;
           break;
+        }
+        const sSigF = ix.s - ix.widthM * 0.5 - 2.5;
+        const sSigR = ix.s + ix.widthM * 0.5 + 2.5;
+        if (Math.abs(sPos - sSigF) < 12 || Math.abs(sPos - sSigR) < 12) {
+          nearSignalSightline = true;
         }
       }
       if (!nearIx) {
@@ -2913,7 +3092,7 @@ export class CabViewRenderer {
                       weather.rainIntensity,
                       isMirrorView,
                       side,
-                      nearStationFurniture,
+                      nearStationFurniture || nearSignalSightline,
                       side > 0 && suppressRightBuilding
                     ),
             });
@@ -2942,6 +3121,25 @@ export class CabViewRenderer {
     for (let sPos = firstMast; sPos <= lastMast; sPos += 36) {
       const p = cam.projectRaw(0, 0, sPos);
       if (p.rz < 0.45 || p.rz > maxDrawDist) continue;
+      let mastBlocked = false;
+      for (let ji = 0; ji < intersections.length; ji++) {
+        const ix = intersections[ji];
+        if (ix.isRoundabout) {
+          const rbR = ix.roundaboutRadiusM ?? 38;
+          if (Math.abs(sPos - ix.s) < rbR + 7) {
+            mastBlocked = true;
+            break;
+          }
+        } else {
+          const sSigF = ix.s - ix.widthM * 0.5 - 2.5;
+          const sSigR = ix.s + ix.widthM * 0.5 + 2.5;
+          if (Math.abs(sPos - sSigF) < 9 || Math.abs(sPos - sSigR) < 9) {
+            mastBlocked = true;
+            break;
+          }
+        }
+      }
+      if (mastBlocked) continue;
       const kCurve = getSmoothCurvatureAt(segments, sPos);
       if (isT14Line) {
         items.push({
@@ -2991,27 +3189,69 @@ export class CabViewRenderer {
     const cullMinS = cam.camS - maxDrawDist - 95;
     const cullMaxS = cam.camS + maxDrawDist + 95;
 
-    // Panneaux TIV vitesse (des deux sens : Voie unique ±2.6m sur T14, Voie 1 +2.6 / Voie 2 -6.2 sur T9)
+    // Panneaux TIV vitesse (jamais sur les quais ni devant les signaux, sans chevauchement)
+    this.placedSignRightS.length = 0;
+    this.placedSignLeftS.length = 0;
     const revSpeedSignX = isT14Line ? -2.6 : -6.2;
     for (const zone of speedZones) {
       if (zone.startS >= cullMinS && zone.startS <= cullMaxS) {
-        pushIfVisible(zone.startS, 2.6, () =>
-          this.drawSpeedSign(ctx, cam, zone.startS, zone.limitKmh, 2.6, -1)
+        const safeS = this.findSafeSignS(
+          zone.startS,
+          -1,
+          stations,
+          intersections,
+          this.placedSignRightS,
+          originS - 50,
+          routeLengthM + 100
         );
+        if (safeS !== null) {
+          pushIfVisible(safeS, 2.6, () =>
+            this.drawSpeedSign(ctx, cam, safeS, zone.limitKmh, 2.6, -1)
+          );
+        }
       }
       if (zone.endS < routeLengthM && zone.endS >= cullMinS && zone.endS <= cullMaxS) {
-        pushIfVisible(zone.endS, revSpeedSignX, () =>
-          this.drawSpeedSign(ctx, cam, zone.endS, zone.limitKmh, revSpeedSignX, 1)
+        const safeRevS = this.findSafeSignS(
+          zone.endS,
+          1,
+          stations,
+          intersections,
+          this.placedSignLeftS,
+          originS - 50,
+          routeLengthM + 100
         );
+        if (safeRevS !== null) {
+          pushIfVisible(safeRevS, revSpeedSignX, () =>
+            this.drawSpeedSign(ctx, cam, safeRevS, zone.limitKmh, revSpeedSignX, 1)
+          );
+        }
       }
     }
 
-    // Panneaux fixes (GONG, 45m, CC, AIG, TIROIR)
+    // Panneaux fixes (GONG, 45m, CC, AIG, TIROIR) avec dégagement automatique des quais et signaux
     for (const sign of signs) {
       if (sign.s < cullMinS || sign.s > cullMaxS) continue;
-      const sx =
-        sign.lateralX ?? (sign.kind === 'STOP_45M' || sign.kind === 'TIROIR_STOP' ? 1.85 : 2.5);
-      pushIfVisible(sign.s, sx, () => this.drawTrackSign(ctx, cam, sign));
+      const isPlatformExactSign = sign.kind === 'STOP_45M' || sign.kind === 'TIROIR_STOP';
+      if (isPlatformExactSign) {
+        const sx = sign.lateralX ?? 1.85;
+        pushIfVisible(sign.s, sx, () => this.drawTrackSign(ctx, cam, sign));
+        continue;
+      }
+      const isLeft = (sign.lateralX ?? 2.5) < 0;
+      const targetList = isLeft ? this.placedSignLeftS : this.placedSignRightS;
+      const safeSignS = this.findSafeSignS(
+        sign.s,
+        isLeft ? 1 : -1,
+        stations,
+        intersections,
+        targetList,
+        originS - 180,
+        routeLengthM + 150
+      );
+      if (safeSignS === null) continue;
+      const sx = sign.lateralX ?? 2.5;
+      const adjustedSign = safeSignS === sign.s ? sign : { ...sign, s: safeSignS };
+      pushIfVisible(safeSignS, sx, () => this.drawTrackSign(ctx, cam, adjustedSign));
     }
 
     // Quais & Scénographie des stations
@@ -3381,9 +3621,18 @@ export class CabViewRenderer {
       });
     }
 
-    // Trafic routier parallèle sur les voies latérales (uniquement sur le boulevard urbain T9)
+    // Trafic routier parallèle sur les voies latérales (uniquement sur le boulevard urbain T9, hors ronds-points)
     if (engine.lineId !== 'T14') {
       for (const pv of engine.parallelCars) {
+        let inRbZone = false;
+        for (let ri = 0; ri < this.activeRoundaboutsScratch.length; ri++) {
+          const rb = this.activeRoundaboutsScratch[ri];
+          if (Math.abs(pv.s - rb.s) < (rb.roundaboutRadiusM ?? 38) + 2) {
+            inRbZone = true;
+            break;
+          }
+        }
+        if (inRbZone) continue;
         const pCar = cam.projectRaw(pv.laneX, 0.5, pv.s);
         if (pCar.rz < -20 || pCar.rz > maxDrawDist) continue;
         items.push({
@@ -4221,10 +4470,10 @@ export class CabViewRenderer {
     const lampsOn = daylight < 0.72;
 
     for (const side of sides) {
-      // Lampadaire urbain moderne T9 tous les 24m
-      const poleBase = cam.project(side * 14.8, 0.14, sPos);
-      const poleTop = cam.project(side * 14.8, 5.9, sPos);
-      const lampTip = cam.project(side * 13.2, 6.05, sPos);
+      // Lampadaire urbain moderne T9 tous les 24m (masqué près des quais et des signaux pour dégager la vue)
+      const poleBase = !suppressStreetFurniture ? cam.project(side * 14.8, 0.14, sPos) : null;
+      const poleTop = !suppressStreetFurniture ? cam.project(side * 14.8, 5.9, sPos) : null;
+      const lampTip = !suppressStreetFurniture ? cam.project(side * 13.2, 6.05, sPos) : null;
       if (poleBase && poleTop && lampTip) {
         const poleScale = (poleBase.scale + poleTop.scale) * 0.5;
         const tipScale = lampTip.scale;
@@ -11877,10 +12126,10 @@ export class CabViewRenderer {
         );
       } else if (ix.isRoundabout) {
         // Tabliers de traversée nord et sud du grand rond-point 2 voies sur la plateforme [-5.8, +2.2]
-        const R = ix.roundaboutRadiusM ?? 28;
+        const R = ix.roundaboutRadiusM ?? 38;
         const cx = ROUNDABOUT_CENTER_X;
         const midLaneR = R * 0.72;
-        const bandHalf = 6.9;
+        const bandHalf = Math.min(9.5, R * 0.2);
         for (const sMid of [ix.s + midLaneR, ix.s - midLaneR]) {
           this.rbRampQuadScratch[0] = cam.projectRaw(-5.8, 0.036, sMid + bandHalf);
           this.rbRampQuadScratch[1] = cam.projectRaw(2.2, 0.036, sMid + bandHalf);
@@ -12334,8 +12583,9 @@ export class CabViewRenderer {
       }
     }
 
-    const sSignal = ix.s - ix.widthM * 0.5 - 2.5;
-    const sSignalRev = ix.s + ix.widthM * 0.5 + 2.5;
+    const rbSignalR = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 38) : 0;
+    const sSignal = ix.isRoundabout ? ix.s - rbSignalR - 3.5 : ix.s - ix.widthM * 0.5 - 2.5;
+    const sSignalRev = ix.isRoundabout ? ix.s + rbSignalR + 3.5 : ix.s + ix.widthM * 0.5 + 2.5;
 
     const drawRoadOrPedPost = (xPost: number, sPost: number, faceDir: 1 | -1) => {
       const frontFacing = this.isSignalFrontFacing(cam, sPost, faceDir);
@@ -12804,14 +13054,13 @@ export class CabViewRenderer {
     } else {
       if (!ix.isLevelCrossing) {
         if (ix.isRoundabout) {
-          const R = ix.roundaboutRadiusM ?? 28;
-          const outerR = getRoundaboutLaneRadius(R, 0);
-          pushIxItem(ix.s + outerR - 5.2, 3.25, 2.0, () => drawRoadOrPedPost(3.25, ix.s + outerR - 5.2, -1));
-          pushIxItem(ix.s - outerR + 5.2, -6.9, 2.0, () => drawRoadOrPedPost(-6.9, ix.s - outerR + 5.2, 1));
-          // Panneaux de pré-signalisation / direction sur les bretelles d'entrée Est & Ouest
+          const R = ix.roundaboutRadiusM ?? 38;
+          pushIxItem(ix.s + R + 1.4, 3.45, 2.0, () => drawRoadOrPedPost(3.45, ix.s + R + 1.4, -1));
+          pushIxItem(ix.s - R - 1.4, -7.05, 2.0, () => drawRoadOrPedPost(-7.05, ix.s - R - 1.4, 1));
+          // Panneaux de pré-signalisation / direction sur l'accotement extérieur des bretelles Est & Ouest
           for (const [signX, signS] of [
-            [ROUNDABOUT_CENTER_X - R - 18, ix.s - 8.2],
-            [ROUNDABOUT_CENTER_X + R + 18, ix.s + 8.2],
+            [ROUNDABOUT_CENTER_X - R - 24, ix.s - 9.5],
+            [ROUNDABOUT_CENTER_X + R + 24, ix.s + 9.5],
           ] as const) {
             pushIxItem(signS, signX, 1.5, () => {
               const pS = cam.project(signX, 2.2, signS);

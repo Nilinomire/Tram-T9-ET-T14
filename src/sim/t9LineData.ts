@@ -38,7 +38,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_HAUSSMANN',
     isExtension: true,
-    dwellSeconds: 13,
+    dwellSeconds: 26,
     crowdLevel: 'HIGH',
     platformPassengers: 54,
     paxPer30Sec: 13.0,
@@ -54,7 +54,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_HAUSSMANN',
     isExtension: true,
-    dwellSeconds: 7,
+    dwellSeconds: 16,
     crowdLevel: 'MEDIUM',
     platformPassengers: 22,
     paxPer30Sec: 5.0,
@@ -69,7 +69,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_13E_DALLE',
     isExtension: true,
-    dwellSeconds: 11,
+    dwellSeconds: 22,
     crowdLevel: 'HIGH',
     platformPassengers: 44,
     paxPer30Sec: 10.2,
@@ -85,7 +85,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_13E_DALLE',
     isExtension: true,
-    dwellSeconds: 9,
+    dwellSeconds: 19,
     crowdLevel: 'HIGH',
     platformPassengers: 38,
     paxPer30Sec: 8.6,
@@ -100,7 +100,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_13E_DALLE',
     isExtension: true,
-    dwellSeconds: 10,
+    dwellSeconds: 21,
     crowdLevel: 'HIGH',
     platformPassengers: 40,
     paxPer30Sec: 9.2,
@@ -114,7 +114,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: ['M7', 'T3a'],
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_HAUSSMANN',
-    dwellSeconds: 12,
+    dwellSeconds: 24,
     crowdLevel: 'HIGH',
     platformPassengers: 48,
     paxPer30Sec: 12.5,
@@ -128,7 +128,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'PARIS_HAUSSMANN',
-    dwellSeconds: 7,
+    dwellSeconds: 15,
     crowdLevel: 'MEDIUM',
     platformPassengers: 18,
     paxPer30Sec: 4.2,
@@ -142,7 +142,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 4,
+    dwellSeconds: 10,
     crowdLevel: 'LOW',
     platformPassengers: 4,
     paxPer30Sec: 0.9,
@@ -156,7 +156,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 7,
+    dwellSeconds: 15,
     crowdLevel: 'MEDIUM',
     platformPassengers: 20,
     paxPer30Sec: 4.6,
@@ -170,7 +170,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 4,
+    dwellSeconds: 11,
     crowdLevel: 'LOW',
     platformPassengers: 6,
     paxPer30Sec: 1.3,
@@ -184,7 +184,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 5,
+    dwellSeconds: 12,
     crowdLevel: 'LOW',
     platformPassengers: 8,
     paxPer30Sec: 1.8,
@@ -198,7 +198,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 8,
+    dwellSeconds: 17,
     crowdLevel: 'MEDIUM',
     platformPassengers: 22,
     paxPer30Sec: 4.8,
@@ -213,7 +213,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: ['M15 (en corr.)'],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 11,
+    dwellSeconds: 23,
     crowdLevel: 'HIGH',
     platformPassengers: 42,
     paxPer30Sec: 9.5,
@@ -227,7 +227,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 7,
+    dwellSeconds: 15,
     crowdLevel: 'MEDIUM',
     platformPassengers: 18,
     paxPer30Sec: 4.0,
@@ -241,7 +241,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 4,
+    dwellSeconds: 11,
     crowdLevel: 'LOW',
     platformPassengers: 6,
     paxPer30Sec: 1.4,
@@ -255,7 +255,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 5,
+    dwellSeconds: 12,
     crowdLevel: 'LOW',
     platformPassengers: 9,
     paxPer30Sec: 2.0,
@@ -269,7 +269,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 7,
+    dwellSeconds: 15,
     crowdLevel: 'MEDIUM',
     platformPassengers: 20,
     paxPer30Sec: 4.4,
@@ -283,7 +283,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 4,
+    dwellSeconds: 11,
     crowdLevel: 'LOW',
     platformPassengers: 6,
     paxPer30Sec: 1.3,
@@ -297,7 +297,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: ['RER C', 'TVM'],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 13,
+    dwellSeconds: 25,
     crowdLevel: 'HIGH',
     platformPassengers: 48,
     paxPer30Sec: 11.5,
@@ -311,7 +311,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 4,
+    dwellSeconds: 11,
     crowdLevel: 'LOW',
     platformPassengers: 6,
     paxPer30Sec: 1.4,
@@ -325,7 +325,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 4,
+    dwellSeconds: 10,
     crowdLevel: 'LOW',
     platformPassengers: 5,
     paxPer30Sec: 1.0,
@@ -339,7 +339,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 5,
+    dwellSeconds: 12,
     crowdLevel: 'LOW',
     platformPassengers: 8,
     paxPer30Sec: 1.9,
@@ -353,7 +353,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: ['RER C'],
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
-    dwellSeconds: 11,
+    dwellSeconds: 22,
     crowdLevel: 'HIGH',
     platformPassengers: 36,
     paxPer30Sec: 8.2,
@@ -367,7 +367,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     connections: [],
     platformSideSouthbound: 'RIGHT',
     scenery: 'URBAN_RD5',
-    dwellSeconds: 10,
+    dwellSeconds: 20,
     crowdLevel: 'HIGH',
     platformPassengers: 32,
     paxPer30Sec: 7.2,
@@ -382,7 +382,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'GREEN_AVENUE',
     isExtension: true,
-    dwellSeconds: 4,
+    dwellSeconds: 10,
     crowdLevel: 'LOW',
     platformPassengers: 5,
     paxPer30Sec: 1.2,
@@ -397,7 +397,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'AIRPORT_CORRIDOR',
     isExtension: true,
-    dwellSeconds: 7,
+    dwellSeconds: 16,
     crowdLevel: 'MEDIUM',
     platformPassengers: 20,
     paxPer30Sec: 4.5,
@@ -412,7 +412,7 @@ const BASE_T9_STATIONS: StationDef[] = [
     platformSideSouthbound: 'RIGHT',
     scenery: 'AIRPORT_CORRIDOR',
     isExtension: true,
-    dwellSeconds: 13,
+    dwellSeconds: 26,
     crowdLevel: 'HIGH',
     platformPassengers: 46,
     paxPer30Sec: 11.0,
@@ -466,9 +466,9 @@ export function evaluateRoundaboutRampPoint(
   const alpha = ROUNDABOUT_JOIN_ALPHA;
   const cosA = Math.cos(alpha);
   const sinA = Math.sin(alpha);
-  const dxFar = R + 28;
-  const tanLen = Math.max(8, R * 0.38);
-  const armTan = Math.max(10, R * 0.44);
+  const dxFar = R + 34;
+  const tanLen = Math.max(12, R * 0.42);
+  const armTan = Math.max(14, R * 0.48);
 
   let p0x: number;
   let p0s: number;
@@ -526,7 +526,7 @@ export function evaluateRoundaboutRampPoint(
 
 const RAW_INTERSECTIONS: RawSignalDef[] = [
   // Prolongement Paris 13e (Place d'Italie -> Porte de Choisy)
-  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 36, loopRangeM: 165, isRoundabout: true, roundaboutRadiusM: 31.0 },
+  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 48, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 42.0 },
   { id: 'ix-p2', name: 'Bd Vincent-Auriol · Nationale', kind: 'INTERSECTION', distanceM: 710, widthM: 15, loopRangeM: 145 },
   { id: 'ix-p3', name: 'Carrefour Tolbiac · Ivry', kind: 'INTERSECTION', distanceM: 1210, widthM: 16, loopRangeM: 130 },
   { id: 'ix-p4', name: 'Av. de Choisy · Tolbiac', kind: 'INTERSECTION', distanceM: 1670, widthM: 14, loopRangeM: 140 },
@@ -538,22 +538,22 @@ const RAW_INTERSECTIONS: RawSignalDef[] = [
   { id: 'ix-3', name: 'Rue Paul Vaillant-Couturier', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1190, widthM: 12, loopRangeM: 110 },
   { id: 'ix-4', name: 'Carrefour La Briqueterie', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1660, widthM: 14, loopRangeM: 165 },
   { id: 'ix-5', name: 'Av. Eugène Pelletan', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2180, widthM: 13, loopRangeM: 95 },
-  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 32, loopRangeM: 165, isRoundabout: true, roundaboutRadiusM: 27.5 },
+  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 44, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 38.0 },
   { id: 'ix-7', name: 'Carrefour MAC VAL', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3190, widthM: 14, loopRangeM: 85 },
   { id: 'ix-8', name: 'Av. Youri Gagarine', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3710, widthM: 14, loopRangeM: 150 },
   { id: 'ix-9', name: 'Rue Camille Groult', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4180, widthM: 11, loopRangeM: 120 },
   { id: 'ix-10', name: 'Carrefour RD5 / Balzac', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4680, widthM: 14, loopRangeM: 165 },
   { id: 'ix-11', name: 'Av. de la République', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5280, widthM: 15, loopRangeM: 100 },
-  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 33, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 28.5 },
+  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 46, loopRangeM: 195, isRoundabout: true, roundaboutRadiusM: 40.0 },
   { id: 'ix-13', name: 'Av. Victor Hugo', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 6460, widthM: 13, loopRangeM: 130 },
   { id: 'ix-14', name: 'Carrefour Rouget de Lisle', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7020, widthM: 18, loopRangeM: 90 },
   { id: 'ix-15', name: 'Rue du Docteur Roux', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7690, widthM: 12, loopRangeM: 140 },
   { id: 'ix-16', name: 'Carrefour Av. de Versailles', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 8350, widthM: 15, loopRangeM: 160 },
   { id: 'ix-17', name: 'Voie des Saules', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9040, widthM: 13, loopRangeM: 115 },
   { id: 'ix-18', name: 'Rue du Maréchal de Lattre', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9840, widthM: 14, loopRangeM: 150 },
-  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 33, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 29.0 },
+  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 47, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 41.5 },
   { id: 'ix-20', name: 'Av. de l’Aérodrome', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 11490, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 36, loopRangeM: 165, isRoundabout: true, roundaboutRadiusM: 31.0 },
+  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 50, loopRangeM: 195, isRoundabout: true, roundaboutRadiusM: 44.0 },
 ];
 
 // Traversées piétonnes protégées par R17 + SAC (même hors carrefour routier)
@@ -1011,21 +1011,42 @@ export function buildRouteData(
       faceDir: 1,
     }
   );
+  const isTrackSignClear = (sCandidate: number): boolean => {
+    for (const st of stations) {
+      if (sCandidate >= st.s - 62 && sCandidate <= st.s + 14) return false;
+    }
+    for (const ix of intersections) {
+      const halfPad = ix.isRoundabout
+        ? (ix.roundaboutRadiusM ?? 38) + 10
+        : ix.widthM * 0.5 + 14;
+      if (Math.abs(sCandidate - ix.s) < halfPad) return false;
+    }
+    return true;
+  };
   intersections.forEach((sig) => {
     if (sig.kind === 'PEDESTRIAN' && sig.s > 40) {
-      signs.push({
-        id: `gong-${sig.id}`,
-        s: sig.s - 32,
-        kind: 'GONG',
-        label: 'G',
-      });
+      const sCand = sig.s - 32;
+      if (isTrackSignClear(sCand)) {
+        signs.push({
+          id: `gong-${sig.id}`,
+          s: sCand,
+          kind: 'GONG',
+          label: 'G',
+        });
+      }
     } else if (sig.hasSwitchIndicator && sig.s > 55) {
-      signs.push({
-        id: `sw-${sig.id}`,
-        s: sig.s - 42,
-        kind: 'SWITCH_AHEAD',
-        label: 'AIG',
-      });
+      let sCand = sig.s - 42;
+      if (!isTrackSignClear(sCand)) {
+        sCand = sig.s - 68;
+      }
+      if (isTrackSignClear(sCand)) {
+        signs.push({
+          id: `sw-${sig.id}`,
+          s: sCand,
+          kind: 'SWITCH_AHEAD',
+          label: 'AIG',
+        });
+      }
     }
   });
   signs.sort((a, b) => a.s - b.s);

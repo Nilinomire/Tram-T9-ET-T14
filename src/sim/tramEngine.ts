@@ -128,7 +128,7 @@ export class TramSimulationEngine {
     signalPriorityMode: 'NORMAL',
     incidentFrequency: 'NORMAL',
     stationVoiceEnabled: true,
-    minStationDwellSec: 10,
+    minStationDwellSec: 15,
     fastClockEnabled: false,
   };
   public lineId: LineId = 'T9';
@@ -6080,8 +6080,8 @@ export class TramSimulationEngine {
           ? 'MEDIUM'
           : 'LOW';
     st.dwellSeconds = Math.max(
-      4,
-      Math.min(22, Math.round(4 + st.platformPassengers * 0.14))
+      12,
+      Math.min(38, Math.round(11 + st.platformPassengers * 0.34))
     );
   }
 
@@ -7571,7 +7571,7 @@ export class TramSimulationEngine {
     const anyDoorPassable = activeLeftDoors.length > 0 || activeRightDoors.length > 0;
     if (atStation && anyDoorPassable) {
       const openFactor = Math.min(1, (activeLeftDoors.length + activeRightDoors.length) / 3);
-      this.activeStopPaxFracAccum += dt * (18 + 8 * openFactor);
+      this.activeStopPaxFracAccum += dt * (2.2 + 3.0 * openFactor);
       const stepPax = Math.floor(this.activeStopPaxFracAccum);
       const platSideSign =
         (this.tram.openSide === 'RIGHT' ? 1 : -1) * (this.tram.activeCab === 'A' ? 1 : -1);
@@ -7657,10 +7657,10 @@ export class TramSimulationEngine {
               ? this.activeStopAlightLeft <= 0
               : atStation.platformPassengers === 0 ||
                 this.tram.passengerCount >= this.tram.maxPassengers;
-          const speedMult = boardingDone ? 1.15 : 0.72;
+          const speedMult = boardingDone ? 0.95 : 0.56;
           this.tram.stationDwellProgress = Math.min(
             1,
-            this.tram.stationDwellProgress + (dt * speedMult) / Math.max(4, atStation.dwellSeconds)
+            this.tram.stationDwellProgress + (dt * speedMult) / Math.max(8, atStation.dwellSeconds)
           );
         } else {
           this.tram.stationDwellProgress = 1;
@@ -10944,7 +10944,13 @@ export class TramSimulationEngine {
       for (const ix of this.intersections) {
         if (ix.kind !== 'INTERSECTION') continue;
         const d = (ix.s - car.s) * car.dir;
-        if (d > 4 && d < 28 && ix.phase !== 'ROAD_GREEN') {
+        if (ix.isRoundabout) {
+          const rbR = ix.roundaboutRadiusM ?? 38;
+          if (d > rbR + 2 && d < rbR + 22 && ix.phase !== 'ROAD_GREEN') {
+            stopForIx = true;
+            break;
+          }
+        } else if (d > 4 && d < 28 && ix.phase !== 'ROAD_GREEN') {
           stopForIx = true;
           break;
         }
@@ -14042,10 +14048,10 @@ export class TramSimulationEngine {
             targetStationObj!.lastServedOppSimSec = this.telemetry.simTimeSec;
             const basePaxDwell =
               oppPaceCmd === 'CATCHUP'
-                ? Math.min(6.2, 3.8 + targetStationObj!.paxPer30Sec * 0.14)
+                ? Math.min(11.0, 6.8 + targetStationObj!.paxPer30Sec * 0.30)
                 : oppSchedDelaySec > 22 || oppCrowdCatchup
-                  ? Math.min(8.5, 4.4 + targetStationObj!.paxPer30Sec * 0.18)
-                  : Math.min(13, 5.2 + targetStationObj!.paxPer30Sec * 0.32);
+                  ? Math.min(16.0, 8.5 + targetStationObj!.paxPer30Sec * 0.45)
+                  : Math.min(26.0, 11.5 + targetStationObj!.paxPer30Sec * 0.85);
             if ((opp.recoveryHoldStopsLeft ?? 0) > 0) {
               opp.recoveryHoldStopsLeft = Math.max(0, (opp.recoveryHoldStopsLeft ?? 0) - 1);
             }
@@ -17470,8 +17476,8 @@ export class TramSimulationEngine {
             const isFastAhead = aheadPaceCmd === 'CATCHUP' || this.pccFastTramIds.has(ahead.id);
             const baseDwell =
               isFastAhead || aheadSchedDelaySec > 22 || aheadCrowdCatchup
-                ? Math.max(4.6, Math.min(10.5, 4.0 + totalMoved * 0.08))
-                : Math.max(6.8, Math.min(18, 4.5 + totalMoved * 0.14));
+                ? Math.max(8.5, Math.min(18.0, 7.5 + totalMoved * 0.14))
+                : Math.max(12.5, Math.min(32.0, 10.5 + totalMoved * 0.24));
             if ((ahead.recoveryHoldStopsLeft ?? 0) > 0) {
               ahead.recoveryHoldStopsLeft = Math.max(0, (ahead.recoveryHoldStopsLeft ?? 0) - 1);
             }
@@ -19012,7 +19018,7 @@ export class TramSimulationEngine {
         if (phase === 'APPROACH') {
           const armSide: 1 | -1 = veh.roundaboutArmSide ?? (veh.lateralPos >= cx ? 1 : -1);
           const uCur = veh.roundaboutArmProgress ?? 0;
-          const rampLenM = Math.max(22, (rbRadius + 28 - laneR * Math.cos(ROUNDABOUT_JOIN_ALPHA)) * 1.15);
+          const rampLenM = Math.max(26, (rbRadius + 34 - laneR * Math.cos(ROUNDABOUT_JOIN_ALPHA)) * 1.15);
           let shouldStop = false;
 
           // Respect des distances sur la bretelle d'entrée (anti-chevauchement)
@@ -19077,7 +19083,7 @@ export class TramSimulationEngine {
         if (phase === 'EXIT') {
           const armSide: 1 | -1 = veh.roundaboutArmSide ?? (veh.lateralPos >= cx ? 1 : -1);
           const uCur = veh.roundaboutArmProgress ?? 0;
-          const rampLenM = Math.max(22, (rbRadius + 28 - laneR * Math.cos(ROUNDABOUT_JOIN_ALPHA)) * 1.15);
+          const rampLenM = Math.max(26, (rbRadius + 34 - laneR * Math.cos(ROUNDABOUT_JOIN_ALPHA)) * 1.15);
           let shouldStop = false;
           for (let j = 0; j < ix.vehicles.length; j++) {
             if (i === j) continue;
