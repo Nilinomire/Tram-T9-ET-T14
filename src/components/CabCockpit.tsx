@@ -1027,9 +1027,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                     {(tram.doorForceCloseNeeded || tram.doorCloseSlowed || tram.doorManualFixNeeded) && (
                       <div className="pointer-events-none absolute bottom-2 left-2 rounded border border-amber-400/50 bg-amber-950/90 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
                         {tram.doorManualFixNeeded
-                          ? 'Porte en défaut : sortez fermer manuellement'
+                          ? 'Porte bloquée : intervention manuelle conseillée ou forcer'
                           : tram.doorForceCloseNeeded
-                            ? 'Blocage porte : réouvrir ou forcer (D)'
+                            ? `Blocage porte : réouvrir ou forcer (${tram.blockedDoorSide === 'LEFT' ? 'G' : 'D'})`
                             : 'Affluence : fermeture ralentie'}
                       </div>
                     )}
@@ -1653,25 +1653,36 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 );
               })()}
 
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.init();
-                  triggerHaptic('CONTROL');
-                  engine.forceOpenAllDoors();
-                  setSnapshot(engine.getSnapshot());
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                  tram.openSide === 'BOTH' && tram.doorState !== 'CLOSED'
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                    : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                }`}
-              >
-                <DoorOpen className="h-4 w-4 text-sky-300" />
-                <span className="leading-tight">Forcer G+D</span>
-                <span className="text-[9px] font-normal text-slate-400">Toutes portes</span>
-              </button>
+              {(() => {
+                const targetSide =
+                  tram.blockedDoorSide ??
+                  (tram.openSide === 'LEFT' || tram.openSide === 'RIGHT'
+                    ? tram.openSide
+                    : expectedPlatformSide ?? 'RIGHT');
+                const sideChar = targetSide === 'LEFT' ? 'G' : 'D';
+                const sideLabel = targetSide === 'LEFT' ? 'gauche' : 'droite';
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioEngine.init();
+                      triggerHaptic('CONTROL');
+                      engine.forceOpenSideDoors(targetSide);
+                      setSnapshot(engine.getSnapshot());
+                    }}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
+                      tram.openSide === targetSide && tram.doorState !== 'CLOSED'
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    <DoorOpen className="h-4 w-4 text-sky-300" />
+                    <span className="leading-tight">Forcer {sideChar}</span>
+                    <span className="text-[9px] font-normal text-slate-400">Toutes à {sideLabel}</span>
+                  </button>
+                );
+              })()}
 
               {/* Swap Mode d'ouverture : Automatique toutes portes <-> Manuelle par boutons voyageurs */}
               <button
@@ -1766,14 +1777,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               >
                 <ShieldAlert className="h-4 w-4 text-orange-300" />
                 <span className="leading-tight">
-                  {tram.doorManualFixNeeded
-                    ? 'Bloquée (3/3)'
-                    : tram.forceCloseAttempts > 0
-                      ? `Forcer (${tram.forceCloseAttempts}/3)`
-                      : 'Forcer ferm.'}
+                  {tram.forceCloseAttempts > 0
+                    ? `Forcer (${tram.forceCloseAttempts})`
+                    : 'Forcer ferm.'}
                 </span>
                 <span className="text-[9px] font-normal text-slate-400">
-                  {tram.doorManualFixNeeded ? 'Fermer man.' : 'Verrouiller'}
+                  {tram.doorManualFixNeeded ? 'Ou manuel' : 'Verrouiller'}
                 </span>
               </button>
             </div>

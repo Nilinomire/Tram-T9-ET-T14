@@ -2850,57 +2850,8 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               </section>
             </div>
 
-            {/* Colonne droite (5 cols) : Enclenchement T3a + Décisions IA en temps réel */}
+            {/* Colonne droite (5 cols) : Décisions IA en temps réel */}
             <div className="space-y-3 lg:col-span-5">
-              {/* Panneau Croisement T3a Bd Masséna */}
-              {snapshot.lineId !== 'T14' && (
-              <section className="rounded-xl border border-slate-800 bg-[#111924] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-teal-400" />
-                    <h3 className="font-display text-xs font-bold uppercase tracking-wide text-slate-200">
-                      Enclenchement T3a · Porte de Choisy
-                    </h3>
-                  </div>
-                  <span
-                    className={`rounded border px-2 py-0.5 font-mono-tabular text-[11px] font-bold ${
-                      t3aSignalAspect === 'VERTICAL'
-                        ? 'border-teal-500/50 bg-teal-950/65 text-teal-200'
-                        : 'border-amber-500/50 bg-amber-950/65 text-amber-200'
-                    }`}
-                  >
-                    R17 T3a : {t3aSignalAspect === 'VERTICAL' ? 'VOIE LIBRE' : 'FERMÉ (PRIORITÉ T9)'}
-                  </span>
-                </div>
-                <div className="mt-2 space-y-1 text-xs">
-                  {t3aTrams.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">
-                      Aucune rame T3a en approche immédiate du cœur de croisement Bd Masséna.
-                    </p>
-                  ) : (
-                    t3aTrams.map((t3) => (
-                      <div
-                        key={t3.id}
-                        className="flex items-center justify-between rounded border border-slate-800 bg-[#0B1117] px-2.5 py-1 font-mono-tabular text-[11px]"
-                      >
-                        <span className="font-semibold text-teal-200">
-                          T3a → {t3.destinationLabel}
-                        </span>
-                        <span className="text-slate-300">
-                          {Math.round(t3.speedMs * 3.6)} km/h ·{' '}
-                          {t3.inCrossingBox
-                            ? 'SUR CROISEMENT'
-                            : t3.braking && t3.speedMs < 0.5
-                              ? 'ARRÊT AU R17'
-                              : `x=${Math.round(t3.x)}m`}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </section>
-              )}
-
               {/* Journal des décisions IA Régulation */}
               <section className="rounded-xl border border-slate-800 bg-[#111924] p-3">
                 <div className="mb-2 flex items-center justify-between">

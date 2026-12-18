@@ -17,11 +17,12 @@ export interface AudioListenerSpec {
   x: number;
   yaw: number;
   insideTramId: string | null;
+  insideSaloon?: boolean;
   playerTramDoorsOpen?: boolean;
 }
 
 export interface SpeechSourceSpec {
-  kind: 'CAB_PA' | 'STATION_PA';
+  kind: 'CAB_PA' | 'SALOON_PIS' | 'STATION_PA';
   tramId?: string | null;
   worldS?: number;
   worldX?: number;
@@ -750,6 +751,10 @@ class TramAudioEngine {
         if (listener.insideTramId !== targetTramId) {
           return { gain: 0, pan: 0 };
         }
+        // Un son d'écran / salle voyageurs (TRAM_INT) est légèrement atténué depuis la cabine isolée
+        if (source.kind === 'TRAM_INT' && listener.insideSaloon === false) {
+          distGain *= 0.64;
+        }
       } else {
         // Caméra à l'extérieur / sur le quai : quasi inaudible derrière les parois fermées
         const doorsOpen = tramDoorsOpen || (targetTramId === 'PLAYER' && Boolean(listener.playerTramDoorsOpen));
@@ -777,9 +782,16 @@ class TramAudioEngine {
     tramTracker: TramAudioTrackerFn | undefined = this.lastTramTracker
   ): number {
     if (!source) return 1.0;
-    if (source.kind === 'CAB_PA') {
+    if (source.kind === 'SALOON_PIS' || source.kind === 'CAB_PA') {
       const tramId = source.tramId ?? 'PLAYER';
       if (listener.insideTramId === tramId) {
+        if (source.kind === 'SALOON_PIS') {
+          // Émis par l'écran d'informations voyageur en salle : plein volume en salle, légèrement atténué en cabine
+          if (listener.insideSaloon) {
+            return 1.0;
+          }
+          return 0.60;
+        }
         return 1.0;
       }
       if (listener.insideTramId !== null) {
@@ -2431,92 +2443,175 @@ class TramAudioEngine {
       endStop.start(eStart);
       endStop.stop(now + dur(3.04));
     } else {
-      const chimeBus = this.ctx.createBiquadFilter();
-      chimeBus.type = 'lowpass';
-      chimeBus.frequency.value = 1750;
-      chimeBus.Q.value = 0.7;
-      chimeBus.connect(dest);
+      // Avertisseur de fermeture réaliste type tramway Citadis (Île-de-France) :
+      // 1) Buzzer/ronfleur bi-tonal net et rythmé (double-impulsions de haut-parleur de porte)
+      const speakerFilter = this.ctx.createBiquadFilter();
+      speakerFilter.type = 'bandpass';
+      speakerFilter.frequency.value = 1120;
+      speakerFilter.Q.value = 0.85;
+      speakerFilter.connect(dest);
 
-      const pulses = 8;
-      for (let i = 0; i < pulses; i++) {
-        const t = now + i * (0.36 * inv);
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(739.99, t);
-        osc.frequency.setValueAtTime(587.33, t + dur(0.12));
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.095, t + dur(0.025));
-        gain.gain.linearRampToValueAtTime(0.072, t + dur(0.18));
-        gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.285));
-        osc.connect(gain);
-        gain.connect(chimeBus);
-        osc.start(t);
-        osc.stop(t + dur(0.305));
+      const speakerWarm = this.ctx.createBiquadFilter();
+      speakerWarm.type = 'lowpass';
+      speakerWarm.frequency.value = 2400;
+      speakerWarm.connect(dest);
+
+      // 6 cycles rapides et francs sur ~2,25 s (cadence caractéristique avant fermeture)
+      const beepCount = 6;
+      const beepStep = 0.375;
+      for (let i = 0; i < beepCount; i++) {
+        const t = now + i * (beepStep * inv);
+        const oscMain = this.ctx.createOscillator();
+        const oscHarm = this.ctx.createOscillator();
+        const env = this.ctx.createGain();
+        // Tonalité claire de buzzer tramway (résonance 988 Hz / 784 Hz + légère harmonique 2e)
+        oscMain.type = 'triangle';
+        oscMain.frequency.setValueAtTime(988, t);
+        oscMain.frequency.setValueAtTime(784, t + dur(0.095));
+
+        oscHarm.type = 'sine';
+        oscHarm.frequency.setValueAtTime(1976, t);
+        oscHarm.frequency.setValueAtTime(1568, t + dur(0.095));
+
+        const harmGain = this.ctx.createGain();
+        harmGain.gain.value = 0.22;
+
+        env.gain.setValueAtTime(0.001, t);
+        env.gain.linearRampToValueAtTime(0.115, t + dur(0.012));
+        env.gain.setValueAtTime(0.102, t + dur(0.165));
+        env.gain.exponentialRampToValueAtTime(0.001, t + dur(0.225));
+
+        oscMain.connect(env);
+        oscHarm.connect(harmGain);
+        harmGain.connect(env);
+        env.connect(speakerFilter);
+        env.connect(speakerWarm);
+
+        oscMain.start(t);
+        oscHarm.start(t);
+        oscMain.stop(t + dur(0.24));
+        oscHarm.stop(t + dur(0.24));
       }
 
+      // 2) Impulsion pneumatique de déverrouillage & amorce du vantail (à ~2,12 s)
+      const pneuStart = now + 2.12 * inv;
+      if (this.noiseBuf) {
+        const pneu = this.ctx.createBufferSource();
+        pneu.buffer = this.noiseBuf;
+        const pneuF = this.ctx.createBiquadFilter();
+        pneuF.type = 'bandpass';
+        pneuF.frequency.setValueAtTime(1350, pneuStart);
+        pneuF.frequency.exponentialRampToValueAtTime(2250, pneuStart + dur(0.16));
+        pneuF.Q.value = 1.6;
+        const pneuG = this.ctx.createGain();
+        pneuG.gain.setValueAtTime(0.001, pneuStart);
+        pneuG.gain.linearRampToValueAtTime(0.075, pneuStart + dur(0.025));
+        pneuG.gain.exponentialRampToValueAtTime(0.001, pneuStart + dur(0.22));
+        pneu.connect(pneuF);
+        pneuF.connect(pneuG);
+        pneuG.connect(dest);
+        pneu.start(pneuStart);
+        pneu.stop(pneuStart + dur(0.24));
+      }
+
+      // 3) Servomoteur électrique discret & glissement sur rail (2,20 s -> 4,35 s)
+      const mStart = now + 2.2 * inv;
+      const motorDur = 2.15;
       const motor = this.ctx.createOscillator();
       const motorG = this.ctx.createGain();
       motor.type = 'triangle';
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 260;
-      const mStart = now + 3.0 * inv;
-      motor.frequency.setValueAtTime(135, mStart);
-      motor.frequency.linearRampToValueAtTime(96, mStart + dur(2.92));
+      const motorLP = this.ctx.createBiquadFilter();
+      motorLP.type = 'lowpass';
+      motorLP.frequency.value = 340;
+      motor.frequency.setValueAtTime(148, mStart);
+      motor.frequency.linearRampToValueAtTime(212, mStart + dur(0.45));
+      motor.frequency.setValueAtTime(204, mStart + dur(1.45));
+      motor.frequency.linearRampToValueAtTime(126, mStart + dur(motorDur));
       motorG.gain.setValueAtTime(0.001, mStart);
-      motorG.gain.linearRampToValueAtTime(0.045, mStart + dur(0.28));
-      motorG.gain.setValueAtTime(0.038, mStart + dur(2.6));
-      motorG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(2.95));
-      motor.connect(filter);
-      filter.connect(motorG);
+      motorG.gain.linearRampToValueAtTime(0.052, mStart + dur(0.18));
+      motorG.gain.setValueAtTime(0.044, mStart + dur(1.85));
+      motorG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(motorDur + 0.04));
+      motor.connect(motorLP);
+      motorLP.connect(motorG);
       motorG.connect(dest);
       motor.start(mStart);
-      motor.stop(mStart + dur(2.96));
+      motor.stop(mStart + dur(motorDur + 0.06));
 
+      // Roulement mécanique des galets dans le rail supérieur
       if (this.noiseBuf) {
-        const slideAir = this.ctx.createBufferSource();
-        slideAir.buffer = this.noiseBuf;
-        const airFilter = this.ctx.createBiquadFilter();
-        airFilter.type = 'bandpass';
-        airFilter.frequency.value = 980;
-        airFilter.Q.value = 1.2;
-        const airG = this.ctx.createGain();
-        airG.gain.setValueAtTime(0.001, mStart);
-        airG.gain.linearRampToValueAtTime(0.022, mStart + dur(0.45));
-        airG.gain.linearRampToValueAtTime(0.016, mStart + dur(2.55));
-        airG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(2.95));
-        slideAir.connect(airFilter);
-        airFilter.connect(airG);
-        airG.connect(dest);
-        slideAir.start(mStart);
-        slideAir.stop(mStart + dur(2.96));
+        const slideRail = this.ctx.createBufferSource();
+        slideRail.buffer = this.noiseBuf;
+        const railF = this.ctx.createBiquadFilter();
+        railF.type = 'bandpass';
+        railF.frequency.setValueAtTime(840, mStart);
+        railF.frequency.linearRampToValueAtTime(1180, mStart + dur(1.0));
+        railF.frequency.linearRampToValueAtTime(760, mStart + dur(motorDur));
+        railF.Q.value = 2.1;
+        const railG = this.ctx.createGain();
+        railG.gain.setValueAtTime(0.001, mStart);
+        railG.gain.linearRampToValueAtTime(0.028, mStart + dur(0.25));
+        railG.gain.setValueAtTime(0.022, mStart + dur(1.8));
+        railG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(motorDur + 0.04));
+        slideRail.connect(railF);
+        railF.connect(railG);
+        railG.connect(dest);
+        slideRail.start(mStart);
+        slideRail.stop(mStart + dur(motorDur + 0.06));
       }
 
-      const sealAt = now + 5.92 * inv;
+      // 4) Accostage feutré des joints caoutchouc + double clic-clac du verrou électromécanique (4,35 s)
+      const sealAt = now + 4.35 * inv;
       const sealThud = this.ctx.createOscillator();
       const sealThudG = this.ctx.createGain();
       sealThud.type = 'sine';
-      sealThud.frequency.setValueAtTime(68, sealAt);
-      sealThud.frequency.exponentialRampToValueAtTime(30, sealAt + dur(0.14));
-      sealThudG.gain.setValueAtTime(0.14, sealAt);
-      sealThudG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.16));
+      sealThud.frequency.setValueAtTime(86, sealAt);
+      sealThud.frequency.exponentialRampToValueAtTime(30, sealAt + dur(0.15));
+      sealThudG.gain.setValueAtTime(0.17, sealAt);
+      sealThudG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.17));
       sealThud.connect(sealThudG);
       sealThudG.connect(dest);
       sealThud.start(sealAt);
-      sealThud.stop(sealAt + dur(0.18));
+      sealThud.stop(sealAt + dur(0.19));
 
-      const latchSoft = this.ctx.createOscillator();
-      const latchSoftG = this.ctx.createGain();
-      latchSoft.type = 'triangle';
-      latchSoft.frequency.setValueAtTime(130, sealAt + 0.005 * inv);
-      latchSoft.frequency.exponentialRampToValueAtTime(52, sealAt + dur(0.08));
-      latchSoftG.gain.setValueAtTime(0.09, sealAt + 0.005 * inv);
-      latchSoftG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.095));
-      latchSoft.connect(latchSoftG);
-      latchSoftG.connect(dest);
-      latchSoft.start(sealAt + 0.005 * inv);
-      latchSoft.stop(sealAt + dur(0.11));
+      if (this.noiseBuf) {
+        const rubberBump = this.ctx.createBufferSource();
+        rubberBump.buffer = this.noiseBuf;
+        const rbF = this.ctx.createBiquadFilter();
+        rbF.type = 'lowpass';
+        rbF.frequency.value = 420;
+        const rbG = this.ctx.createGain();
+        rbG.gain.setValueAtTime(0.095, sealAt);
+        rbG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.09));
+        rubberBump.connect(rbF);
+        rbF.connect(rbG);
+        rbG.connect(dest);
+        rubberBump.start(sealAt);
+        rubberBump.stop(sealAt + dur(0.11));
+      }
+
+      // Double cliquetis sec du verrouillage de porte (pêne + gâche)
+      for (const [offset, freq, amp] of [
+        [0.03, 1480, 0.065],
+        [0.095, 1120, 0.08],
+      ] as const) {
+        const cl = this.ctx.createOscillator();
+        const clG = this.ctx.createGain();
+        cl.type = 'square';
+        const clF = this.ctx.createBiquadFilter();
+        clF.type = 'bandpass';
+        clF.frequency.value = freq;
+        clF.Q.value = 3.2;
+        const ct = sealAt + dur(offset);
+        cl.frequency.setValueAtTime(freq, ct);
+        cl.frequency.exponentialRampToValueAtTime(freq * 0.42, ct + dur(0.032));
+        clG.gain.setValueAtTime(amp, ct);
+        clG.gain.exponentialRampToValueAtTime(0.001, ct + dur(0.042));
+        cl.connect(clF);
+        clF.connect(clG);
+        clG.connect(dest);
+        cl.start(ct);
+        cl.stop(ct + dur(0.05));
+      }
     }
   }
 
@@ -3077,7 +3172,10 @@ class TramAudioEngine {
       if (next.withJingle && this.ambientVolume > 0) {
         const jingleSource: AudioSourceSpec | undefined = next.source
           ? {
-              kind: next.source.kind === 'CAB_PA' ? 'TRAM_INT' : 'AMBIENT',
+              kind:
+                next.source.kind === 'SALOON_PIS' || next.source.kind === 'CAB_PA'
+                  ? 'TRAM_INT'
+                  : 'AMBIENT',
               tramId: next.source.tramId,
               worldS: next.source.worldS ?? this.lastListener.s,
               worldX: next.source.worldX ?? this.lastListener.x,
