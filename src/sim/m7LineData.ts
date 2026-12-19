@@ -773,6 +773,39 @@ export function evaluateM7LaCourneuveDepotX(
   return -6.5 * (t * t * (3 - 2 * t));
 }
 
+/**
+ * Retourne les stations propres à la branche sud NON sélectionnée par le joueur,
+ * afin que TOUTE la ligne 7 (Villejuif + Mairie d'Ivry) soit simulée simultanément.
+ */
+export function getM7OtherBranchDefs(activeBranch: M7Branch): StationDef[] {
+  const other: M7Branch = activeBranch === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
+  return getM7StationsForBranch(other).filter((s) => s.m7Branch === other);
+}
+
+/**
+ * Temps de parcours physique réaliste MF 77 entre deux stations (m, km/h, m/s²),
+ * avec marge de régulation pour garantir des horaires 100 % tenables.
+ */
+function computeRealisticM7RunSec(
+  distM: number,
+  cruiseKmh: number,
+  recoveryMarginSec: number
+): number {
+  const ac = M7_PHYSICS.avgAccelMs2; // 0,81 m/s²
+  const dc = M7_PHYSICS.avgDecelMs2; // 1,00 m/s²
+  const v = Math.max(8, cruiseKmh / 3.6);
+  const dAcc = (v * v) / (2 * ac);
+  const dDec = (v * v) / (2 * dc);
+  let tRun: number;
+  if (distM >= dAcc + dDec) {
+    tRun = v / ac + v / dc + (distM - dAcc - dDec) / v;
+  } else {
+    const vp = Math.sqrt((2 * distM) / (1 / ac + 1 / dc));
+    tRun = vp / ac + vp / dc;
+  }
+  return Math.max(32, Math.round(tRun + recoveryMarginSec));
+}
+
 export function buildM7RouteData(
   direction: Direction,
   startStationOrder = 0,
@@ -797,8 +830,8 @@ export function buildM7RouteData(
   const orderedDefs =
     direction === 'SOUTHBOUND' ? activeDefs : [...activeDefs].reverse();
 
-  // Temps de parcours calibré (~31-34 min bout en bout avec MF 77 à 0,81 m/s² / -1,0 m/s² / 70 km/h)
-  const cruiseMs = 17.5; // ~63 km/h moyenne d'exploitation souterraine
+  // Horaires réalistes et 100 % tenables calculés sur la cinématique réelle MF 77
+  // (0,81 m/s², -1,0 m/s², VL 70 / 60 Seine / 45 Maison Blanche / 40 terminus + marge 7 s)
   let elapsedSec = 0;
   const stations: RouteStation[] = orderedDefs.map((def, idx) => {
     const s =
@@ -806,11 +839,21 @@ export function buildM7RouteData(
     if (idx > 0) {
       const prevDef = orderedDefs[idx - 1];
       const segDist = Math.abs(def.distanceM - prevDef.distanceM);
-      const runSec = Math.max(28, Math.round(segDist / cruiseMs + 14));
-      elapsedSec += runSec;
+      const midWorldS = (def.distanceM + prevDef.distanceM) * 0.5;
+      const isSeine = midWorldS > 12450 && midWorldS < 13250;
+      const isBifurc = Math.abs(midWorldS - M7_BIFURCATION_WORLD_S) < 380;
+      const isTerminusApproach = idx === 1 || idx === orderedDefs.length - 1;
+      const cruiseKmh = isBifurc
+        ? 45
+        : isTerminusApproach
+          ? 52
+          : isSeine
+            ? 60
+            : 68;
+      elapsedSec += computeRealisticM7RunSec(segDist, cruiseKmh, 7);
     }
     const scheduledArrivalSec = elapsedSec;
-    const dwell = idx === 0 ? 15 : idx === orderedDefs.length - 1 ? 20 : def.dwellSeconds;
+    const dwell = idx === 0 ? 15 : idx === orderedDefs.length - 1 ? 20 : Math.max(14, def.dwellSeconds);
     const scheduledDepartureSec = scheduledArrivalSec + dwell;
     elapsedSec = scheduledDepartureSec;
 
@@ -1040,23 +1083,23 @@ export function buildM7RouteData(
     }
   }
 
-  // Repères de tunnel & vitesse
+  // Repères de tunnel, arrêt bout de quai (T) & annonce bifurcation
   const signs: TrackSign[] = [];
   for (const st of stations) {
     signs.push({
       id: `m7-stop-${st.id}`,
-      s: st.s + 38.5,
+      s: st.s + 45.0,
       kind: 'STOP_45M',
       label: 'T',
-      lateralX: st.platformSide === 'RIGHT' ? 2.1 : -2.1,
+      lateralX: st.platformSide === 'RIGHT' ? 1.95 : -1.95,
     });
   }
   signs.push({
     id: 'm7-bif-sign',
     s: bifurcationS - 110,
     kind: 'SWITCH_AHEAD',
-    label: branch === 'VILLEJUIF' ? 'BIF VJF' : 'BIF IVR',
-    lateralX: 2.2,
+    label: branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY',
+    lateralX: 2.0,
   });
 
   // Ouvrages remarquables souterrains

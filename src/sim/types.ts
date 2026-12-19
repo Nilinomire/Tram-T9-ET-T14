@@ -863,8 +863,32 @@ export interface SimulationSnapshot {
   m7Bifurcation?: M7BifurcationState | null;
   m7InterruptedBranch?: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY';
   m7DepotStatusLabel?: string | null;
+  m7SecondaryBranch?: M7Branch;
+  m7SecondaryBranchTrains?: M7SecondaryBranchTrain[];
+  m7SecondaryBranchStations?: {
+    id: string;
+    name: string;
+    distanceM: number;
+    branch: M7Branch;
+  }[];
   epeLog?: EpeLogEntry[];
   epeSummary?: EpeSummary | null;
+}
+
+export interface M7SecondaryBranchTrain {
+  id: string;
+  branch: M7Branch;
+  direction: Direction;
+  /** Distance absolue monde depuis La Courneuve (m) */
+  worldS: number;
+  /** Distance locale depuis la bifurcation de Maison Blanche (m, 0..~3500) */
+  branchDistM: number;
+  speedMs: number;
+  doorState: DoorState;
+  dwellTimer: number;
+  currentStationName: string;
+  destinationLabel: string;
+  waitingAtBifurcation: boolean;
 }
 
 export interface M7BifurcationState {

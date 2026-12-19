@@ -2295,48 +2295,139 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         />
       )}
 
-      {/* Bandeau Pupitre compact MF 77 (Ligne 7 uniquement) */}
+      {/* Pupitre cabine MF 77 authentique (ambiance métro Ligne 7) */}
       {snapshot.lineId === 'M7' && snapshot.tram.controlMode === 'DRIVING' && (
-        <div className="pointer-events-auto fixed top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-[#F3A4BA]/40 bg-[#0B1117]/90 px-2.5 py-1.5 text-[11px] text-slate-100 shadow-lg backdrop-blur-sm">
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#F3A4BA] text-[11px] font-black text-slate-950">
-            7
-          </span>
-          <span className="font-mono-tabular font-bold text-[#FBCFE8]">
-            {snapshot.direction === 'NORTHBOUND'
-              ? 'LCN'
-              : snapshot.m7Branch === 'VILLEJUIF'
-                ? 'VJF'
-                : 'IVR'}
-          </span>
+        <div className="pointer-events-auto fixed top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[#00A59B]/40 bg-gradient-to-b from-[#172026]/95 via-[#0E1519]/95 to-[#090D10]/95 px-3 py-1.5 text-[11px] text-slate-100 shadow-[0_8px_30px_rgba(0,0,0,0.65)] ring-1 ring-[#F3A4BA]/30 backdrop-blur-sm">
+          {/* Rondelle officielle Ligne 7 + livrée MF 77 */}
+          <div className="flex items-center gap-1.5 border-r border-slate-700/80 pr-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F3A4BA] text-xs font-black text-slate-950 shadow-inner">
+              7
+            </span>
+            <div className="leading-tight">
+              <div className="font-mono-tabular text-[10px] font-black tracking-wider text-[#FBCFE8]">
+                MF 77 · 750V
+              </div>
+              <div className="font-mono-tabular text-[9px] text-[#5EEAD4]">
+                {snapshot.direction === 'NORTHBOUND'
+                  ? 'LA COURNEUVE'
+                  : snapshot.m7Branch === 'VILLEJUIF'
+                    ? 'VILLEJUIF'
+                    : 'IVRY'}
+              </div>
+            </div>
+          </div>
+
+          {/* Compteur IV / VL */}
+          <div className="flex items-baseline gap-1 border-r border-slate-700/80 pr-2 font-mono-tabular">
+            <span className="text-sm font-black text-amber-300">
+              {Math.round(Math.abs(snapshot.tram.speedKmh))}
+            </span>
+            <span className="text-[9px] text-slate-400">
+              /{Math.round(snapshot.tram.currentSpeedLimitKmh)} km/h
+            </span>
+          </div>
+
+          {/* Commutateur PA / CM */}
           <button
             type="button"
             onClick={() => {
               engine.setM7PaEnabled(!engine.m7PaEnabled);
               setSnapshot(engine.getSnapshot());
             }}
-            className={`rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-bold transition ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-bold transition ${
               snapshot.tram.paEnabled
-                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                : 'border-slate-600 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.3)]'
+                : 'border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-slate-700'
             }`}
           >
-            {snapshot.tram.paEnabled ? 'PA ACTIF' : 'PA OFF (CM)'}
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                snapshot.tram.paEnabled ? 'bg-emerald-400' : 'bg-slate-500'
+              }`}
+            />
+            {snapshot.tram.paEnabled ? 'PA ACTIF' : 'CM'}
           </button>
-          <span
-            className={`font-mono-tabular rounded-md border px-2 py-0.5 text-[10px] font-bold ${
-              snapshot.tram.compressorActive
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-slate-700 bg-slate-900 text-sky-200'
-            }`}
-          >
-            Air {(snapshot.tram.airPressureBar ?? 7.5).toFixed(2)} b
-            {snapshot.tram.compressorActive ? ' · COMP' : ''}
-          </span>
-          {snapshot.tram.m7RegenActive && (
-            <span className="rounded-md border border-teal-400 bg-teal-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-teal-200">
+
+          {/* Manomètre air comprimé 6.4 - 8.1 bar */}
+          <div className="flex items-center gap-1.5 border-r border-slate-700/80 pr-2">
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between gap-1 font-mono-tabular text-[9px]">
+                <span className="text-slate-400">CG</span>
+                <span
+                  className={
+                    snapshot.tram.compressorActive
+                      ? 'font-bold text-amber-300'
+                      : 'font-bold text-sky-200'
+                  }
+                >
+                  {(snapshot.tram.airPressureBar ?? 7.5).toFixed(2)} b
+                </span>
+              </div>
+              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full transition-all ${
+                    snapshot.tram.compressorActive ? 'bg-amber-400' : 'bg-sky-400'
+                  }`}
+                  style={{
+                    width: `${Math.max(
+                      8,
+                      Math.min(100, (((snapshot.tram.airPressureBar ?? 7.5) - 6.0) / 2.2) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+            {snapshot.tram.compressorActive && (
+              <span className="animate-pulse text-[9px] font-black text-amber-300">COMP</span>
+            )}
+          </div>
+
+          {/* Voyants lumineux pupitre MF 77 */}
+          <div className="flex items-center gap-1 font-mono-tabular text-[9px] font-bold">
+            <span
+              className={`rounded px-1.5 py-0.5 border ${
+                snapshot.tram.throttle > 0.08
+                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                  : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
+              }`}
+            >
+              TRAC
+            </span>
+            <span
+              className={`rounded px-1.5 py-0.5 border ${
+                snapshot.tram.m7RegenActive
+                  ? 'border-teal-400 bg-teal-500/25 text-teal-200'
+                  : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
+              }`}
+            >
               RÉCUP
             </span>
-          )}
+            <span
+              className={`rounded px-1.5 py-0.5 border ${
+                snapshot.tram.doorState !== 'CLOSED'
+                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                  : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
+              }`}
+            >
+              PORTES
+            </span>
+            {snapshot.m7Bifurcation &&
+              Math.abs(snapshot.tram.s - snapshot.m7Bifurcation.bifurcationS) < 420 && (
+                <span className="rounded border border-amber-300 bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
+                  → {snapshot.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY'}
+                </span>
+              )}
+          </div>
+
+          {/* Branche secondaire simulée en direct */}
+          <span className="hidden font-mono-tabular text-[9px] text-slate-400 sm:inline">
+            {snapshot.m7SecondaryBranch === 'VILLEJUIF' ? 'VJF' : 'IVR'}:{' '}
+            <strong className="text-[#FBCFE8]">
+              {snapshot.m7SecondaryBranchTrains?.length ?? 0}
+            </strong>{' '}
+            rames
+          </span>
+
           <button
             type="button"
             onClick={() => setShowEpeModal(true)}

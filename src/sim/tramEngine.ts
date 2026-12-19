@@ -17,6 +17,7 @@ import {
   M7_CHOISY_DEPOT_WORLD_S,
   M7_PHYSICS,
   getM7BranchDestinationName,
+  getM7OtherBranchDefs,
 } from './m7LineData';
 import {
   PROVISIONAL_CROSSOVER_STATION_IDS,
@@ -65,6 +66,7 @@ import {
   M7Branch,
   M7BranchMode,
   M7DepotId,
+  M7SecondaryBranchTrain,
   Mf77AudioVariant,
   OppositeTram,
   OrlyDepotSignal,
@@ -191,6 +193,14 @@ export class TramSimulationEngine {
   public m7AudioVariant: Mf77AudioVariant = 'CLASSIC_300HZ';
   public m7Bifurcation: M7BifurcationState | null = null;
   public m7DepotStatusLabel: string | null = null;
+  public m7SecondaryBranch: M7Branch = 'IVRY';
+  public m7SecondaryBranchStations: {
+    id: string;
+    name: string;
+    distanceM: number;
+    branch: M7Branch;
+  }[] = [];
+  public m7SecondaryBranchTrains: M7SecondaryBranchTrain[] = [];
   public epeLog: EpeLogEntry[] = [];
   private epeNextId = 1;
   private epeRegenSec = 0;
@@ -835,10 +845,82 @@ export class TramSimulationEngine {
         lastPassedBranch: null,
         autoAlternate: this.m7BranchMode === 'AUTO',
       };
+      // Simulation simultanée de TOUTE la branche sud secondaire (ex. Mairie d'Ivry quand joueur -> Villejuif)
+      const secBranch: M7Branch = this.m7Branch === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
+      this.m7SecondaryBranch = secBranch;
+      const secDefs = getM7OtherBranchDefs(this.m7Branch);
+      this.m7SecondaryBranchStations = secDefs.map((d) => ({
+        id: d.id,
+        name: d.name,
+        distanceM: d.distanceM,
+        branch: secBranch,
+      }));
+      const secDestSouth = getM7BranchDestinationName(secBranch);
+      const secMaxDist = Math.max(
+        600,
+        ...secDefs.map((d) => Math.max(0, d.distanceM - M7_BIFURCATION_WORLD_S))
+      );
+      const sp = secMaxDist;
+      this.m7SecondaryBranchTrains = [
+        {
+          id: `m7-sec-${secBranch}-S1`,
+          branch: secBranch,
+          direction: 'SOUTHBOUND',
+          worldS: M7_BIFURCATION_WORLD_S + sp * 0.22,
+          branchDistM: sp * 0.22,
+          speedMs: 12,
+          doorState: 'CLOSED',
+          dwellTimer: 0,
+          currentStationName: secDefs[0]?.name ?? secDestSouth,
+          destinationLabel: secDestSouth,
+          waitingAtBifurcation: false,
+        },
+        {
+          id: `m7-sec-${secBranch}-S2`,
+          branch: secBranch,
+          direction: 'SOUTHBOUND',
+          worldS: M7_BIFURCATION_WORLD_S + sp * 0.72,
+          branchDistM: sp * 0.72,
+          speedMs: 10,
+          doorState: 'CLOSED',
+          dwellTimer: 0,
+          currentStationName: secDefs[Math.min(2, secDefs.length - 1)]?.name ?? secDestSouth,
+          destinationLabel: secDestSouth,
+          waitingAtBifurcation: false,
+        },
+        {
+          id: `m7-sec-${secBranch}-N1`,
+          branch: secBranch,
+          direction: 'NORTHBOUND',
+          worldS: M7_BIFURCATION_WORLD_S + sp * 0.52,
+          branchDistM: sp * 0.52,
+          speedMs: 11,
+          doorState: 'CLOSED',
+          dwellTimer: 0,
+          currentStationName: secDefs[Math.min(1, secDefs.length - 1)]?.name ?? 'Maison Blanche',
+          destinationLabel: 'La Courneuve – 8 Mai 1945',
+          waitingAtBifurcation: false,
+        },
+        {
+          id: `m7-sec-${secBranch}-N2`,
+          branch: secBranch,
+          direction: 'NORTHBOUND',
+          worldS: M7_BIFURCATION_WORLD_S + sp * 0.92,
+          branchDistM: sp * 0.92,
+          speedMs: 0,
+          doorState: 'OPEN',
+          dwellTimer: 8,
+          currentStationName: secDefs[secDefs.length - 1]?.name ?? secDestSouth,
+          destinationLabel: 'La Courneuve – 8 Mai 1945',
+          waitingAtBifurcation: false,
+        },
+      ];
     } else {
       this.m7Bifurcation = null;
       this.m7ActiveDepot = null;
       this.m7DepotStatusLabel = null;
+      this.m7SecondaryBranchStations = [];
+      this.m7SecondaryBranchTrains = [];
     }
     this.stations = built.stations;
     this.stationById = new Map(this.stations.map((s) => [s.id, s]));
@@ -8676,6 +8758,87 @@ export class TramSimulationEngine {
         const occCurrent = this.aheadTrams.some((t) => t.s - 77.5 < blockEnd && t.s > sig.s);
         const occNext = this.aheadTrams.some((t) => t.s - 77.5 < nextBlockEnd && t.s > blockEnd);
         sig.r17 = occCurrent ? 'HORIZONTAL' : occNext ? 'DISC' : 'VERTICAL';
+      }
+
+      // Simulation live simultanée de la branche sud secondaire (ex. Mairie d'Ivry si joueur -> Villejuif)
+      if (this.m7SecondaryBranchStations.length > 0 && this.m7SecondaryBranchTrains.length > 0) {
+        const secMaxDist = Math.max(
+          800,
+          ...this.m7SecondaryBranchStations.map((st) => Math.max(0, st.distanceM - M7_BIFURCATION_WORLD_S))
+        );
+        const secInterrupted =
+          this.m7InterruptedBranch === 'TRUNK' ||
+          this.m7InterruptedBranch === this.m7SecondaryBranch;
+        const playerLocksBif = this.m7Bifurcation?.lockedByTramId === 'PLAYER';
+        const secDestSouth = getM7BranchDestinationName(this.m7SecondaryBranch);
+
+        for (const stTrain of this.m7SecondaryBranchTrains) {
+          if (secInterrupted) {
+            stTrain.speedMs = Math.max(0, stTrain.speedMs - 1.2 * dt);
+            continue;
+          }
+          if (stTrain.dwellTimer > 0) {
+            stTrain.dwellTimer = Math.max(0, stTrain.dwellTimer - dt);
+            stTrain.doorState = stTrain.dwellTimer > 2.5 ? 'OPEN' : 'CLOSING';
+            stTrain.speedMs = 0;
+            continue;
+          }
+          stTrain.doorState = 'CLOSED';
+
+          const nearBifNorthbound =
+            stTrain.direction === 'NORTHBOUND' && stTrain.branchDistM < 180;
+          if (nearBifNorthbound && playerLocksBif) {
+            stTrain.waitingAtBifurcation = true;
+            stTrain.speedMs = Math.max(0, stTrain.speedMs - 1.2 * dt);
+            continue;
+          }
+          stTrain.waitingAtBifurcation = false;
+
+          const targetSpd = stTrain.branchDistM < 220 ? 11.5 : 15.5;
+          if (stTrain.speedMs < targetSpd) {
+            stTrain.speedMs = Math.min(targetSpd, stTrain.speedMs + 0.78 * dt);
+          } else {
+            stTrain.speedMs = Math.max(targetSpd, stTrain.speedMs - 0.9 * dt);
+          }
+          const dirSign = stTrain.direction === 'SOUTHBOUND' ? 1 : -1;
+          const prevDist = stTrain.branchDistM;
+          stTrain.branchDistM += dirSign * stTrain.speedMs * dt;
+          stTrain.worldS = M7_BIFURCATION_WORLD_S + stTrain.branchDistM;
+
+          // Arrêt en station sur la branche secondaire
+          for (const sDef of this.m7SecondaryBranchStations) {
+            const stBranchDist = Math.max(0, sDef.distanceM - M7_BIFURCATION_WORLD_S);
+            if (
+              (dirSign > 0 && prevDist < stBranchDist && stTrain.branchDistM >= stBranchDist) ||
+              (dirSign < 0 && prevDist > stBranchDist && stTrain.branchDistM <= stBranchDist)
+            ) {
+              stTrain.branchDistM = stBranchDist;
+              stTrain.worldS = sDef.distanceM;
+              stTrain.speedMs = 0;
+              stTrain.dwellTimer = 11 + (sDef.name.length % 5);
+              stTrain.doorState = 'OPEN';
+              stTrain.currentStationName = sDef.name;
+              break;
+            }
+          }
+
+          // Retournement aux extrémités (terminus sud ↔ Maison Blanche)
+          if (stTrain.branchDistM >= secMaxDist) {
+            stTrain.branchDistM = secMaxDist;
+            stTrain.direction = 'NORTHBOUND';
+            stTrain.destinationLabel = 'La Courneuve – 8 Mai 1945';
+            stTrain.speedMs = 0;
+            stTrain.dwellTimer = 14;
+            stTrain.doorState = 'OPEN';
+          } else if (stTrain.branchDistM <= 45) {
+            stTrain.branchDistM = 45;
+            stTrain.direction = 'SOUTHBOUND';
+            stTrain.destinationLabel = secDestSouth;
+            stTrain.speedMs = 0;
+            stTrain.dwellTimer = 10;
+            stTrain.doorState = 'OPEN';
+          }
+        }
       }
 
       // Distance PA / totale pour EPE
@@ -21710,6 +21873,15 @@ export class TramSimulationEngine {
       m7Bifurcation: this.lineId === 'M7' && this.m7Bifurcation ? { ...this.m7Bifurcation } : null,
       m7InterruptedBranch: this.lineId === 'M7' ? this.m7InterruptedBranch : 'NONE',
       m7DepotStatusLabel: this.lineId === 'M7' ? this.m7DepotStatusLabel : null,
+      m7SecondaryBranch: this.lineId === 'M7' ? this.m7SecondaryBranch : undefined,
+      m7SecondaryBranchTrains:
+        this.lineId === 'M7'
+          ? this.m7SecondaryBranchTrains.map((t) => ({ ...t }))
+          : undefined,
+      m7SecondaryBranchStations:
+        this.lineId === 'M7'
+          ? this.m7SecondaryBranchStations.map((st) => ({ ...st }))
+          : undefined,
       epeLog: this.lineId === 'M7' ? this.epeLog.slice(-40) : undefined,
       epeSummary: this.lineId === 'M7' ? this.getEpeSummary() : null,
       playerPaceMode: this.playerPaceMode,

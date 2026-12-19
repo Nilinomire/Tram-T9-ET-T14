@@ -1549,19 +1549,30 @@ export class CabViewRenderer {
       }
 
       // Signaux lumineux de cantonnement MÉTRO BAL (VERT / JAUNE / ROUGE — zéro signal tramway R17)
+      // + petite plaque directionnelle « VILLEJUIF » ou « IVRY » sous le signal de séparation à Maison Blanche!
+      const bifS = engine.m7Bifurcation?.bifurcationS ?? -9999;
       let balIdx = 1;
       for (const ix of engine.intersections) {
         if (ix.s < cam.camS + 1 || ix.s > cam.camS + 215) continue;
         const aspect: M7BlockAspect =
           ix.r17 === 'VERTICAL' ? 'GREEN' : ix.r17 === 'DISC' ? 'YELLOW' : 'RED';
         const sigCode = `C${String((Math.abs(Math.round(ix.s / 140)) % 99) || balIdx).padStart(2, '0')}`;
+        const isMbSplitApproach =
+          engine.direction === 'SOUTHBOUND' &&
+          engine.m7Bifurcation !== null &&
+          ix.s > bifS - 230 &&
+          ix.s < bifS + 10;
+        const dirPlaque = isMbSplitApproach
+          ? engine.m7Branch === 'VILLEJUIF'
+            ? 'VILLEJUIF'
+            : 'IVRY'
+          : undefined;
         balIdx += 1;
-        drawM7BlockSignal3D(ctx, cam, ix.s, 1.98, aspect, sigCode);
+        drawM7BlockSignal3D(ctx, cam, ix.s, 1.98, aspect, sigCode, dirPlaque);
       }
 
-      // Signaux de bifurcation sud (Maison Blanche) : Vert / Violet / Rouge
+      // Signaux de bifurcation sud (Maison Blanche) avec plaques « VILLEJUIF » / « IVRY »
       if (engine.m7Bifurcation) {
-        const bifS = engine.m7Bifurcation.bifurcationS;
         if (bifS > cam.camS - 30 && bifS < cam.camS + 220) {
           const mapBifAspect = (a: string): M7BlockAspect =>
             a === 'GREEN' ? 'GREEN' : a === 'VIOLET' ? 'VIOLET' : 'RED';
@@ -1571,7 +1582,8 @@ export class CabViewRenderer {
             bifS - 28,
             -1.42,
             mapBifAspect(engine.m7Bifurcation.villejuifAspect),
-            'B-VJF'
+            'B-VJF',
+            'VILLEJUIF'
           );
           drawM7BlockSignal3D(
             ctx,
@@ -1579,13 +1591,38 @@ export class CabViewRenderer {
             bifS - 28,
             1.98,
             mapBifAspect(engine.m7Bifurcation.ivryAspect),
-            'B-IVR'
+            'B-IVR',
+            'IVRY'
           );
         }
       }
 
       const getDoorOpenFrac = (doorState: DoorState): number =>
         doorState === 'OPEN' ? 1 : doorState === 'OPENING' || doorState === 'CLOSING' ? 0.52 : 0;
+
+      // Rame live de la branche secondaire visible à l'approche de la bifurcation Maison Blanche
+      if (
+        engine.m7Bifurcation &&
+        engine.direction === 'SOUTHBOUND' &&
+        engine.m7SecondaryBranchTrains.length > 0 &&
+        Math.abs(cam.camS - bifS) < 220
+      ) {
+        for (const secTrain of engine.m7SecondaryBranchTrains) {
+          if (secTrain.branchDistM > 220) continue;
+          const relS = bifS + secTrain.branchDistM;
+          const sideX = secTrain.branch === 'VILLEJUIF' ? -3.4 : 3.4;
+          drawMf77FullTrain3D(
+            ctx,
+            cam,
+            relS,
+            sideX,
+            secTrain.direction === 'SOUTHBOUND',
+            secTrain.destinationLabel,
+            secTrain.direction === 'NORTHBOUND',
+            getDoorOpenFrac(secTrain.doorState)
+          );
+        }
+      }
 
       // Rames complètes MF 77 (5 caisses 3D galbées, flancs, portes animées, intérieur, toit, bogies)
       for (const opp of engine.oppositeTrams) {
@@ -1631,56 +1668,77 @@ export class CabViewRenderer {
         );
       }
 
-      // Pare-brise & montants cabine authentiques MF 77 en mode conduite (avec léger tremblement bogie)
+      // Pare-brise, casquette de pupitre & ambiance cabine authentique MF 77
       if (isDriving && !isMirrorView) {
         const shakeX = Math.max(-4, Math.min(4, (engine.cabMotion?.cabSwayX ?? 0) * 0.16));
         const shakeY = Math.max(-3, Math.min(3, (engine.cabMotion?.cabSwayY ?? 0) * 0.16));
-        const pillarW = Math.max(12, width * 0.022);
-        const topVisorH = Math.max(30, height * 0.055);
+        const pillarW = Math.max(14, width * 0.028);
+        const topVisorH = Math.max(34, height * 0.062);
+
+        // Léger reflet vert-bleuté sur le vitrage feuilleté de la cabine MF 77
+        const glassTint = ctx.createLinearGradient(0, 0, width, height);
+        glassTint.addColorStop(0, 'rgba(15, 35, 42, 0.12)');
+        glassTint.addColorStop(0.5, 'rgba(255, 255, 255, 0.02)');
+        glassTint.addColorStop(1, 'rgba(10, 20, 28, 0.16)');
+        ctx.fillStyle = glassTint;
+        ctx.fillRect(0, 0, width, height);
+
         ctx.save();
         ctx.translate(shakeX, shakeY);
-        // Montants latéraux inclinés vert très sombre / anthracite cabine MF 77
-        ctx.fillStyle = '#0A1118';
+        // Montants latéraux épais anthracite/vert foncé cabine MF 77
+        ctx.fillStyle = '#0A1116';
         ctx.beginPath();
-        ctx.moveTo(-8, -8);
-        ctx.lineTo(pillarW + 10, -8);
-        ctx.lineTo(pillarW - 2, height + 8);
-        ctx.lineTo(-8, height + 8);
+        ctx.moveTo(-10, -10);
+        ctx.lineTo(pillarW + 14, -10);
+        ctx.lineTo(pillarW - 2, height + 10);
+        ctx.lineTo(-10, height + 10);
         ctx.closePath();
         ctx.fill();
         ctx.beginPath();
-        ctx.moveTo(width + 8, -8);
-        ctx.lineTo(width - pillarW - 10, -8);
-        ctx.lineTo(width - pillarW + 2, height + 8);
-        ctx.lineTo(width + 8, height + 8);
+        ctx.moveTo(width + 10, -10);
+        ctx.lineTo(width - pillarW - 14, -10);
+        ctx.lineTo(width - pillarW + 2, height + 10);
+        ctx.lineTo(width + 10, height + 10);
         ctx.closePath();
         ctx.fill();
-        // Visière haute cabine
-        ctx.fillStyle = '#090F15';
-        ctx.fillRect(-8, -8, width + 16, topVisorH + 8);
+
+        // Visière haute avec rebord acier brossé
+        ctx.fillStyle = '#090F14';
+        ctx.fillRect(-10, -10, width + 20, topVisorH + 10);
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(pillarW, topVisorH, width - pillarW * 2, 3);
+
         // Joint caoutchouc intérieur
-        ctx.strokeStyle = '#1E293B';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(pillarW + 2, topVisorH, width - (pillarW + 2) * 2, height - topVisorH);
-        // Silhouette essuie-glace repos MF 77
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = '#1A2430';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(pillarW + 1, topVisorH + 2, width - (pillarW + 1) * 2, height - topVisorH);
+
+        // Silhouette essuie-glace double bras pantographe MF 77
+        ctx.strokeStyle = 'rgba(12, 18, 25, 0.9)';
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.moveTo(width * 0.24, height * 0.94);
-        ctx.lineTo(width * 0.36, height * 0.64);
+        ctx.moveTo(width * 0.22, height * 0.95);
+        ctx.lineTo(width * 0.34, height * 0.59);
+        ctx.stroke();
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.24, height * 0.95);
+        ctx.lineTo(width * 0.36, height * 0.61);
         ctx.stroke();
         ctx.restore();
 
-        // Bandeau haut discret indiquant l'identité MF 77 & destination active
-        ctx.fillStyle = 'rgba(7, 11, 16, 0.72)';
-        ctx.fillRect(0, 0, width, 24);
+        // Bandeau haut répétiteur cabine MF 77 (identité rose #F3A4BA + PA/CM + direction)
+        ctx.fillStyle = 'rgba(7, 11, 16, 0.88)';
+        ctx.fillRect(0, 0, width, 26);
         ctx.fillStyle = M7_COLORS.linePink;
-        ctx.font = '800 11px monospace';
+        ctx.fillRect(0, 25, width, 2);
+        ctx.fillStyle = M7_COLORS.linePink;
+        ctx.font = '800 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(
-          `M7 · MF 77 · 750 V CC · ${engine.m7PaEnabled ? 'PA ACTIF' : 'CONDUITE MANUELLE'} · ${engine.direction === 'NORTHBOUND' ? 'LA COURNEUVE – 8 MAI 1945' : engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF – LOUIS ARAGON' : "MAIRIE D'IVRY"}`,
+          `M7 · MF 77 · 750 V CC · ${engine.m7PaEnabled ? 'PA ACTIF' : 'CM'} · ${engine.direction === 'NORTHBOUND' ? 'LA COURNEUVE – 8 MAI 1945' : engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF – LOUIS ARAGON' : "MAIRIE D'IVRY"} · ${engine.m7Bifurcation && Math.abs(tram.s - bifS) < 420 ? 'BIFURCATION ' + (engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY') : 'PK ' + (Math.max(0, tram.s) / 1000).toFixed(2)}`,
           width * 0.5,
-          16
+          17
         );
       }
       return;

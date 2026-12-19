@@ -860,39 +860,97 @@ export class OverheadMapRenderer {
       }
     }
 
-    // Affichage schématique bifurcation Maison Blanche sur la carte aérienne M7
+    // Affichage complet bifurcation Maison Blanche + branche secondaire live sur la carte M7
     if (engine.lineId === 'M7' && engine.m7Bifurcation) {
       const bifS = engine.m7Bifurcation.bifurcationS;
-      if (bifS >= sMin - 40 && bifS <= sMax + 40) {
-        const by = yAt(bifS);
-        const bx = trackXAt(bifS);
+      const by = yAt(bifS);
+      const bx = trackXAt(bifS);
+      const secBranch = engine.m7SecondaryBranch;
+      const secStations = engine.m7SecondaryBranchStations;
+      const secTrains = engine.m7SecondaryBranchTrains;
+      const secSide = secBranch === 'IVRY' ? 1 : -1;
+
+      if (bifS >= sMin - 4000 && bifS <= sMax + 4000) {
         ctx.save();
-        ctx.strokeStyle = '#F3A4BA';
-        ctx.lineWidth = 3;
+        // Tracé complet de la branche secondaire en Y
+        const maxBranchM = Math.max(
+          2600,
+          ...secStations.map((st) => Math.max(0, st.distanceM - 16740))
+        );
+        const branchPxPerM = pixelsPerMeter * 0.85;
+        const endX = bx + secSide * Math.min(92, maxBranchM * 0.032);
+        const endY = by - (engine.direction === 'SOUTHBOUND' ? 1 : -1) * maxBranchM * branchPxPerM;
+
+        ctx.strokeStyle = 'rgba(243, 164, 186, 0.55)';
+        ctx.lineWidth = Math.max(2.2, 5 * pixelsPerMeter);
+        ctx.setLineDash([5, 4]);
         ctx.beginPath();
-        ctx.moveTo(bx, by + 20);
-        ctx.lineTo(bx - 34, by - 46);
-        ctx.moveTo(bx, by + 20);
-        ctx.lineTo(bx + 34, by - 46);
+        ctx.moveTo(bx, by);
+        ctx.quadraticCurveTo(bx + secSide * 38, by - (engine.direction === 'SOUTHBOUND' ? 1 : -1) * 45, endX, endY);
         ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Stations de la branche secondaire
+        for (const st of secStations) {
+          const d = Math.max(0, st.distanceM - 16740);
+          const t = Math.min(1, d / maxBranchM);
+          const sx = bx + secSide * (Math.min(92, maxBranchM * 0.032) * t);
+          const sy = by - (engine.direction === 'SOUTHBOUND' ? 1 : -1) * d * branchPxPerM;
+          if (sy < -20 || sy > height + 20) continue;
+          ctx.fillStyle = '#0F172A';
+          ctx.strokeStyle = '#F3A4BA';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#FBCFE8';
+          ctx.font = '600 9px sans-serif';
+          ctx.textAlign = secSide > 0 ? 'left' : 'right';
+          ctx.fillText(st.name.replace('Villejuif – ', 'V. ').replace("Mairie d'Ivry", 'Ivry'), sx + secSide * 7, sy + 3);
+        }
+
+        // Rames MF 77 LIVE circulant sur la branche secondaire !
+        for (const tr of secTrains) {
+          const t = Math.max(0, Math.min(1, tr.branchDistM / maxBranchM));
+          const tx = bx + secSide * (Math.min(92, maxBranchM * 0.032) * t);
+          const ty = by - (engine.direction === 'SOUTHBOUND' ? 1 : -1) * tr.branchDistM * branchPxPerM;
+          if (ty < -20 || ty > height + 20) continue;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.strokeStyle = '#00A59B';
+          ctx.lineWidth = 1.6;
+          ctx.fillRect(tx - 5, ty - 8, 10, 16);
+          ctx.strokeRect(tx - 5, ty - 8, 10, 16);
+          if (tr.waitingAtBifurcation) {
+            ctx.fillStyle = '#EF4444';
+            ctx.beginPath();
+            ctx.arc(tx, ty - 11, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Légendes Y courtes (VJF / IVR)
         ctx.fillStyle = '#F8FAFC';
         ctx.font = '700 9px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('VJF', bx - 36, by - 52);
-        ctx.fillText('IVR', bx + 36, by - 52);
+        ctx.fillText(
+          secBranch === 'VILLEJUIF' ? 'VILLEJUIF LIVE' : 'IVRY LIVE',
+          bx + secSide * 48,
+          by + (engine.direction === 'SOUTHBOUND' ? -24 : 28)
+        );
         ctx.restore();
       }
     }
 
     // Mini Top-Left Legend Pill-Free Telemetry
-    ctx.fillStyle = 'rgba(11, 17, 23, 0.78)';
-    ctx.fillRect(8, 8, engine.lineId === 'M7' ? 185 : 128, 22);
+    ctx.fillStyle = 'rgba(11, 17, 23, 0.85)';
+    ctx.fillRect(8, 8, engine.lineId === 'M7' ? 235 : 128, 22);
     ctx.fillStyle = engine.lineId === 'M7' ? '#F3A4BA' : '#94A3B8';
     ctx.font = '600 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
       engine.lineId === 'M7'
-        ? `M7 ${engine.m7Branch === 'VILLEJUIF' ? 'VJF' : 'IVR'} · PK ${(tram.s / 1000).toFixed(2)}`
+        ? `M7 ${engine.m7Branch === 'VILLEJUIF' ? 'VJF' : 'IVR'} + ${engine.m7SecondaryBranch === 'VILLEJUIF' ? 'VJF' : 'IVR'} (${engine.m7SecondaryBranchTrains.length}) · PK ${(tram.s / 1000).toFixed(2)}`
         : `TRACÉ AÉRIEN · PK ${(tram.s / 1000).toFixed(2)}`,
       14,
       22
