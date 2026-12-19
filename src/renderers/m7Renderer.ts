@@ -672,6 +672,30 @@ export function drawM7WorldSlice(
       }
     }
 
+    // Boîtier rouge alarme / téléphone de tunnel tous les 60 m (10 tranches * 6 m)
+    if (sliceIdx % 10 === 5 && distM < 85) {
+      const fx = wallRightX - 0.06;
+      const pFB = cam.project(fx, 1.32, s0 + 1.2);
+      const pFT = cam.project(fx, 1.82, s0 + 1.2);
+      if (pFB && pFT) {
+        const fh = pFB.y - pFT.y;
+        if (fh >= 3) {
+          const fw = fh * 0.72;
+          ctx.fillStyle = '#B91C1C';
+          ctx.fillRect(pFT.x - fw * 0.5, pFT.y, fw, fh);
+          ctx.strokeStyle = '#FECACA';
+          ctx.lineWidth = Math.max(0.5, fh * 0.08);
+          ctx.strokeRect(pFT.x - fw * 0.5, pFT.y, fw, fh);
+          // Bande blanche croix secours
+          if (fh >= 7) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(pFT.x - fw * 0.14, pFT.y + fh * 0.25, fw * 0.28, fh * 0.5);
+            ctx.fillRect(pFT.x - fw * 0.3, pFT.y + fh * 0.42, fw * 0.6, fh * 0.16);
+          }
+        }
+      }
+    }
+
     // Plaque danger 750 V jaune occasionnelle (échelle 3D stricte)
     if (sliceIdx % 11 === 0 && distM < 65) {
       const pWarnB = cam.project(wallRightX - 0.08, 0.98, s0);
@@ -821,8 +845,8 @@ export function drawM7WorldSlice(
       const f1 = cam.project(edgeX, 0.0, s1);
       if (!q0 || !q1 || !q2 || !q3 || !f0 || !f1) return;
 
-      // Face verticale sombre sous le nez de quai (encastrement)
-      ctx.fillStyle = '#181E27';
+      // Face verticale sombre + fosse de sécurité sous le nez de quai (très caractéristique du métro!)
+      ctx.fillStyle = '#121821';
       ctx.beginPath();
       ctx.moveTo(f0.x, f0.y);
       ctx.lineTo(f1.x, f1.y);
@@ -830,6 +854,19 @@ export function drawM7WorldSlice(
       ctx.lineTo(q0.x, q0.y);
       ctx.closePath();
       ctx.fill();
+      // Ombre profonde de débordement sous la dalle du quai
+      const u0 = cam.project(edgeX, 0.78, s0);
+      const u1 = cam.project(edgeX, 0.78, s1);
+      if (u0 && u1) {
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.beginPath();
+        ctx.moveTo(u0.x, u0.y);
+        ctx.lineTo(u1.x, u1.y);
+        ctx.lineTo(q1.x, q1.y);
+        ctx.lineTo(q0.x, q0.y);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // Surface du quai (asphalte/granit métro)
       ctx.fillStyle = rib ? M7_COLORS.platformDeck : '#343D4B';
@@ -927,6 +964,62 @@ export function drawM7StationDetails(
 ) {
   const rightWallX = 4.48;
   const leftWallX = M7_OPPOSITE_TRACK_OFFSET_M - 4.48;
+  // Quai ajusté à la rame MF 77 (77,5 m) : [st.s - 78, st.s + 3]
+  // → Le joueur s'arrête pile à st.s, soit à 3 m du tympan du tunnel!
+  const pStart = st.s - 78;
+  const pEnd = st.s + 3;
+  const stMid = (pStart + pEnd) * 0.5; // -37.5 m relatif à st.s
+
+  // 0. Tympan / portail de tunnel sombre directement au bout du quai (st.s + 3 m)
+  const drawPortalBulkhead = (sPortal: number) => {
+    const pBL = cam.project(leftWallX, 0.0, sPortal);
+    const pBR = cam.project(rightWallX, 0.0, sPortal);
+    const pTL = cam.project(leftWallX, 4.9, sPortal);
+    const pTR = cam.project(rightWallX, 4.9, sPortal);
+    const iBL = cam.project(M7_OPPOSITE_TRACK_OFFSET_M - 1.38, 0.0, sPortal);
+    const iBR = cam.project(1.38, 0.0, sPortal);
+    const iTL = cam.project(M7_OPPOSITE_TRACK_OFFSET_M - 1.38, 3.85, sPortal);
+    const iTR = cam.project(1.38, 3.85, sPortal);
+    if (!pBL || !pBR || !pTL || !pTR || !iBL || !iBR || !iTL || !iTR) return;
+    if (pBL.rz < 1.8 || pBL.rz > 165) return;
+
+    ctx.fillStyle = '#0D131B';
+    // Paroi gauche bout de quai
+    ctx.beginPath();
+    ctx.moveTo(pBL.x, pBL.y);
+    ctx.lineTo(iBL.x, iBL.y);
+    ctx.lineTo(iTL.x, iTL.y);
+    ctx.lineTo(pTL.x, pTL.y);
+    ctx.closePath();
+    ctx.fill();
+    // Paroi droite bout de quai
+    ctx.beginPath();
+    ctx.moveTo(iBR.x, iBR.y);
+    ctx.lineTo(pBR.x, pBR.y);
+    ctx.lineTo(pTR.x, pTR.y);
+    ctx.lineTo(iTR.x, iTR.y);
+    ctx.closePath();
+    ctx.fill();
+    // Linteau supérieur béton sombre au-dessus des voies
+    ctx.beginPath();
+    ctx.moveTo(pTL.x, pTL.y);
+    ctx.lineTo(pTR.x, pTR.y);
+    ctx.lineTo(iTR.x, iTR.y);
+    ctx.lineTo(iTL.x, iTL.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Liserés jaune/noir d'avertissement de gabarit tunnel en bordure du portail
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = Math.max(0.8, (iBR.x - iBL.x) * 0.008);
+    ctx.beginPath();
+    ctx.moveTo(iBL.x, iBL.y);
+    ctx.lineTo(iTL.x, iTL.y);
+    ctx.lineTo(iTR.x, iTR.y);
+    ctx.lineTo(iBR.x, iBR.y);
+    ctx.stroke();
+  };
+  drawPortalBulkhead(pEnd);
 
   // 1. Plaques nominatives RATP bleues sur LES DEUX MURS (3D pur)
   const signTex = getM7StationSignTexture(
@@ -934,17 +1027,17 @@ export function drawM7StationDetails(
     st.m7Branch === 'VILLEJUIF'
       ? 'Branche Villejuif'
       : st.m7Branch === 'IVRY'
-        ? "Branche Mairie d'Ivry"
+        ? 'Branche Ivry'
         : st.id === 'm7-maison-blanche'
           ? 'Bifurcation sud'
           : undefined,
     st.connections
   );
-  for (const sOff of [-24, 24]) {
+  for (const sPos of [pStart + 18, pEnd - 18]) {
     for (const wx of [rightWallX - 0.08, leftWallX + 0.08]) {
-      const pBot = cam.project(wx, 2.12, st.s + sOff);
-      const pTop = cam.project(wx, 2.94, st.s + sOff);
-      if (!pBot || !pTop || pBot.rz < 2.2 || pBot.rz > 160) continue;
+      const pBot = cam.project(wx, 2.12, sPos);
+      const pTop = cam.project(wx, 2.94, sPos);
+      if (!pBot || !pTop || pBot.rz < 2.2 || pBot.rz > 165) continue;
       const sh = pBot.y - pTop.y;
       if (sh < 3) continue;
       const sw = sh / 0.264;
@@ -953,23 +1046,20 @@ export function drawM7StationDetails(
   }
 
   // 2. Bancs métro RATP sur les deux quais (boîtes 3D fixes)
-  for (const bOff of [-20, 0, 20]) {
+  for (const bPos of [pStart + 20, stMid, pEnd - 20]) {
     for (const bx of [3.55, M7_OPPOSITE_TRACK_OFFSET_M - 3.55]) {
-      const pNear = cam.project(bx, 1.02, st.s + bOff - 1.35);
-      const pFar = cam.project(bx, 1.02, st.s + bOff + 1.35);
-      const pBackTop = cam.project(bx, 1.62, st.s + bOff);
-      const pMid = cam.project(bx, 1.02, st.s + bOff);
-      if (!pNear || !pFar || !pBackTop || !pMid || pMid.rz < 2.0 || pMid.rz > 140) continue;
+      const pNear = cam.project(bx, 1.02, bPos - 1.35);
+      const pFar = cam.project(bx, 1.02, bPos + 1.35);
+      const pBackTop = cam.project(bx, 1.62, bPos);
+      const pMid = cam.project(bx, 1.02, bPos);
+      if (!pNear || !pFar || !pBackTop || !pMid || pMid.rz < 2.0 || pMid.rz > 145) continue;
       const bh = pMid.y - pBackTop.y;
       if (bh < 2) continue;
       const bw = Math.max(Math.abs(pFar.x - pNear.x), bh * 1.9);
-      // Dossier
       ctx.fillStyle = '#0F172A';
       ctx.fillRect(pMid.x - bw * 0.45, pMid.y - bh * 0.92, bw * 0.9, bh * 0.3);
-      // Assise
       ctx.fillStyle = '#475569';
       ctx.fillRect(pMid.x - bw * 0.45, pMid.y - bh * 0.54, bw * 0.9, bh * 0.16);
-      // Pieds acier
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(pMid.x - bw * 0.34, pMid.y - bh * 0.38, bw * 0.08, bh * 0.38);
       ctx.fillRect(pMid.x + bw * 0.26, pMid.y - bh * 0.38, bw * 0.08, bh * 0.38);
@@ -978,9 +1068,9 @@ export function drawM7StationDetails(
 
   // 3. Panneaux bleus « Sortie → » suspendus en 3D pur des deux côtés
   for (const sx of [2.85, M7_OPPOSITE_TRACK_OFFSET_M - 2.85]) {
-    const pBot = cam.project(sx, 3.52, st.s + 28);
-    const pTop = cam.project(sx, 3.98, st.s + 28);
-    if (!pBot || !pTop || pBot.rz < 2.5 || pBot.rz > 155) continue;
+    const pBot = cam.project(sx, 3.52, pEnd - 15);
+    const pTop = cam.project(sx, 3.98, pEnd - 15);
+    if (!pBot || !pTop || pBot.rz < 2.5 || pBot.rz > 160) continue;
     const h = pBot.y - pTop.y;
     if (h < 2.5) continue;
     const w = h * 2.9;
@@ -998,10 +1088,32 @@ export function drawM7StationDetails(
     }
   }
 
-  // 4. Écrans SIEL métro STRICTEMENT AU MILIEU DE LA STATION (st.s), projetés en 3D pur!
+  // 3b. Horloge RATP suspendue au milieu de la station (voûte centrale)
+  const pClkBot = cam.project(-1.55, 3.72, stMid);
+  const pClkTop = cam.project(-1.55, 4.12, stMid);
+  if (pClkBot && pClkTop && pClkBot.rz > 2.5 && pClkBot.rz < 150) {
+    const ch = pClkBot.y - pClkTop.y;
+    if (ch >= 4) {
+      const cw = ch * 2.2;
+      ctx.fillStyle = '#090D12';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = Math.max(0.6, ch * 0.08);
+      ctx.fillRect(pClkTop.x - cw * 0.5, pClkTop.y, cw, ch);
+      ctx.strokeRect(pClkTop.x - cw * 0.5, pClkTop.y, cw, ch);
+      if (ch >= 8) {
+        ctx.fillStyle = '#38BDF8';
+        ctx.font = `800 ${Math.round(ch * 0.58)}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(clockLabel, pClkTop.x, pClkTop.y + ch * 0.52);
+      }
+    }
+  }
+
+  // 4. Écrans SIEL métro STRICTEMENT AU MILIEU du quai (stMid = st.s - 37.5), projetés en 3D pur!
   const sielSpecs = [
-    { x: 2.38, s: st.s, dest: destSouthLabel, isRight: true },
-    { x: M7_OPPOSITE_TRACK_OFFSET_M - 2.38, s: st.s, dest: destNorthLabel, isRight: false },
+    { x: 2.38, s: stMid, dest: destSouthLabel, isRight: true },
+    { x: M7_OPPOSITE_TRACK_OFFSET_M - 2.38, s: stMid, dest: destNorthLabel, isRight: false },
   ];
   for (const spec of sielSpecs) {
     const pL = cam.project(spec.x - 1.28, 3.05, spec.s);
@@ -1014,7 +1126,6 @@ export function drawM7StationDetails(
     const sh = pBot.y - pTop.y;
     if (sw < 10 || sh < 4) continue;
     const cx = (pL.x + pR.x) * 0.5;
-    // Potences de fixation au plafond voûté (fixent visuellement le panneau SIEL en 3D!)
     if (pCeil) {
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = Math.max(0.8, sw * 0.025);
@@ -1047,9 +1158,9 @@ export function drawM7StationDetails(
           atPlatform: false,
           destinationLabel:
             spec.dest.includes('Villejuif')
-              ? "Mairie d'Ivry"
+              ? 'Ivry'
               : spec.dest.includes('Ivry')
-                ? 'Villejuif – L. Aragon'
+                ? 'Villejuif'
                 : destNorthLabel,
         },
       ],
@@ -1061,7 +1172,7 @@ export function drawM7StationDetails(
     );
   }
 
-  // 5. Passagers en attente sur LES DEUX QUAIS (position monde déterministe, échelle 3D pure)
+  // 5. Passagers en attente sur LES DEUX QUAIS (position monde déterministe, [pStart+6 .. pEnd-5])
   const coatPalette = ['#1E293B', '#334155', '#7C2D12', '#1E3A8A', '#065F46', '#6B21A8', '#9F1239', '#475569'];
   const skinPalette = ['#F1C27D', '#E0AC69', '#C68642', '#8D5524', '#F5D0A9'];
   const paxCount = Math.min(18, Math.max(4, Math.round(st.platformPassengers * 1.15)));
@@ -1069,7 +1180,7 @@ export function drawM7StationDetails(
 
   for (let i = 0; i < paxCount; i++) {
     const sideRight = i % 2 === 0;
-    const ps = st.s - 34 + hash01(stationSeed + i * 19) * 68;
+    const ps = pStart + 6 + hash01(stationSeed + i * 19) * (pEnd - pStart - 11);
     const px = sideRight
       ? 2.15 + hash01(stationSeed + i * 23) * 1.65
       : M7_OPPOSITE_TRACK_OFFSET_M - 2.15 - hash01(stationSeed + i * 29) * 1.65;
@@ -1087,31 +1198,24 @@ export function drawM7StationDetails(
     const coat = coatPalette[(stationSeed + i) % coatPalette.length];
     const skin = skinPalette[(stationSeed + i * 3) % skinPalette.length];
 
-    // Ombre portée sur le quai
     ctx.fillStyle = 'rgba(0,0,0,0.38)';
     ctx.beginPath();
     ctx.ellipse(pFoot.x, pFoot.y, pw * 0.72, Math.max(0.8, ph * 0.045), 0, 0, Math.PI * 2);
     ctx.fill();
-
-    // Jambes
     ctx.fillStyle = '#0F172A';
     ctx.fillRect(pFoot.x - pw * 0.36, pFoot.y - ph * 0.42, pw * 0.28, ph * 0.42);
     ctx.fillRect(pFoot.x + pw * 0.08, pFoot.y - ph * 0.42, pw * 0.28, ph * 0.42);
-
-    // Manteau / buste
     ctx.fillStyle = coat;
     ctx.beginPath();
     ctx.roundRect(pFoot.x - pw * 0.5 + sway, pFoot.y - ph * 0.78, pw, ph * 0.4, Math.max(1, pw * 0.2));
     ctx.fill();
-
-    // Tête
     ctx.fillStyle = skin;
     ctx.beginPath();
     ctx.arc(pFoot.x + sway, pFoot.y - ph * 0.89, Math.max(1, pw * 0.36), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 6. BOÎTIER MIROIR DE QUAI + REPÈRE D'ARRÊT « T » STRICTEMENT AU BOUT DU QUAI (3D pur!)
+  // 6. BOÎTIER MIROIR DE QUAI + REPÈRE D'ARRÊT « T » PILE À TOUTE FIN DU QUAI (juste avant le tunnel!)
   const drawPlatformEndAssembly = (mx: number, ms: number) => {
     const pBase = cam.project(mx, 1.02, ms);
     const pPostTop = cam.project(mx, 3.02, ms);
@@ -1123,7 +1227,6 @@ export function drawM7StationDetails(
     if (bh < 2.5) return;
     const bw = bh * 1.38;
 
-    // Poteau de fixation acier ancré dans le béton du quai
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = Math.max(0.9, bw * 0.09);
     ctx.beginPath();
@@ -1131,7 +1234,6 @@ export function drawM7StationDetails(
     ctx.lineTo(pPostTop.x, pPostTop.y);
     ctx.stroke();
 
-    // Boîtier miroir noir incliné
     ctx.save();
     ctx.translate(pPostTop.x, pPostTop.y);
     ctx.fillStyle = '#090D12';
@@ -1142,7 +1244,6 @@ export function drawM7StationDetails(
     ctx.fill();
     ctx.stroke();
 
-    // Glace du miroir avec REFLET DU QUAI (voûte, néons LED T8, bande de sécurité, voyageurs)
     const mx0 = -bw * 0.42;
     const my0 = -bh * 0.4;
     const mw = bw * 0.84;
@@ -1176,7 +1277,6 @@ export function drawM7StationDetails(
     ctx.fill();
     ctx.restore();
 
-    // Panneau d'arrêt dédié « T » (Arrêt tête de train) fixé en 3D pur EXACTEMENT au bout du quai!
     const tSignW = bh * 0.52;
     const tSignH = bh * 0.58;
     const pTPost = cam.project(mx + (mx > 0 ? 0.68 : -0.68), 1.02, ms);
@@ -1194,7 +1294,6 @@ export function drawM7StationDetails(
       ctx.lineWidth = Math.max(0.8, tSignW * 0.08);
       ctx.fillRect(pTHead.x - tSignW * 0.5, pTHead.y - tSignH * 0.5, tSignW, tSignH);
       ctx.strokeRect(pTHead.x - tSignW * 0.5, pTHead.y - tSignH * 0.5, tSignW, tSignH);
-      // Liseré rose ligne 7 en bas du panneau d'arrêt
       ctx.fillStyle = M7_COLORS.linePink;
       ctx.fillRect(pTHead.x - tSignW * 0.5, pTHead.y + tSignH * 0.36, tSignW, tSignH * 0.14);
       if (tSignH >= 7) {
@@ -1207,15 +1306,15 @@ export function drawM7StationDetails(
     }
   };
 
-  drawPlatformEndAssembly(1.88, st.s + 45.0);
-  drawPlatformEndAssembly(M7_OPPOSITE_TRACK_OFFSET_M - 1.88, st.s - 45.0);
+  drawPlatformEndAssembly(1.88, pEnd - 0.5);
+  drawPlatformEndAssembly(M7_OPPOSITE_TRACK_OFFSET_M - 1.88, pStart + 0.5);
 
   // 7. Portique bifurcation Maison Blanche (échelle 3D pure)
   if (st.id === 'm7-maison-blanche' && bifurcation) {
-    const pL = cam.project(-3.6, 4.15, st.s + 45.0);
-    const pR = cam.project(0.4, 4.15, st.s + 45.0);
-    const pTop = cam.project(-1.6, 4.55, st.s + 45.0);
-    const pBot = cam.project(-1.6, 3.75, st.s + 45.0);
+    const pL = cam.project(-3.6, 4.15, pEnd);
+    const pR = cam.project(0.4, 4.15, pEnd);
+    const pTop = cam.project(-1.6, 4.55, pEnd);
+    const pBot = cam.project(-1.6, 3.75, pEnd);
     if (pL && pR && pTop && pBot && pTop.rz > 3 && pTop.rz < 165) {
       const w = Math.abs(pR.x - pL.x);
       const h = pBot.y - pTop.y;

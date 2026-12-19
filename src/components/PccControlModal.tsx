@@ -1991,7 +1991,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       </h3>
                     </div>
                     <span className="font-mono-tabular text-[10px] text-slate-400">
-                      Actif : {snapshot.m7Branch === 'VILLEJUIF' ? 'Villejuif' : "Mairie d'Ivry"}
+                      Actif : {snapshot.m7Branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry'}
                     </span>
                   </div>
 

@@ -252,8 +252,8 @@ export class TramSimulationEngine {
         : target === 'TRUNK'
           ? 'Interruption localisée sur le tronc commun'
           : target === 'VILLEJUIF'
-            ? 'Interruption localisée branche Villejuif – Louis Aragon'
-            : "Interruption localisée branche Mairie d'Ivry";
+            ? 'Interruption localisée branche Villejuif'
+            : 'Interruption localisée branche Ivry';
     this.logEpeEvent('INCIDENT', msg);
     this.pccMessage = {
       id: Date.now(),
@@ -898,7 +898,7 @@ export class TramSimulationEngine {
           doorState: 'CLOSED',
           dwellTimer: 0,
           currentStationName: secDefs[Math.min(1, secDefs.length - 1)]?.name ?? 'Maison Blanche',
-          destinationLabel: 'La Courneuve – 8 Mai 1945',
+          destinationLabel: 'La Courneuve',
           waitingAtBifurcation: false,
         },
         {
@@ -911,7 +911,7 @@ export class TramSimulationEngine {
           doorState: 'OPEN',
           dwellTimer: 8,
           currentStationName: secDefs[secDefs.length - 1]?.name ?? secDestSouth,
-          destinationLabel: 'La Courneuve – 8 Mai 1945',
+          destinationLabel: 'La Courneuve',
           waitingAtBifurcation: false,
         },
       ];
@@ -6550,7 +6550,7 @@ export class TramSimulationEngine {
       next.connections.length > 0
         ? ` Correspondance : ${next.connections.join(', ')}.`
         : '';
-    const dirPart = term ? `Direction ${term.name}. ` : '';
+    const dirPart = term ? `Direction ${this.getCanonicalStationDest(term)}. ` : '';
     this.triggerAnnouncement(`${dirPart}Prochain arrêt : ${next.name}.${corr}`, 'APPROACH');
   }
 
@@ -8826,7 +8826,7 @@ export class TramSimulationEngine {
           if (stTrain.branchDistM >= secMaxDist) {
             stTrain.branchDistM = secMaxDist;
             stTrain.direction = 'NORTHBOUND';
-            stTrain.destinationLabel = 'La Courneuve – 8 Mai 1945';
+            stTrain.destinationLabel = 'La Courneuve';
             stTrain.speedMs = 0;
             stTrain.dwellTimer = 14;
             stTrain.doorState = 'OPEN';
@@ -13627,7 +13627,7 @@ export class TramSimulationEngine {
         ? `Terminus provisoire ${provisionalLabel}, prochain train dans ${minText}.`
         : isTerminus
           ? `Départ direction ${label} dans ${minText}.`
-          : `Direction ${label}, prochain tramway dans ${minText}.`;
+          : `Direction ${label}, prochain ${this.lineId === 'M7' ? 'train' : 'tramway'} dans ${minText}.`;
       audioEngine.speakAnnouncement(phrase, true, false, 0.9, stationSource);
     };
     if (this.isSingleTrack) {
@@ -13695,11 +13695,19 @@ export class TramSimulationEngine {
       if (this.lineId === 'T14') {
         return this.direction === 'SOUTHBOUND' ? 'Crécy-la-Chapelle' : 'Esbly';
       }
+      if (this.lineId === 'M7') {
+        return this.direction === 'SOUTHBOUND'
+          ? getM7BranchDestinationName(this.m7Branch)
+          : 'La Courneuve';
+      }
       return this.direction === 'SOUTHBOUND' ? 'Orly T4' : "Place d'Italie";
     }
     if (st.id === 'aeroport-orly-t4') return 'Orly T4';
     if (st.id === 'place-ditalie') return "Place d'Italie";
     if (st.id === 'porte-de-choisy') return 'Porte de Choisy';
+    if (st.id === 'm7-la-courneuve') return 'La Courneuve';
+    if (st.id === 'm7-villejuif-louis-aragon') return 'Villejuif';
+    if (st.id === 'm7-mairie-ivry') return 'Ivry';
     return st.name;
   }
 

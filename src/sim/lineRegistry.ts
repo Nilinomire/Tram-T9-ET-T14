@@ -119,7 +119,7 @@ export const LINE_REGISTRY: Record<LineId, LineConfig> = {
     id: 'M7',
     shortCode: '7',
     fullName: 'Métro Ligne 7 · La Courneuve – Villejuif / Ivry',
-    routeLabel: 'La Courneuve – 8 Mai 1945 ↔ Villejuif / Mairie d’Ivry',
+    routeLabel: 'La Courneuve ↔ Villejuif / Ivry',
     colorHex: M7_LINE_COLOR_HEX,
     accentHex: M7_LINE_ACCENT_HEX,
     rollingStockName: 'MF 77 rénové IDFM (77,5 m · 5 voitures)',
@@ -133,10 +133,10 @@ export const LINE_REGISTRY: Record<LineId, LineConfig> = {
     topologyLabel: '100 % souterraine · Bifurcation Maison Blanche',
     defaultHeadwayMin: 4,
     stations: M7_ALL_STATIONS,
-    southboundLabel: 'Vers Villejuif / Mairie d’Ivry',
-    northboundLabel: 'Vers La Courneuve – 8 Mai 1945',
-    southboundDestName: 'Villejuif – L. Aragon / Mairie d’Ivry',
-    northboundDestName: 'La Courneuve – 8 Mai 1945',
+    southboundLabel: 'Vers Villejuif / Ivry',
+    northboundLabel: 'Vers La Courneuve',
+    southboundDestName: 'Villejuif / Ivry',
+    northboundDestName: 'La Courneuve',
   },
 };
 

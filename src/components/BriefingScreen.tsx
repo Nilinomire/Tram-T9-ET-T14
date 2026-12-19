@@ -350,7 +350,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                     [
                       { id: 'AUTO', label: 'Alternance PCC', desc: 'Villejuif / Ivry' },
                       { id: 'VILLEJUIF', label: 'Villejuif', desc: 'Louis Aragon' },
-                      { id: 'IVRY', label: "Mairie d'Ivry", desc: 'Porte de Choisy' },
+                      { id: 'IVRY', label: 'Ivry', desc: 'Porte de Choisy' },
                     ] as const
                   ).map((opt) => (
                     <button

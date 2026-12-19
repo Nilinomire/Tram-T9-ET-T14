@@ -533,8 +533,8 @@ export const M7_ALL_STATIONS: StationDef[] = [
     paxPer30Sec: 2.2,
     m7Branch: 'TRUNK',
     m7TunnelStyle: 'VAULT',
-    m7DecorNote: 'Station de bifurcation sud · vérifiez la destination Villejuif ou Mairie d’Ivry.',
-    announcementNote: 'Attention à la destination : bifurcation vers Villejuif – Louis Aragon ou Mairie d’Ivry. Correspondance ligne 14.',
+    m7DecorNote: 'Station de bifurcation sud · vérifiez la destination Villejuif ou Ivry.',
+    announcementNote: 'Attention à la destination : bifurcation vers Villejuif ou Ivry. Correspondance ligne 14.',
   },
 
   // --- Branche Villejuif – Louis Aragon (4 stations) ---
@@ -688,7 +688,7 @@ export const M7_ALL_STATIONS: StationDef[] = [
     paxPer30Sec: 1.7,
     m7Branch: 'IVRY',
     m7TunnelStyle: 'VAULT',
-    announcementNote: 'Terminus de la branche Mairie d’Ivry.',
+    announcementNote: 'Terminus branche Ivry.',
   },
 ];
 
@@ -704,7 +704,7 @@ export function getM7StationsForBranch(branch: M7Branch): StationDef[] {
 }
 
 export function getM7BranchDestinationName(branch: M7Branch): string {
-  return branch === 'VILLEJUIF' ? 'Villejuif – Louis Aragon' : "Mairie d'Ivry";
+  return branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry';
 }
 
 export function getM7BranchShortCode(branch: M7Branch): string {
@@ -1083,12 +1083,12 @@ export function buildM7RouteData(
     }
   }
 
-  // Repères de tunnel, arrêt bout de quai (T) & annonce bifurcation
+  // Repères d'arrêt pile en toute fin de quai (juste avant le tympan du tunnel!)
   const signs: TrackSign[] = [];
   for (const st of stations) {
     signs.push({
       id: `m7-stop-${st.id}`,
-      s: st.s + 45.0,
+      s: st.s + 2.5,
       kind: 'STOP_45M',
       label: 'T',
       lateralX: st.platformSide === 'RIGHT' ? 1.95 : -1.95,

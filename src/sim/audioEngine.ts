@@ -155,6 +155,8 @@ class TramAudioEngine {
   private nextPaxCueAt = 0;
   private lastSpokenText = '';
   private gongSampleBuffer: AudioBuffer | null = null;
+  private realTramGongBuffer: AudioBuffer | null = null;
+  private realTramGongLoading = false;
   private speechQueue: Array<{
     text: string;
     withJingle: boolean;
@@ -338,6 +340,7 @@ class TramAudioEngine {
       }
       this.noiseBuf = noiseBuf;
       this.gongSampleBuffer = this.buildT9GongBuffer(ctx);
+      this.loadRealTramGong(ctx);
 
       // 1. Onduleur IGBT Citadis 405 (bus intérieur / caisse)
       const invGain = ctx.createGain();
@@ -1351,47 +1354,79 @@ class TramAudioEngine {
       Math.max(Math.abs(throttle), Math.abs(tractionForceKn) / 210)
     );
 
-    // 1. Chaîne de traction : Onduleur IGBT Citadis (T9/T14) OU Hacheur MF 77 (300 Hz / série microprocesseur aiguë)
-    const baseFreq = this.m7Mode
-      ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
-        ? 590 + speedRatio * 1180 + powerRatio * 75
-        : 296 + speedRatio * 124 + (speedKmh > 1 && speedKmh < 20 ? Math.sin(speedKmh * 0.62) * 16 : 0) + powerRatio * 28
-      : 142 +
+    // 1. Chaîne de traction réaliste :
+    //    - T9/T14 : Onduleur IGBT Citadis
+    //    - M7 MF 77 : Hacheur à thyristors 300 Hz en crans progressifs + réducteur à taille droite + freinage récup
+    const isBraking = throttle < -0.06 || tractionForceKn < -8;
+    const isM7Regen = this.m7Mode && isBraking && speedKmh >= 3.5;
+    let baseFreq: number;
+    let harmMult: number;
+    if (this.m7Mode) {
+      if (this.m7AudioVariant === 'MICROPROCESSOR_HIGH') {
+        // Série tardive MF 77 à microprocesseur : rampe aiguë nette + freinage descendant
+        const step = speedKmh < 12 ? 1 : speedKmh < 24 ? 2 : speedKmh < 38 ? 3 : 4;
+        baseFreq =
+          420 +
+          step * 145 +
+          speedRatio * 960 +
+          (isM7Regen ? 95 : powerRatio * 68);
+        harmMult = 1.5;
+      } else {
+        // MF 77 classique JH/hacheur 300 Hz : véritable signature métro parisien
+        const notchPulse =
+          speedKmh > 0.6 && speedKmh < 22
+            ? Math.sin(speedKmh * 1.15) * 18 + (speedKmh < 9 ? Math.floor(speedKmh * 0.7) * 14 : 0)
+            : 0;
+        baseFreq =
+          speedKmh < 18
+            ? 148 + speedKmh * 8.4 + notchPulse + powerRatio * 26
+            : 296 + (speedKmh - 18) * 3.8 + (isM7Regen ? 38 : powerRatio * 34);
+        harmMult = isM7Regen ? 2.5 : 2.0;
+      }
+    } else {
+      baseFreq =
+        142 +
         speedRatio * 615 +
         (speedKmh > 1 && speedKmh < 24 ? Math.sin(speedKmh * 0.42) * 22 : 0) +
         powerRatio * 28;
-    const harmMult = this.m7Mode
-      ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
-        ? 1.5
-        : 2.0
-      : 2.01;
-    setParam(this.inverterOsc1?.frequency, baseFreq, 0.06);
-    setParam(this.inverterOsc2?.frequency, baseFreq * harmMult, 0.06);
+      harmMult = 2.01;
+    }
+    setParam(this.inverterOsc1?.frequency, baseFreq, 0.045);
+    setParam(this.inverterOsc2?.frequency, baseFreq * harmMult, 0.045);
     const invPowerLoad = this.m7Mode
       ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
-        ? 0.032 + powerRatio * 0.088
-        : 0.044 + powerRatio * 0.105
+        ? (isM7Regen ? 0.068 : 0.048) + powerRatio * 0.115
+        : (isM7Regen ? 0.078 : 0.058) + powerRatio * 0.132
       : 0.022 + powerRatio * 0.075;
     const invVol =
       ext > 0.005 && powered && (speedKmh > 0.25 || powerRatio > 0.12)
-        ? invPowerLoad * Math.min(1, speedKmh / 10 + 0.34) * ext
+        ? invPowerLoad * Math.min(1, speedKmh / 6 + 0.36) * ext
         : 0;
-    setParam(this.inverterGain?.gain, invVol, 0.06);
+    setParam(this.inverterGain?.gain, invVol, 0.045);
 
-    // 2. Bourdonnement profond du moteur de traction (bus intérieur)
+    // 2. Bourdonnement profond du moteur de traction + réducteur mécanique MF 77
     const motorFreq = this.m7Mode
-      ? 62 + speedRatio * 96 + powerRatio * 34
+      ? 58 + speedRatio * 138 + powerRatio * 42 + (isM7Regen ? 16 : 0)
       : 54 + speedRatio * 74 + powerRatio * 26;
-    setParam(this.motorHumOsc?.frequency, powered ? motorFreq : 42, 0.07);
-    setParam(this.motorHumSubOsc?.frequency, powered ? motorFreq * 0.72 : 34, 0.07);
-    setParam(this.motorHumFilter?.frequency, 210 + powerRatio * 290 + speedRatio * 120, 0.08);
+    setParam(this.motorHumOsc?.frequency, powered ? motorFreq : 42, 0.055);
+    setParam(this.motorHumSubOsc?.frequency, powered ? motorFreq * (this.m7Mode ? 0.5 : 0.72) : 34, 0.055);
+    setParam(
+      this.motorHumFilter?.frequency,
+      (this.m7Mode ? 280 : 210) + powerRatio * 340 + speedRatio * 180,
+      0.065
+    );
     const motorGainTarget =
       ext > 0.005 && powered
         ? (speedKmh > 0.15 || powerRatio > 0.06
-            ? 0.024 + powerRatio * 0.105 + speedRatio * 0.022
+            ? (this.m7Mode ? 0.042 : 0.024) + powerRatio * (this.m7Mode ? 0.145 : 0.105) + speedRatio * (this.m7Mode ? 0.048 : 0.022)
             : 0.015) * ext
         : 0;
-    setParam(this.motorHumGain?.gain, motorGainTarget, 0.08);
+    setParam(this.motorHumGain?.gain, motorGainTarget, 0.065);
+
+    // Léger crissement sabots/disques électro-pneumatiques MF 77 à basse vitesse (< 12 km/h)
+    if (this.m7Mode && isBraking && speedKmh > 1.2 && speedKmh < 12.5 && !this.muted) {
+      this.playM7BrakeShoeHint(Math.min(1, powerRatio * 1.15));
+    }
 
     // 3. Ventilation forcée à vitesse variable & compresseur d'air 7,5 bars (MF 77)
     const ventFreq = this.m7Mode
@@ -2302,23 +2337,100 @@ class TramAudioEngine {
     return buf;
   }
 
+  private loadRealTramGong(ctx: AudioContext) {
+    if (this.realTramGongBuffer || this.realTramGongLoading || typeof fetch === 'undefined') return;
+    this.realTramGongLoading = true;
+    fetch('/assets/aistudio/gong_t9_t14.mp3')
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((arr) => (arr ? ctx.decodeAudioData(arr) : null))
+      .then((decoded) => {
+        if (decoded) this.realTramGongBuffer = decoded;
+      })
+      .catch(() => {
+        // Fallback synthétique conservé si hors-ligne
+      })
+      .finally(() => {
+        this.realTramGongLoading = false;
+      });
+  }
+
+  private lastBrakeShoeAt = 0;
+
+  private playM7BrakeShoeHint(intensity: number) {
+    if (!this.ctx || !this.exteriorBus || this.muted || this.ambientVolume <= 0) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBrakeShoeAt < 0.34) return;
+    this.lastBrakeShoeAt = now;
+    try {
+      const osc = this.ctx.createOscillator();
+      const filt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const f = 1480 + Math.random() * 440;
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.linearRampToValueAtTime(f - 220, now + 0.32);
+      filt.type = 'bandpass';
+      filt.frequency.value = f;
+      filt.Q.value = 6.0;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(Math.min(0.048, 0.02 + intensity * 0.028), now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      osc.connect(filt);
+      filt.connect(g);
+      g.connect(this.exteriorBus);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    } catch {
+      // ignore transient audio errors
+    }
+  }
+
   public playGong(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
     const dest = this.acquireSpatialSlot('EXT', 1.45, 3, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
 
-    if (this.gongSampleBuffer) {
+    // Ligne 7 (métro) : avertisseur métro grave — PAS de gong tramway !
+    if (this.m7Mode) {
+      const h1 = this.ctx.createOscillator();
+      const h2 = this.ctx.createOscillator();
+      const filt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      h1.type = 'sawtooth';
+      h2.type = 'sawtooth';
+      h1.frequency.setValueAtTime(220, now);
+      h2.frequency.setValueAtTime(277, now);
+      filt.type = 'lowpass';
+      filt.frequency.value = 980;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.24, now + 0.03);
+      g.gain.setValueAtTime(0.2, now + 0.36);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+      h1.connect(filt);
+      h2.connect(filt);
+      filt.connect(g);
+      g.connect(dest);
+      h1.start(now);
+      h2.start(now);
+      h1.stop(now + 0.54);
+      h2.stop(now + 0.54);
+      return;
+    }
+
+    // Lignes T9 & T14 uniquement : véritable échantillon audio de gong tramway découpé !
+    const buf = this.realTramGongBuffer ?? this.gongSampleBuffer;
+    if (buf) {
       const src = this.ctx.createBufferSource();
-      src.buffer = this.gongSampleBuffer;
-      src.playbackRate.value = 0.994 + Math.random() * 0.012;
+      src.buffer = buf;
+      src.playbackRate.value = 0.992 + Math.random() * 0.016;
 
       const bodyFilter = this.ctx.createBiquadFilter();
       bodyFilter.type = 'lowpass';
-      bodyFilter.frequency.value = 5400;
+      bodyFilter.frequency.value = this.realTramGongBuffer ? 7200 : 5400;
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.68, now);
+      gain.gain.setValueAtTime(this.realTramGongBuffer ? 0.92 : 0.68, now);
 
       src.connect(bodyFilter);
       bodyFilter.connect(gain);
@@ -3141,8 +3253,17 @@ class TramAudioEngine {
     volumeScale = 1.0,
     source?: SpeechSourceSpec
   ) {
-    const trimmed = text.trim();
+    let trimmed = text.trim();
     if (!trimmed) return;
+    if (this.m7Mode) {
+      trimmed = trimmed
+        .replace(/\b(direction|vers)\s+La Courneuve\s*[–-]\s*8\s*Mai\s*1945\b/gi, '$1 La Courneuve')
+        .replace(/\b(direction|vers)\s+Villejuif\s*[–-]\s*Louis\s*Aragon\b/gi, '$1 Villejuif')
+        .replace(/\b(direction|vers)\s+Mairie\s+d['’]Ivry\b/gi, '$1 Ivry')
+        .replace(/\bTerminus\s+La Courneuve\s*[–-]\s*8\s*Mai\s*1945\b/gi, 'Terminus La Courneuve')
+        .replace(/\bTerminus\s+Villejuif\s*[–-]\s*Louis\s*Aragon\b/gi, 'Terminus Villejuif')
+        .replace(/\bTerminus\s+Mairie\s+d['’]Ivry\b/gi, 'Terminus Ivry');
+    }
     if (this.muted || !this.voiceEnabled || this.voiceVolume <= 0) return;
 
     if (source) {
@@ -3456,95 +3577,130 @@ class TramAudioEngine {
     oscSub.stop(now + d(buzzDur + 0.02));
     lfo.stop(now + d(buzzDur + 0.02));
 
-    // 2) Fermeture pneumatique puissante (amorce dès 1,92 s)
+    // 2) Fermeture pneumatique LOURDE & réaliste (calibrée sur le volume du ronfleur — fini l'effet « tout doux » !)
     const closeStart = now + d(1.92);
     if (this.noiseBuf) {
+      // Purge valve d'air comprimé franche
       const air = this.ctx.createBufferSource();
       air.buffer = this.noiseBuf;
       const af = this.ctx.createBiquadFilter();
       af.type = 'bandpass';
-      af.frequency.setValueAtTime(2200, closeStart);
-      af.frequency.exponentialRampToValueAtTime(980, closeStart + d(0.36));
-      af.Q.value = 1.4;
+      af.frequency.setValueAtTime(2450, closeStart);
+      af.frequency.exponentialRampToValueAtTime(920, closeStart + d(0.42));
+      af.Q.value = 1.25;
       const ag = this.ctx.createGain();
       ag.gain.setValueAtTime(0.001, closeStart);
-      ag.gain.linearRampToValueAtTime(0.18, closeStart + d(0.04));
-      ag.gain.exponentialRampToValueAtTime(0.001, closeStart + d(0.42));
+      ag.gain.linearRampToValueAtTime(0.44, closeStart + d(0.03));
+      ag.gain.exponentialRampToValueAtTime(0.001, closeStart + d(0.48));
       air.connect(af);
       af.connect(ag);
       ag.connect(dest);
       air.start(closeStart);
-      air.stop(closeStart + d(0.44));
+      air.stop(closeStart + d(0.5));
 
-      const slide = this.ctx.createBufferSource();
-      slide.buffer = this.noiseBuf;
-      const sf = this.ctx.createBiquadFilter();
-      sf.type = 'bandpass';
-      sf.frequency.setValueAtTime(480, closeStart + d(0.1));
-      sf.frequency.linearRampToValueAtTime(790, closeStart + d(0.75));
-      sf.frequency.linearRampToValueAtTime(360, closeStart + d(1.38));
-      sf.Q.value = 1.9;
-      const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.001, closeStart + d(0.1));
-      sg.gain.linearRampToValueAtTime(0.12, closeStart + d(0.28));
-      sg.gain.exponentialRampToValueAtTime(0.001, closeStart + d(1.42));
-      slide.connect(sf);
-      sf.connect(sg);
-      sg.connect(dest);
-      slide.start(closeStart + d(0.1));
-      slide.stop(closeStart + d(1.45));
+      // Roulement mécanique lourd des rails bas (grave/médium vibrant)
+      const slideLow = this.ctx.createBufferSource();
+      slideLow.buffer = this.noiseBuf;
+      const sfL = this.ctx.createBiquadFilter();
+      sfL.type = 'bandpass';
+      sfL.frequency.setValueAtTime(240, closeStart + d(0.08));
+      sfL.frequency.linearRampToValueAtTime(380, closeStart + d(0.72));
+      sfL.frequency.linearRampToValueAtTime(190, closeStart + d(1.38));
+      sfL.Q.value = 1.4;
+      const sgL = this.ctx.createGain();
+      sgL.gain.setValueAtTime(0.001, closeStart + d(0.08));
+      sgL.gain.linearRampToValueAtTime(0.38, closeStart + d(0.22));
+      sgL.gain.setValueAtTime(0.34, closeStart + d(1.15));
+      sgL.gain.exponentialRampToValueAtTime(0.001, closeStart + d(1.42));
+      slideLow.connect(sfL);
+      sfL.connect(sgL);
+      sgL.connect(dest);
+      slideLow.start(closeStart + d(0.08));
+      slideLow.stop(closeStart + d(1.45));
+
+      // Cliquetis galets métal dans le rail supérieur louvoyant
+      const slideHi = this.ctx.createBufferSource();
+      slideHi.buffer = this.noiseBuf;
+      const sfH = this.ctx.createBiquadFilter();
+      sfH.type = 'bandpass';
+      sfH.frequency.setValueAtTime(880, closeStart + d(0.08));
+      sfH.frequency.linearRampToValueAtTime(1420, closeStart + d(0.7));
+      sfH.frequency.linearRampToValueAtTime(720, closeStart + d(1.38));
+      sfH.Q.value = 2.0;
+      const sgH = this.ctx.createGain();
+      sgH.gain.setValueAtTime(0.001, closeStart + d(0.08));
+      sgH.gain.linearRampToValueAtTime(0.28, closeStart + d(0.24));
+      sgH.gain.exponentialRampToValueAtTime(0.001, closeStart + d(1.4));
+      slideHi.connect(sfH);
+      sfH.connect(sgH);
+      sgH.connect(dest);
+      slideHi.start(closeStart + d(0.08));
+      slideHi.stop(closeStart + d(1.44));
     }
 
-    // 3) Claquement franc des joints caoutchouc & verrouillage métallique MF 77
-    const slamAt = closeStart + d(1.42);
+    // 3) CLAC-BOUM franc des vantaux MF 77 (impact caoutchouc + caisse qui résonne + double verrou acier)
+    const slamAt = closeStart + d(1.36);
     const slam = this.ctx.createOscillator();
     const slamG = this.ctx.createGain();
-    slam.type = 'sine';
-    slam.frequency.setValueAtTime(98, slamAt);
-    slam.frequency.exponentialRampToValueAtTime(28, slamAt + d(0.18));
-    slamG.gain.setValueAtTime(0.32, slamAt);
-    slamG.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.22));
+    slam.type = 'triangle';
+    slam.frequency.setValueAtTime(124, slamAt);
+    slam.frequency.exponentialRampToValueAtTime(30, slamAt + d(0.22));
+    slamG.gain.setValueAtTime(0.66, slamAt);
+    slamG.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.26));
     slam.connect(slamG);
     slamG.connect(dest);
     slam.start(slamAt);
-    slam.stop(slamAt + d(0.24));
+    slam.stop(slamAt + d(0.28));
+
+    // Onde sub-grave de la tôle des portes louvoyantes-coulissantes
+    const subSlam = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    subSlam.type = 'sine';
+    subSlam.frequency.setValueAtTime(64, slamAt);
+    subSlam.frequency.exponentialRampToValueAtTime(24, slamAt + d(0.28));
+    subG.gain.setValueAtTime(0.55, slamAt);
+    subG.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.32));
+    subSlam.connect(subG);
+    subG.connect(dest);
+    subSlam.start(slamAt);
+    subSlam.stop(slamAt + d(0.34));
 
     if (this.noiseBuf) {
       const rub = this.ctx.createBufferSource();
       rub.buffer = this.noiseBuf;
       const rf = this.ctx.createBiquadFilter();
       rf.type = 'lowpass';
-      rf.frequency.value = 540;
+      rf.frequency.value = 820;
       const rg = this.ctx.createGain();
-      rg.gain.setValueAtTime(0.19, slamAt);
-      rg.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.11));
+      rg.gain.setValueAtTime(0.46, slamAt);
+      rg.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.14));
       rub.connect(rf);
       rf.connect(rg);
       rg.connect(dest);
       rub.start(slamAt);
-      rub.stop(slamAt + d(0.13));
+      rub.stop(slamAt + d(0.16));
     }
 
     for (const [off, f, a] of [
-      [0.035, 1320, 0.11],
-      [0.105, 920, 0.12],
+      [0.015, 1480, 0.28],
+      [0.085, 960, 0.32],
     ] as const) {
       const lock = this.ctx.createOscillator();
       const lf = this.ctx.createBiquadFilter();
       const lg = this.ctx.createGain();
       lock.type = 'square';
       lock.frequency.setValueAtTime(f, slamAt + d(off));
-      lock.frequency.exponentialRampToValueAtTime(f * 0.45, slamAt + d(off + 0.035));
+      lock.frequency.exponentialRampToValueAtTime(f * 0.42, slamAt + d(off + 0.042));
       lf.type = 'bandpass';
       lf.frequency.value = f;
-      lf.Q.value = 2.6;
+      lf.Q.value = 2.1;
       lg.gain.setValueAtTime(a, slamAt + d(off));
-      lg.gain.exponentialRampToValueAtTime(0.001, slamAt + d(off + 0.045));
+      lg.gain.exponentialRampToValueAtTime(0.001, slamAt + d(off + 0.055));
       lock.connect(lf);
       lf.connect(lg);
       lg.connect(dest);
       lock.start(slamAt + d(off));
-      lock.stop(slamAt + d(off + 0.05));
+      lock.stop(slamAt + d(off + 0.06));
     }
   }
 

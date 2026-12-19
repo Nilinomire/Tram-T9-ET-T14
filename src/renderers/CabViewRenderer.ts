@@ -1465,7 +1465,7 @@ export class CabViewRenderer {
 
     const isT14Line = engine.lineId === 'T14';
     if (engine.lineId === 'M7') {
-      const inStation = engine.stations.some((st) => Math.abs(cam.camS - st.s) < 52);
+      const inStation = engine.stations.some((st) => cam.camS >= st.s - 82 && cam.camS <= st.s + 5);
       drawM7UndergroundBackdrop(ctx, width, height, cam.horizonY, inStation, tram.headlights);
 
       // Découpe STRICTEMENT ancrée sur des multiples monde de 6 m (aucun glissement ni scintillement)
@@ -1478,13 +1478,13 @@ export class CabViewRenderer {
         const sMid = s0 + step * 0.5;
         let stHit: StationSliceInfo | null = null;
         for (const st of engine.stations) {
-          if (Math.abs(sMid - st.s) < 48) {
+          if (sMid >= st.s - 78 && sMid <= st.s + 3) {
             stHit = {
               id: st.id,
               name: st.name,
               scenery: st.scenery,
-              startS: st.s - 48,
-              endS: st.s + 48,
+              startS: st.s - 78,
+              endS: st.s + 3,
               style:
                 st.scenery === 'M7_BOX_CONCRETE' || st.scenery === 'M7_TERMINUS_MODERN'
                   ? 'BOX'
@@ -1513,21 +1513,21 @@ export class CabViewRenderer {
       const endOfSvc = hourDec >= 1.2 && hourDec < 5.0;
       const destSouthLabel =
         engine.direction === 'NORTHBOUND'
-          ? 'La Courneuve – 8 Mai'
+          ? 'La Courneuve'
           : engine.m7Branch === 'VILLEJUIF'
-            ? 'Villejuif – L. Aragon'
-            : "Mairie d'Ivry";
+            ? 'Villejuif'
+            : 'Ivry';
       const destNorthLabel =
         engine.direction === 'NORTHBOUND'
           ? engine.m7Branch === 'VILLEJUIF'
-            ? 'Villejuif – L. Aragon'
-            : "Mairie d'Ivry"
-          : 'La Courneuve – 8 Mai';
+            ? 'Villejuif'
+            : 'Ivry'
+          : 'La Courneuve';
 
       // Mobilier des DEUX quais : plaques RATP + correspondances, Sortie bleue, bancs,
-      // SIEL, passagers en attente ET miroirs de quai aux extrémités
+      // SIEL centré, horloge voûte, passagers, portail tunnel & miroirs/arrêts « T » pile au bout!
       for (const st of engine.stations) {
-        if (st.s < cam.camS - 75 || st.s > cam.camS + 215) continue;
+        if (st.s < cam.camS - 85 || st.s - 78 > cam.camS + 215) continue;
         const interrupted =
           engine.m7InterruptedBranch === 'TRUNK' ||
           (engine.m7InterruptedBranch !== 'NONE' && st.m7Branch === engine.m7InterruptedBranch);
@@ -1661,10 +1661,10 @@ export class CabViewRenderer {
           height,
           nextSt?.name ?? 'Terminus',
           engine.direction === 'NORTHBOUND'
-            ? 'La Courneuve – 8 Mai 1945'
+            ? 'La Courneuve'
             : engine.m7Branch === 'VILLEJUIF'
-              ? 'Villejuif – Louis Aragon'
-              : "Mairie d'Ivry"
+              ? 'Villejuif'
+              : 'Ivry'
         );
       }
 
@@ -1736,7 +1736,7 @@ export class CabViewRenderer {
         ctx.font = '800 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(
-          `M7 · MF 77 · 750 V CC · ${engine.m7PaEnabled ? 'PA ACTIF' : 'CM'} · ${engine.direction === 'NORTHBOUND' ? 'LA COURNEUVE – 8 MAI 1945' : engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF – LOUIS ARAGON' : "MAIRIE D'IVRY"} · ${engine.m7Bifurcation && Math.abs(tram.s - bifS) < 420 ? 'BIFURCATION ' + (engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY') : 'PK ' + (Math.max(0, tram.s) / 1000).toFixed(2)}`,
+          `M7 · MF 77 · 750 V CC · ${engine.m7PaEnabled ? 'PA ACTIF' : 'CM'} · ${engine.direction === 'NORTHBOUND' ? 'LA COURNEUVE' : engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY'} · ${engine.m7Bifurcation && Math.abs(tram.s - bifS) < 420 ? 'BIFURCATION ' + (engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY') : 'PK ' + (Math.max(0, tram.s) / 1000).toFixed(2)}`,
           width * 0.5,
           17
         );
