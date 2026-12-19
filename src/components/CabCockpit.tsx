@@ -42,6 +42,8 @@ import {
   ActiveWeather,
   Direction,
   LineId,
+  M7BranchMode,
+  M7DepotId,
   PlayerRole,
   RealismLevel,
   SimulationSnapshot,
@@ -66,6 +68,8 @@ interface CabCockpitProps {
   realismLevel: RealismLevel;
   initialRole?: PlayerRole;
   fastClockEnabled?: boolean;
+  initialM7BranchMode?: M7BranchMode;
+  initialM7StartDepot?: M7DepotId | null;
   onExitToBriefing: () => void;
 }
 
@@ -88,6 +92,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   realismLevel,
   initialRole = 'DRIVER',
   fastClockEnabled = false,
+  initialM7BranchMode = 'AUTO',
+  initialM7StartDepot = null,
   onExitToBriefing,
 }) => {
   const engineRef = useRef<TramSimulationEngine | null>(null);
@@ -99,7 +105,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       startStationIdx,
       initialStartMinuteOfDay,
       realismLevel,
-      { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
+      {
+        sandboxEnabled: true,
+        initialRole,
+        lineId: initialLineId,
+        fastClockEnabled,
+        m7BranchMode: initialM7BranchMode,
+        m7StartDepot: initialM7StartDepot,
+      }
     );
     engineRef.current = eng;
   }
@@ -132,6 +145,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   mirrorSideOverrideRef.current = mirrorSideOverride;
   const [showSandboxModal, setShowSandboxModal] = useState(false);
   const [showPccModal, setShowPccModal] = useState(false);
+  const [showEpeModal, setShowEpeModal] = useState(false);
   const [saeivFocusSeq, setSaeivFocusSeq] = useState(0);
   const targetFpsRef = useRef<TargetFpsOption>(getSavedTargetFps());
   const prevEmergencyRef = useRef(snapshot.tram.isEmergencyBrake);
@@ -2266,7 +2280,149 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.pccTramExtraAction(tramId, action);
             setSnapshot(engine.getSnapshot());
           }}
+          onSetM7BranchMode={(mode) => {
+            engine.setM7BranchMode(mode);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onSetM7InterruptedBranch={(target) => {
+            engine.setM7InterruptedBranch(target);
+            setSnapshot(engine.getSnapshot());
+          }}
+          onSendM7ToDepot={(depot) => {
+            engine.sendM7ToDepot(depot);
+            setSnapshot(engine.getSnapshot());
+          }}
         />
+      )}
+
+      {/* Bandeau Pupitre compact MF 77 (Ligne 7 uniquement) */}
+      {snapshot.lineId === 'M7' && snapshot.tram.controlMode === 'DRIVING' && (
+        <div className="pointer-events-auto fixed top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-[#F3A4BA]/40 bg-[#0B1117]/90 px-2.5 py-1.5 text-[11px] text-slate-100 shadow-lg backdrop-blur-sm">
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#F3A4BA] text-[11px] font-black text-slate-950">
+            7
+          </span>
+          <span className="font-mono-tabular font-bold text-[#FBCFE8]">
+            {snapshot.direction === 'NORTHBOUND'
+              ? 'LCN'
+              : snapshot.m7Branch === 'VILLEJUIF'
+                ? 'VJF'
+                : 'IVR'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              engine.setM7PaEnabled(!engine.m7PaEnabled);
+              setSnapshot(engine.getSnapshot());
+            }}
+            className={`rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-bold transition ${
+              snapshot.tram.paEnabled
+                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                : 'border-slate-600 bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            {snapshot.tram.paEnabled ? 'PA ACTIF' : 'PA OFF (CM)'}
+          </button>
+          <span
+            className={`font-mono-tabular rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+              snapshot.tram.compressorActive
+                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                : 'border-slate-700 bg-slate-900 text-sky-200'
+            }`}
+          >
+            Air {(snapshot.tram.airPressureBar ?? 7.5).toFixed(2)} b
+            {snapshot.tram.compressorActive ? ' · COMP' : ''}
+          </span>
+          {snapshot.tram.m7RegenActive && (
+            <span className="rounded-md border border-teal-400 bg-teal-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-teal-200">
+              RÉCUP
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowEpeModal(true)}
+            className="rounded-md border border-[#F3A4BA]/50 bg-[#F3A4BA]/15 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-[#FBCFE8] hover:bg-[#F3A4BA]/25"
+          >
+            EPE ({snapshot.epeSummary?.totalEvents ?? 0})
+          </button>
+        </div>
+      )}
+
+      {/* Modale Enregistreur d'exploitation (EPE) MF 77 */}
+      {showEpeModal && snapshot.lineId === 'M7' && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={() => setShowEpeModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-[#F3A4BA]/40 bg-[#0F172A] p-5 text-slate-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F3A4BA] text-xs font-black text-slate-950">
+                  7
+                </span>
+                <h2 className="font-display text-base font-bold text-white">
+                  Enregistreur d’exploitation (EPE) · MF 77
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEpeModal(false)}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                Fermer
+              </button>
+            </div>
+            {snapshot.epeSummary && (
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
+                  <div className="text-[10px] text-slate-400">Distance sous PA</div>
+                  <div className="font-mono-tabular text-sm font-bold text-emerald-300">
+                    {snapshot.epeSummary.paDistancePct}%
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
+                  <div className="text-[10px] text-slate-400">Frein récup / pneu</div>
+                  <div className="font-mono-tabular text-sm font-bold text-teal-300">
+                    {snapshot.epeSummary.regenBrakingSec}s / {snapshot.epeSummary.pneuBrakingSec}s
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
+                  <div className="text-[10px] text-slate-400">Pression air (min/max)</div>
+                  <div className="font-mono-tabular text-sm font-bold text-sky-300">
+                    {snapshot.epeSummary.minAirPressureBar.toFixed(1)}–{snapshot.epeSummary.maxAirPressureBar.toFixed(1)} b
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
+                  <div className="text-[10px] text-slate-400">Bifurcations / Ateliers</div>
+                  <div className="font-mono-tabular text-sm font-bold text-[#F3A4BA]">
+                    {snapshot.epeSummary.bifurcationPassages} / {snapshot.epeSummary.depotMoves}
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="mt-3 max-h-[300px] space-y-1 overflow-y-auto pr-1">
+              {(snapshot.epeLog ?? []).slice().reverse().map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0B1117] px-2.5 py-1.5 font-mono-tabular text-[11px]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="text-slate-500">{ev.clockLabel}</span>
+                    <span className="rounded bg-[#F3A4BA]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#FBCFE8]">
+                      {ev.type}
+                    </span>
+                    <span className="truncate font-sans text-slate-200">{ev.detail}</span>
+                  </div>
+                  <span className="shrink-0 text-slate-400">
+                    {ev.speedKmh.toFixed(0)} km/h · {ev.airPressureBar.toFixed(2)} b
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Pause / End of Line Summary Modal */}

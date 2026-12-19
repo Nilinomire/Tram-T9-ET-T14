@@ -13,6 +13,12 @@ import {
   getOppositeTrackCenterOffsetForLine,
 } from './lineRegistry';
 import {
+  M7_BIFURCATION_WORLD_S,
+  M7_CHOISY_DEPOT_WORLD_S,
+  M7_PHYSICS,
+  getM7BranchDestinationName,
+} from './m7LineData';
+import {
   PROVISIONAL_CROSSOVER_STATION_IDS,
   ROUNDABOUT_CENTER_X,
   ROUNDABOUT_JOIN_ALPHA,
@@ -52,6 +58,14 @@ import {
   InteractActionInfo,
   IntersectionState,
   LineId,
+  EpeEventType,
+  EpeLogEntry,
+  EpeSummary,
+  M7BifurcationState,
+  M7Branch,
+  M7BranchMode,
+  M7DepotId,
+  Mf77AudioVariant,
   OppositeTram,
   OrlyDepotSignal,
   ParallelVehicle,
@@ -161,7 +175,133 @@ export class TramSimulationEngine {
   }
 
   public getMaxPassengers(): number {
+    if (this.lineId === 'M7') return 574;
     return this.lineId === 'T14' ? 240 : 300;
+  }
+
+  // État dédié Ligne 7 (MF 77, bifurcation Maison Blanche, ateliers & EPE)
+  public m7Branch: M7Branch = 'VILLEJUIF';
+  public m7BranchMode: M7BranchMode = 'AUTO';
+  public m7ActiveDepot: M7DepotId | null = null;
+  public m7InterruptedBranch: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY' = 'NONE';
+  public m7PaEnabled = false;
+  public m7AirPressureBar = M7_PHYSICS.nominalAirBar;
+  public m7CompressorActive = false;
+  public m7VentilationLevel = 0.58;
+  public m7AudioVariant: Mf77AudioVariant = 'CLASSIC_300HZ';
+  public m7Bifurcation: M7BifurcationState | null = null;
+  public m7DepotStatusLabel: string | null = null;
+  public epeLog: EpeLogEntry[] = [];
+  private epeNextId = 1;
+  private epeRegenSec = 0;
+  private epePneuSec = 0;
+  private epePaDistM = 0;
+  private epeTotalDistM = 0;
+  private epeMinAirBar = 7.5;
+  private epeMaxAirBar = 7.5;
+  private epeBifurcPassages = 0;
+  private epeDepotMoves = 0;
+  private epeCompressorCycles = 0;
+  private m7BifurcCounted = false;
+  private m7LastBrakeMode: TramState['brakeMode'] = 'NONE';
+  private m7RotationCount = 0;
+
+  public setM7BranchMode(mode: M7BranchMode) {
+    this.m7BranchMode = mode;
+    if (mode !== 'AUTO') {
+      this.m7Branch = mode;
+      if (this.m7Bifurcation) {
+        this.m7Bifurcation.activeBranchSouth = mode;
+        this.m7Bifurcation.autoAlternate = false;
+      }
+      this.logEpeEvent('BIFURCATION', `Branche sud forcée : ${getM7BranchDestinationName(mode)}`);
+    } else if (this.m7Bifurcation) {
+      this.m7Bifurcation.autoAlternate = true;
+      this.logEpeEvent('BIFURCATION', 'Alternance automatique PCC réactivée à Maison Blanche');
+    }
+  }
+
+  public setM7PaEnabled(enabled: boolean) {
+    if (this.lineId !== 'M7') return;
+    if (this.m7PaEnabled === enabled) return;
+    this.m7PaEnabled = enabled;
+    this.tram.paEnabled = enabled;
+    this.logEpeEvent(
+      enabled ? 'PA_ON' : 'PA_OFF',
+      enabled
+        ? 'Pilotage automatique (PA) activé'
+        : 'Conduite manuelle (CM) reprise par le conducteur'
+    );
+  }
+
+  public setM7InterruptedBranch(target: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY') {
+    this.m7InterruptedBranch = target;
+    const msg =
+      target === 'NONE'
+        ? 'Reprise normale sur toute la ligne 7'
+        : target === 'TRUNK'
+          ? 'Interruption localisée sur le tronc commun'
+          : target === 'VILLEJUIF'
+            ? 'Interruption localisée branche Villejuif – Louis Aragon'
+            : "Interruption localisée branche Mairie d'Ivry";
+    this.logEpeEvent('INCIDENT', msg);
+    this.pccMessage = {
+      id: Date.now(),
+      text: `PCC M7 : ${msg}`,
+      expiresAt: performance.now() + 6500,
+    };
+  }
+
+  public sendM7ToDepot(depot: M7DepotId) {
+    if (this.lineId !== 'M7') return;
+    this.m7ActiveDepot = depot;
+    this.tram.m7DepotTarget = depot;
+    this.m7DepotStatusLabel =
+      depot === 'CHOISY'
+        ? 'Garage demandé → Ateliers de Choisy'
+        : 'Garage demandé → Centre de dépannage La Courneuve';
+    this.epeDepotMoves += 1;
+    this.logEpeEvent('ATELIER_ENTREE', this.m7DepotStatusLabel);
+    this.pccMessage = {
+      id: Date.now(),
+      text: `PCC M7 : Itinéraire garage tracé vers ${depot === 'CHOISY' ? 'les Ateliers de Choisy' : 'La Courneuve'}.`,
+      expiresAt: performance.now() + 7000,
+    };
+  }
+
+  public logEpeEvent(type: EpeEventType, detail: string) {
+    const entry: EpeLogEntry = {
+      id: this.epeNextId++,
+      simTimeSec: this.telemetry?.simTimeSec ?? 0,
+      clockLabel: `${String(Math.floor(this.getCurrentHourDecimal()) % 24).padStart(2, '0')}:${String(Math.floor((this.getCurrentHourDecimal() % 1) * 60)).padStart(2, '0')}`,
+      type,
+      speedKmh: Math.round((this.tram?.speedKmh ?? 0) * 10) / 10,
+      airPressureBar: Math.round(this.m7AirPressureBar * 100) / 100,
+      paEnabled: this.m7PaEnabled,
+      branch: this.m7Branch,
+      detail,
+    };
+    this.epeLog.push(entry);
+    if (this.epeLog.length > 160) {
+      this.epeLog.splice(0, this.epeLog.length - 160);
+    }
+  }
+
+  public getEpeSummary(): EpeSummary {
+    return {
+      totalEvents: this.epeLog.length,
+      paDistancePct:
+        this.epeTotalDistM > 1
+          ? Math.round((this.epePaDistM / this.epeTotalDistM) * 100)
+          : 0,
+      regenBrakingSec: Math.round(this.epeRegenSec),
+      pneuBrakingSec: Math.round(this.epePneuSec),
+      minAirPressureBar: Math.round(this.epeMinAirBar * 100) / 100,
+      maxAirPressureBar: Math.round(this.epeMaxAirBar * 100) / 100,
+      bifurcationPassages: this.epeBifurcPassages,
+      depotMoves: this.epeDepotMoves,
+      compressorCycles: this.epeCompressorCycles,
+    };
   }
 
   public getOppTrackOffsetAt(worldS: number): number {
@@ -652,7 +792,54 @@ export class TramSimulationEngine {
     const effDirection: Direction = isMorningOrlySolo ? 'NORTHBOUND' : direction;
     const effStartStationIdx = isMorningOrlySolo ? 0 : startStationIdx;
     this.direction = effDirection;
-    const built = buildRouteForLine(lineId, effDirection, effStartStationIdx);
+    if (lineId === 'M7') {
+      if (this.m7BranchMode === 'AUTO') {
+        this.m7Branch = this.m7RotationCount % 2 === 0 ? 'VILLEJUIF' : 'IVRY';
+        this.m7RotationCount += 1;
+      } else {
+        this.m7Branch = this.m7BranchMode;
+      }
+      this.m7AudioVariant = Math.random() < 0.62 ? 'CLASSIC_300HZ' : 'MICROPROCESSOR_HIGH';
+      this.m7AirPressureBar = M7_PHYSICS.nominalAirBar;
+      this.m7CompressorActive = false;
+      this.m7PaEnabled = false;
+      this.m7BifurcCounted = false;
+      this.epeLog = [];
+      this.epeNextId = 1;
+      this.epeRegenSec = 0;
+      this.epePneuSec = 0;
+      this.epePaDistM = 0;
+      this.epeTotalDistM = 0;
+      this.epeMinAirBar = 7.5;
+      this.epeMaxAirBar = 7.5;
+      this.epeBifurcPassages = 0;
+      this.epeDepotMoves = this.m7ActiveDepot ? 1 : 0;
+      this.epeCompressorCycles = 0;
+    } else {
+      audioEngine.setM7Acoustics({ enabled: false });
+    }
+    const built = buildRouteForLine(lineId, effDirection, effStartStationIdx, this.m7Branch);
+    if (lineId === 'M7') {
+      const bifS =
+        effDirection === 'SOUTHBOUND'
+          ? M7_BIFURCATION_WORLD_S
+          : built.routeLengthM - M7_BIFURCATION_WORLD_S;
+      this.m7Bifurcation = {
+        stationId: 'm7-maison-blanche',
+        bifurcationS: bifS,
+        activeBranchSouth: this.m7Branch,
+        lockedByTramId: null,
+        villejuifAspect: this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'RED',
+        ivryAspect: this.m7Branch === 'IVRY' ? 'GREEN' : 'RED',
+        trunkMergeAspect: 'GREEN',
+        lastPassedBranch: null,
+        autoAlternate: this.m7BranchMode === 'AUTO',
+      };
+    } else {
+      this.m7Bifurcation = null;
+      this.m7ActiveDepot = null;
+      this.m7DepotStatusLabel = null;
+    }
     this.stations = built.stations;
     this.stationById = new Map(this.stations.map((s) => [s.id, s]));
     this.intersections = built.intersections;
@@ -681,7 +868,42 @@ export class TramSimulationEngine {
       this.walk.s = -492;
       this.walk.x = this.tram.lateralX;
     }
-    this.weather = this.createInitialWeather(weatherMode);
+    if (lineId === 'M7') {
+      this.tram.paEnabled = this.m7PaEnabled;
+      this.tram.airPressureBar = this.m7AirPressureBar;
+      this.tram.compressorActive = false;
+      this.tram.ventilationLevel = this.m7VentilationLevel;
+      this.tram.m7AudioVariant = this.m7AudioVariant;
+      this.tram.m7Branch = this.m7Branch;
+      this.tram.m7DepotTarget = this.m7ActiveDepot;
+      this.tram.m7InTunnel = false;
+      if (this.m7ActiveDepot === 'LA_COURNEUVE') {
+        this.tram.s = -160;
+        this.tram.terminusPhase = 'FROM_DEPOT';
+        this.tram.doorState = 'CLOSED';
+        this.tram.doorsLocked = true;
+        this.m7DepotStatusLabel = 'Sortie Centre de dépannage La Courneuve';
+        this.logEpeEvent('ATELIER_SORTIE', this.m7DepotStatusLabel);
+      } else if (this.m7ActiveDepot === 'CHOISY') {
+        const startWorldS = M7_CHOISY_DEPOT_WORLD_S + 85;
+        this.tram.s =
+          effDirection === 'SOUTHBOUND'
+            ? startWorldS - 180
+            : built.routeLengthM - startWorldS;
+        this.tram.terminusPhase = 'FROM_DEPOT';
+        this.tram.doorState = 'CLOSED';
+        this.tram.doorsLocked = true;
+        this.m7DepotStatusLabel = 'Sortie Ateliers de Choisy (MF 77)';
+        this.logEpeEvent('ATELIER_SORTIE', this.m7DepotStatusLabel);
+      } else {
+        this.m7DepotStatusLabel = null;
+        this.logEpeEvent(
+          'DEPART',
+          `Prise de service MF 77 (${this.m7AudioVariant === 'CLASSIC_300HZ' ? '300 Hz' : 'microprocesseur'}) · branche ${getM7BranchDestinationName(this.m7Branch)}`
+        );
+      }
+    }
+    this.weather = this.createInitialWeather(lineId === 'M7' ? 'DRY' : weatherMode);
     this.targetWeather = this.weather.active;
     this.dynamicWeatherIdx = 0;
 
@@ -984,10 +1206,18 @@ export class TramSimulationEngine {
       initialRole?: PlayerRole;
       lineId?: LineId;
       fastClockEnabled?: boolean;
+      m7BranchMode?: M7BranchMode;
+      m7StartDepot?: M7DepotId | null;
     }
   ) {
     const chosenLine = opts?.lineId ?? this.lineId;
     this.lineId = chosenLine;
+    if (opts?.m7BranchMode) {
+      this.m7BranchMode = opts.m7BranchMode;
+    }
+    if (opts?.m7StartDepot !== undefined) {
+      this.m7ActiveDepot = opts.m7StartDepot;
+    }
     this.sandbox.enabled = opts?.sandboxEnabled ?? true;
     this.sandbox.unlimitedMode = true;
     this.sandbox.timeScale = 1;
@@ -8264,8 +8494,18 @@ export class TramSimulationEngine {
         this.tram.sandingActive = false;
       }
     }
-    const sandBonus = this.tram.sandingActive && this.tram.sandReservePct > 0 ? 0.075 : 0;
-    this.weather.effectiveMu = Math.min(0.30, this.weather.adhesionMu + sandBonus);
+    const isM7Line = this.lineId === 'M7';
+    if (isM7Line) {
+      // Ligne 100 % souterraine : adhérence constante sur rail sec en tunnel
+      this.weather.adhesionMu = 0.28;
+      this.weather.effectiveMu = 0.28;
+      this.weather.rainIntensity = 0;
+      this.weather.fogIntensity = 0;
+      this.weather.frostIntensity = 0;
+    } else {
+      const sandBonus = this.tram.sandingActive && this.tram.sandReservePct > 0 ? 0.075 : 0;
+      this.weather.effectiveMu = Math.min(0.30, this.weather.adhesionMu + sandBonus);
+    }
 
     // 5. Physics & Wheel-Rail Adhesion
     const totalMass = EMPTY_MASS_KG + this.tram.passengerCount * 70;
@@ -8276,6 +8516,34 @@ export class TramSimulationEngine {
 
     const v = this.tram.speedMs;
     const resistance = 1150 + 38 * v + 4.8 * v * v;
+
+    // Pilotage Automatique (PA) MF 77 activable/désactivable
+    if (
+      isM7Line &&
+      this.m7PaEnabled &&
+      this.tram.powered &&
+      this.tram.doorState === 'CLOSED' &&
+      this.tram.doorsLocked &&
+      !this.tram.isEmergencyBrake &&
+      this.tram.controlMode === 'DRIVING'
+    ) {
+      const nextSt = this.stations[this.nextStationIndex];
+      const distToStop = nextSt ? Math.max(0, nextSt.s - this.tram.s) : 9999;
+      const zoneLimitMs = (this.getSpeedLimitAtPos(this.tram.s) || 70) / 3.6;
+      const decelRef = M7_PHYSICS.avgDecelMs2 * 0.85;
+      const brakeTargetMs = Math.sqrt(Math.max(0, 2 * decelRef * Math.max(0, distToStop - 1.5)));
+      const targetMs = Math.min(zoneLimitMs * 0.96, brakeTargetMs);
+      const errMs = targetMs - v;
+      if (distToStop < 2.2 && v < 1.8) {
+        this.tram.throttleCommand = -0.65;
+      } else if (errMs > 1.2) {
+        this.tram.throttleCommand = Math.min(0.85, errMs * 0.45);
+      } else if (errMs < -0.5) {
+        this.tram.throttleCommand = Math.max(-0.92, errMs * 0.55);
+      } else {
+        this.tram.throttleCommand = 0;
+      }
+    }
 
     let cmd = this.tram.throttleCommand;
     const hlpActive = Boolean(this.accidentRecovery?.active && this.accidentRecovery.allowLowSpeedHlp);
@@ -8298,18 +8566,109 @@ export class TramSimulationEngine {
     let trackBrakesOn = false;
     let brakeMode: TramState['brakeMode'] = 'NONE';
     if (this.tram.isEmergencyBrake) {
-      targetForce = -MAX_EMERGENCY_BRAKE_N;
+      targetForce = isM7Line
+        ? -totalMass * M7_PHYSICS.emergencyDecelMs2
+        : -MAX_EMERGENCY_BRAKE_N;
       trackBrakesOn = v > 0.35;
       brakeMode = 'EMERGENCY_TRACK';
     } else if (cmd > 0) {
-      const powerFactor = v > 12 ? Math.min(1, 12 / v) : 1;
-      targetForce = cmd * MAX_TRACTION_N * (0.50 + 0.50 * powerFactor);
+      if (isM7Line) {
+        const powerFactor = v > 15 ? Math.min(1, 15 / v) : 1;
+        targetForce = cmd * totalMass * M7_PHYSICS.avgAccelMs2 * (0.65 + 0.35 * powerFactor);
+      } else {
+        const powerFactor = v > 12 ? Math.min(1, 12 / v) : 1;
+        targetForce = cmd * MAX_TRACTION_N * (0.50 + 0.50 * powerFactor);
+      }
     } else if (cmd < -0.02) {
-      targetForce = cmd * MAX_SERVICE_BRAKE_N;
-      if (canElectrical && speedKmhCur > 7.0) {
+      targetForce = isM7Line
+        ? cmd * totalMass * M7_PHYSICS.avgDecelMs2
+        : cmd * MAX_SERVICE_BRAKE_N;
+      // MF 77 : freinage électrique à récupération jusqu'à ~3,5 km/h puis relais électro-pneumatique
+      const regenCutoff = isM7Line ? M7_PHYSICS.regenMinKmh : 7.0;
+      if (canElectrical && speedKmhCur > regenCutoff) {
         brakeMode = 'REGEN';
       } else {
         brakeMode = 'DISC';
+      }
+    }
+
+    // Circuit pneumatique MF 77 (7,5 bars nominal, compresseur actif sous 6,9 bars)
+    if (isM7Line) {
+      if (brakeMode === 'DISC' && v > 0.05) {
+        this.m7AirPressureBar = Math.max(M7_PHYSICS.minAirBar, this.m7AirPressureBar - dt * 0.14);
+        this.epePneuSec += dt;
+      } else if (brakeMode === 'REGEN' && v > 0.05) {
+        this.epeRegenSec += dt;
+      }
+      if (this.m7AirPressureBar <= 6.9 && !this.m7CompressorActive) {
+        this.m7CompressorActive = true;
+        this.epeCompressorCycles += 1;
+        this.logEpeEvent('COMPRESSEUR', 'Compresseur 7,5 bars enclenché');
+      }
+      if (this.m7CompressorActive) {
+        this.m7AirPressureBar = Math.min(7.9, this.m7AirPressureBar + dt * 0.22);
+        if (this.m7AirPressureBar >= 7.88) {
+          this.m7CompressorActive = false;
+        }
+      }
+      if (this.m7LastBrakeMode === 'DISC' && brakeMode === 'NONE' && this.tram.powered) {
+        audioEngine.playM7AirBrakeRelease();
+      }
+      if (this.m7LastBrakeMode !== brakeMode && (brakeMode === 'REGEN' || brakeMode === 'DISC')) {
+        this.logEpeEvent(
+          brakeMode === 'REGEN' ? 'FREIN_RECUP' : 'FREIN_PNEU',
+          brakeMode === 'REGEN'
+            ? 'Freinage électrique à récupération actif'
+            : 'Relais freinage électro-pneumatique (disques/sabots)'
+        );
+      }
+      this.m7LastBrakeMode = brakeMode;
+      this.epeMinAirBar = Math.min(this.epeMinAirBar, this.m7AirPressureBar);
+      this.epeMaxAirBar = Math.max(this.epeMaxAirBar, this.m7AirPressureBar);
+      this.tram.airPressureBar = this.m7AirPressureBar;
+      this.tram.compressorActive = this.m7CompressorActive;
+      this.tram.paEnabled = this.m7PaEnabled;
+      this.tram.m7RegenActive = brakeMode === 'REGEN' && v > 0.2;
+      this.tram.ventilationLevel = Math.min(1, 0.42 + (v / 20) * 0.48 + (this.tram.passengerCount / 574) * 0.2);
+
+      // Détection tunnel vs station & sync réverbération acoustique
+      const inStation = this.stations.some((st) => Math.abs(this.tram.s - st.s) < 52);
+      this.tram.m7InTunnel = !inStation;
+      audioEngine.setM7Acoustics({
+        enabled: true,
+        variant: this.m7AudioVariant,
+        inTunnel: !inStation,
+        compressorActive: this.m7CompressorActive,
+        ventilationLevel: this.tram.ventilationLevel,
+      });
+
+      // Verrou anti-conflit bifurcation Maison Blanche
+      if (this.m7Bifurcation) {
+        const distBif = Math.abs(this.tram.s - this.m7Bifurcation.bifurcationS);
+        if (distBif < 140) {
+          this.m7Bifurcation.lockedByTramId = 'PLAYER';
+          this.m7Bifurcation.villejuifAspect = this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'VIOLET';
+          this.m7Bifurcation.ivryAspect = this.m7Branch === 'IVRY' ? 'GREEN' : 'VIOLET';
+          if (!this.m7BifurcCounted && distBif < 25) {
+            this.m7BifurcCounted = true;
+            this.epeBifurcPassages += 1;
+            this.m7Bifurcation.lastPassedBranch = this.m7Branch;
+            this.logEpeEvent(
+              'BIFURCATION',
+              `Franchissement Maison Blanche → ${getM7BranchDestinationName(this.m7Branch)}`
+            );
+          }
+        } else if (this.m7Bifurcation.lockedByTramId === 'PLAYER') {
+          this.m7Bifurcation.lockedByTramId = null;
+          this.m7Bifurcation.villejuifAspect = this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'RED';
+          this.m7Bifurcation.ivryAspect = this.m7Branch === 'IVRY' ? 'GREEN' : 'RED';
+        }
+      }
+
+      // Distance PA / totale pour EPE
+      this.epeTotalDistM += v * dt;
+      if (this.m7PaEnabled) {
+        this.epePaDistM += v * dt;
       }
     }
 
@@ -21308,6 +21667,14 @@ export class TramSimulationEngine {
         }
         return this.cachedPccLogSnapshot;
       })(),
+      m7Branch: this.lineId === 'M7' ? this.m7Branch : undefined,
+      m7BranchMode: this.lineId === 'M7' ? this.m7BranchMode : undefined,
+      m7ActiveDepot: this.lineId === 'M7' ? this.m7ActiveDepot : undefined,
+      m7Bifurcation: this.lineId === 'M7' && this.m7Bifurcation ? { ...this.m7Bifurcation } : null,
+      m7InterruptedBranch: this.lineId === 'M7' ? this.m7InterruptedBranch : 'NONE',
+      m7DepotStatusLabel: this.lineId === 'M7' ? this.m7DepotStatusLabel : null,
+      epeLog: this.lineId === 'M7' ? this.epeLog.slice(-40) : undefined,
+      epeSummary: this.lineId === 'M7' ? this.getEpeSummary() : null,
       playerPaceMode: this.playerPaceMode,
       pendingPlayerPaceMode: this.pendingPlayerPaceMode,
       pendingPlayerPaceApplyAtSimSec: this.pendingPlayerPaceApplyAtSimSec,

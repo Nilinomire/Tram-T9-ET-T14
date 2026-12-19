@@ -3,7 +3,7 @@ import { BriefingScreen } from './components/BriefingScreen';
 import { CabCockpit } from './components/CabCockpit';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { audioEngine } from './sim/audioEngine';
-import { Direction, LineId, PlayerRole, RealismLevel, WeatherMode } from './sim/types';
+import { Direction, LineId, M7BranchMode, M7DepotId, PlayerRole, RealismLevel, WeatherMode } from './sim/types';
 
 export default function App() {
   const [inService, setInService] = useState(false);
@@ -15,6 +15,8 @@ export default function App() {
   const [realismLevel, setRealismLevel] = useState<RealismLevel>('REALISTIC');
   const [playerRole, setPlayerRole] = useState<PlayerRole>('DRIVER');
   const [fastClockEnabled, setFastClockEnabled] = useState(false);
+  const [m7BranchMode, setM7BranchMode] = useState<M7BranchMode>('AUTO');
+  const [m7StartDepot, setM7StartDepot] = useState<M7DepotId | null>(null);
 
   const handleStart = () => {
     audioEngine.init();
@@ -33,6 +35,8 @@ export default function App() {
           realismLevel={realismLevel}
           initialRole={playerRole}
           fastClockEnabled={fastClockEnabled}
+          initialM7BranchMode={m7BranchMode}
+          initialM7StartDepot={m7StartDepot}
           onExitToBriefing={() => setInService(false)}
         />
       ) : (
@@ -45,6 +49,8 @@ export default function App() {
           realismLevel={realismLevel}
           playerRole={playerRole}
           fastClockEnabled={fastClockEnabled}
+          m7BranchMode={m7BranchMode}
+          m7StartDepot={m7StartDepot}
           onChangeLine={setLineId}
           onChangeDirection={setDirection}
           onChangeWeather={setWeatherMode}
@@ -53,6 +59,8 @@ export default function App() {
           onChangeRealismLevel={setRealismLevel}
           onChangePlayerRole={setPlayerRole}
           onChangeFastClock={setFastClockEnabled}
+          onChangeM7BranchMode={setM7BranchMode}
+          onChangeM7StartDepot={setM7StartDepot}
           onStart={handleStart}
         />
       )}

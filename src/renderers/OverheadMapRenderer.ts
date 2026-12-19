@@ -57,7 +57,30 @@ export class OverheadMapRenderer {
       const x1 = trackXAt(s1);
       const y1 = yAt(s1);
 
-      if (engine.lineId === 'T14') {
+      if (engine.lineId === 'M7') {
+        // Tunnel souterrain sombre ligne 7
+        ctx.strokeStyle = '#090D12';
+        ctx.lineWidth = 28 * pixelsPerMeter;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 9.5 * pixelsPerMeter;
+        ctx.beginPath();
+        ctx.moveTo(x0 - 1.9 * pixelsPerMeter, y0);
+        ctx.lineTo(x1 - 1.9 * pixelsPerMeter, y1);
+        ctx.stroke();
+
+        // Liseré rose officiel ligne 7
+        ctx.strokeStyle = 'rgba(243, 164, 186, 0.32)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      } else if (engine.lineId === 'T14') {
         // Natural countryside grass
         ctx.strokeStyle = '#2D5A27';
         ctx.lineWidth = 32 * pixelsPerMeter;
@@ -782,7 +805,12 @@ export class OverheadMapRenderer {
         ctx.roundRect(-tramW * 0.5, -segPxLen * 0.5, tramW, segPxLen, 2);
         ctx.fill();
 
-        ctx.fillStyle = engine.lineId === 'T14' ? '#00A88F' : '#0055A4';
+        ctx.fillStyle =
+          engine.lineId === 'M7'
+            ? '#009E73'
+            : engine.lineId === 'T14'
+              ? '#00A88F'
+              : '#0055A4';
         ctx.fillRect(-tramW * 0.22, -segPxLen * 0.5, tramW * 0.44, segPxLen);
 
         if (m === 0) {
@@ -832,12 +860,42 @@ export class OverheadMapRenderer {
       }
     }
 
+    // Affichage schématique bifurcation Maison Blanche sur la carte aérienne M7
+    if (engine.lineId === 'M7' && engine.m7Bifurcation) {
+      const bifS = engine.m7Bifurcation.bifurcationS;
+      if (bifS >= sMin - 40 && bifS <= sMax + 40) {
+        const by = yAt(bifS);
+        const bx = trackXAt(bifS);
+        ctx.save();
+        ctx.strokeStyle = '#F3A4BA';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(bx, by + 20);
+        ctx.lineTo(bx - 34, by - 46);
+        ctx.moveTo(bx, by + 20);
+        ctx.lineTo(bx + 34, by - 46);
+        ctx.stroke();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('VJF', bx - 36, by - 52);
+        ctx.fillText('IVR', bx + 36, by - 52);
+        ctx.restore();
+      }
+    }
+
     // Mini Top-Left Legend Pill-Free Telemetry
     ctx.fillStyle = 'rgba(11, 17, 23, 0.78)';
-    ctx.fillRect(8, 8, 128, 22);
-    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(8, 8, engine.lineId === 'M7' ? 185 : 128, 22);
+    ctx.fillStyle = engine.lineId === 'M7' ? '#F3A4BA' : '#94A3B8';
     ctx.font = '600 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`TRACÉ AÉRIEN · PK ${(tram.s / 1000).toFixed(2)}`, 14, 22);
+    ctx.fillText(
+      engine.lineId === 'M7'
+        ? `M7 ${engine.m7Branch === 'VILLEJUIF' ? 'VJF' : 'IVR'} · PK ${(tram.s / 1000).toFixed(2)}`
+        : `TRACÉ AÉRIEN · PK ${(tram.s / 1000).toFixed(2)}`,
+      14,
+      22
+    );
   }
 }

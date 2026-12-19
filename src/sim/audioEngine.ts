@@ -90,6 +90,16 @@ class TramAudioEngine {
   private readonly maxActiveVoices = 16;
   private activeVoiceEnds: number[] = [];
 
+  // Acoustique souterraine Ligne 7 & matériel MF 77
+  private m7Mode = false;
+  private m7AudioVariant: 'CLASSIC_300HZ' | 'MICROPROCESSOR_HIGH' = 'CLASSIC_300HZ';
+  private m7InTunnel = true;
+  private m7CompressorActive = false;
+  private m7VentilationLevel = 0.55;
+  private tunnelConvolver: ConvolverNode | null = null;
+  private tunnelReverbGain: GainNode | null = null;
+  private compressorPulseTimer = 0;
+
   // Couches continues
   private inverterOsc1: OscillatorNode | null = null;
   private inverterOsc2: OscillatorNode | null = null;
@@ -226,6 +236,28 @@ class TramAudioEngine {
       extBus.connect(master);
       this.exteriorFilter = extFilter;
       this.exteriorBus = extBus;
+
+      // Réverbération souterraine synthétique (tunnel / voûte de station Ligne 7)
+      const convolver = ctx.createConvolver();
+      const irLen = Math.floor(ctx.sampleRate * 0.85);
+      const irBuf = ctx.createBuffer(2, irLen, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = irBuf.getChannelData(ch);
+        for (let i = 0; i < irLen; i++) {
+          const decay = Math.pow(1 - i / irLen, 2.7);
+          const early = i < ctx.sampleRate * 0.045 ? 1.4 : 0.75;
+          data[i] = (Math.random() * 2 - 1) * decay * early * 0.5;
+        }
+      }
+      convolver.buffer = irBuf;
+      const revGain = ctx.createGain();
+      revGain.gain.value = 0;
+      extBus.connect(convolver);
+      intBus.connect(convolver);
+      convolver.connect(revGain);
+      revGain.connect(master);
+      this.tunnelConvolver = convolver;
+      this.tunnelReverbGain = revGain;
 
       // Panoramique continu des couches de la rame active
       const intPan = ctx.createStereoPanner();
@@ -1266,18 +1298,28 @@ class TramAudioEngine {
         ? 1.05
         : 1.0;
     const intCutTarget = walkingOutside
-      ? doorsOpen && ext > 0.06
-        ? 1950
-        : 380
+      ? this.m7Mode
+        ? doorsOpen && ext > 0.06
+          ? 2200
+          : 260 // Fort étouffement par les parois de caisse MF 77 depuis le quai
+        : doorsOpen && ext > 0.06
+          ? 1950
+          : 380
       : insideSaloon
         ? 15500
         : 18000;
-    const extBusTarget = walkingOutside ? 1.0 : doorsOpen ? 0.65 : 0.24;
-    const extCutTarget = walkingOutside ? 18000 : doorsOpen ? 8600 : 1950;
-    setParam(this.interiorBus?.gain, intBusTarget, 0.05);
+    const m7IntOutsideGain = walkingOutside && this.m7Mode && !doorsOpen ? 0.11 : null;
+    const extBusTarget = walkingOutside ? 1.0 : doorsOpen ? 0.65 : this.m7Mode ? 0.34 : 0.24;
+    const extCutTarget = walkingOutside ? 18000 : doorsOpen ? 8600 : this.m7Mode ? 1450 : 1950;
+    setParam(this.interiorBus?.gain, m7IntOutsideGain ?? intBusTarget, 0.05);
     setParam(this.interiorFilter?.frequency, intCutTarget, 0.05);
     setParam(this.exteriorBus?.gain, extBusTarget, 0.05);
     setParam(this.exteriorFilter?.frequency, extCutTarget, 0.05);
+    setParam(
+      this.tunnelReverbGain?.gain,
+      this.m7Mode ? (this.m7InTunnel ? 0.34 : 0.21) : 0,
+      0.16
+    );
     setParam(this.intPanNode?.pan, walkingOutside ? clampedPan : 0, 0.04);
     setParam(this.extPanNode?.pan, walkingOutside ? clampedPan : 0, 0.04);
 
@@ -1309,23 +1351,37 @@ class TramAudioEngine {
       Math.max(Math.abs(throttle), Math.abs(tractionForceKn) / 210)
     );
 
-    // 1. Onduleur IGBT Citadis (bus intérieur)
-    const baseFreq =
-      142 +
-      speedRatio * 615 +
-      (speedKmh > 1 && speedKmh < 24 ? Math.sin(speedKmh * 0.42) * 22 : 0) +
-      powerRatio * 28;
+    // 1. Chaîne de traction : Onduleur IGBT Citadis (T9/T14) OU Hacheur MF 77 (300 Hz / série microprocesseur aiguë)
+    const baseFreq = this.m7Mode
+      ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
+        ? 580 + speedRatio * 1080 + powerRatio * 65
+        : 298 + speedRatio * 118 + (speedKmh > 1 && speedKmh < 18 ? Math.sin(speedKmh * 0.65) * 14 : 0) + powerRatio * 24
+      : 142 +
+        speedRatio * 615 +
+        (speedKmh > 1 && speedKmh < 24 ? Math.sin(speedKmh * 0.42) * 22 : 0) +
+        powerRatio * 28;
+    const harmMult = this.m7Mode
+      ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
+        ? 1.5
+        : 2.0
+      : 2.01;
     setParam(this.inverterOsc1?.frequency, baseFreq, 0.06);
-    setParam(this.inverterOsc2?.frequency, baseFreq * 2.01, 0.06);
-    const invPowerLoad = 0.022 + powerRatio * 0.075;
+    setParam(this.inverterOsc2?.frequency, baseFreq * harmMult, 0.06);
+    const invPowerLoad = this.m7Mode
+      ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
+        ? 0.026 + powerRatio * 0.072
+        : 0.032 + powerRatio * 0.085
+      : 0.022 + powerRatio * 0.075;
     const invVol =
       ext > 0.005 && powered && (speedKmh > 0.25 || powerRatio > 0.12)
         ? invPowerLoad * Math.min(1, speedKmh / 10 + 0.3) * ext
         : 0;
     setParam(this.inverterGain?.gain, invVol, 0.06);
 
-    // 2. Bourdonnement profond du moteur de traction Citadis (bus intérieur)
-    const motorFreq = 54 + speedRatio * 74 + powerRatio * 26;
+    // 2. Bourdonnement profond du moteur de traction (bus intérieur)
+    const motorFreq = this.m7Mode
+      ? 62 + speedRatio * 96 + powerRatio * 34
+      : 54 + speedRatio * 74 + powerRatio * 26;
     setParam(this.motorHumOsc?.frequency, powered ? motorFreq : 42, 0.07);
     setParam(this.motorHumSubOsc?.frequency, powered ? motorFreq * 0.72 : 34, 0.07);
     setParam(this.motorHumFilter?.frequency, 210 + powerRatio * 290 + speedRatio * 120, 0.08);
@@ -1337,9 +1393,26 @@ class TramAudioEngine {
         : 0;
     setParam(this.motorHumGain?.gain, motorGainTarget, 0.08);
 
-    // 3. Ventilation / convertisseur statique cabine (bus intérieur)
-    setParam(this.auxHumOsc?.frequency, powered ? 98 : 40, 0.2);
-    setParam(this.auxHumGain?.gain, ext > 0.005 && powered ? 0.016 * ext : 0, 0.18);
+    // 3. Ventilation forcée à vitesse variable & compresseur d'air 7,5 bars (MF 77)
+    const ventFreq = this.m7Mode
+      ? 110 + this.m7VentilationLevel * 65 + (this.m7CompressorActive ? 18 : 0)
+      : powered ? 98 : 40;
+    const ventGain = this.m7Mode
+      ? ext > 0.005 && powered
+        ? (0.018 + this.m7VentilationLevel * 0.026 + (this.m7CompressorActive ? 0.028 : 0)) * ext
+        : 0
+      : ext > 0.005 && powered ? 0.016 * ext : 0;
+    setParam(this.auxHumOsc?.frequency, ventFreq, 0.18);
+    setParam(this.auxHumGain?.gain, ventGain, 0.14);
+
+    if (this.m7Mode && this.m7CompressorActive && powered && !this.muted && this.ctx) {
+      this.compressorPulseTimer += 1;
+      if (this.compressorPulseTimer % 46 === 1) {
+        this.playM7CompressorPulse();
+      }
+    } else {
+      this.compressorPulseTimer = 0;
+    }
 
     // 4. Roulement acier sur rail (bus extérieur)
     const railVol =
@@ -3191,6 +3264,77 @@ class TramAudioEngine {
         startSpeech();
       }
       return;
+    }
+  }
+
+  public setM7Acoustics(opts: {
+    enabled: boolean;
+    variant?: 'CLASSIC_300HZ' | 'MICROPROCESSOR_HIGH';
+    inTunnel?: boolean;
+    compressorActive?: boolean;
+    ventilationLevel?: number;
+  }) {
+    this.m7Mode = opts.enabled;
+    if (opts.variant) this.m7AudioVariant = opts.variant;
+    if (typeof opts.inTunnel === 'boolean') this.m7InTunnel = opts.inTunnel;
+    if (typeof opts.compressorActive === 'boolean') this.m7CompressorActive = opts.compressorActive;
+    if (typeof opts.ventilationLevel === 'number') {
+      this.m7VentilationLevel = Math.max(0.15, Math.min(1, opts.ventilationLevel));
+    }
+    if (!opts.enabled && this.tunnelReverbGain && this.ctx) {
+      this.tunnelReverbGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12);
+    }
+  }
+
+  public playM7AirBrakeRelease() {
+    if (!this.ctx || !this.noiseBuf || !this.exteriorBus || this.muted || this.ambientVolume <= 0) {
+      return;
+    }
+    try {
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(2400, now);
+      filt.frequency.exponentialRampToValueAtTime(900, now + 0.45);
+      filt.Q.value = 1.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(this.exteriorBus);
+      src.start(now);
+      src.stop(now + 0.55);
+    } catch {
+      // ignore transient audio errors
+    }
+  }
+
+  private playM7CompressorPulse() {
+    if (!this.ctx || !this.exteriorBus) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(52, now);
+      osc.frequency.linearRampToValueAtTime(46, now + 0.36);
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 180;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.055, now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+      osc.connect(filt);
+      filt.connect(g);
+      g.connect(this.exteriorBus);
+      osc.start(now);
+      osc.stop(now + 0.45);
+    } catch {
+      // ignore transient audio errors
     }
   }
 }
