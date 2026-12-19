@@ -889,6 +889,13 @@ export interface M7SecondaryBranchTrain {
   currentStationName: string;
   destinationLabel: string;
   waitingAtBifurcation: boolean;
+  scheduleDelaySec?: number;
+  paceMode?: RegulationPaceMode;
+  plannedHoldSec?: number;
+  skipNextStop?: boolean;
+  skipTargetStationId?: string | null;
+  skipTargetStationName?: string | null;
+  lastServedStationId?: string | null;
 }
 
 export interface M7BifurcationState {

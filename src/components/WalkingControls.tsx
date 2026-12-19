@@ -72,18 +72,20 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
     doorManualTarget!.phase !== 'NONE' &&
     doorManualTarget!.phase !== 'DONE';
   const isT14 = lineId === 'T14';
-  const lineAccentClass = isT14 ? 'text-teal-300' : 'text-sky-400';
+  const isM7 = lineId === 'M7';
+  const vehicleName = isM7 ? 'MF 77' : isT14 ? 'Citadis Dualis' : 'Citadis 405';
+  const lineAccentClass = isM7 ? 'text-pink-300' : isT14 ? 'text-teal-300' : 'text-sky-400';
 
   const ridingAi =
     walk.insideTram && walk.ridingTramId && walk.ridingTramId !== 'PLAYER';
   const locationLabel = walk.seated
     ? walk.seatKind === 'TRAM_SEAT'
-      ? `Assis dans la rame ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
+      ? `Assis dans la rame ${vehicleName}`
       : 'Assis sur le banc de la station'
     : ridingAi
       ? `À bord d’une rame ${lineId} (IA)`
       : walk.insideTram
-        ? `À bord de votre ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
+        ? `À bord de votre ${vehicleName}`
         : 'Sur le quai / le long de la ligne';
 
   const applyStickFromPointer = (clientX: number, clientY: number) => {

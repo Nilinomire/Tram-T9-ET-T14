@@ -486,8 +486,7 @@ export class CabViewRenderer {
           clockLabel,
           lineDisruptionMessage,
           timeMs,
-          interruptedZone,
-          endOfService
+          interruptedZone
         );
       }
     }
@@ -1603,22 +1602,29 @@ export class CabViewRenderer {
       // Rame live de la branche secondaire visible à l'approche de la bifurcation Maison Blanche
       if (
         engine.m7Bifurcation &&
-        engine.direction === 'SOUTHBOUND' &&
         engine.m7SecondaryBranchTrains.length > 0 &&
-        Math.abs(cam.camS - bifS) < 220
+        Math.abs(cam.camS - bifS) < 260
       ) {
         for (const secTrain of engine.m7SecondaryBranchTrains) {
-          if (secTrain.branchDistM > 220) continue;
-          const relS = bifS + secTrain.branchDistM;
-          const sideX = secTrain.branch === 'VILLEJUIF' ? -3.4 : 3.4;
+          if (secTrain.branchDistM > 260) continue;
+          const relS =
+            engine.direction === 'SOUTHBOUND'
+              ? bifS + secTrain.branchDistM
+              : bifS - secTrain.branchDistM;
+          if (relS < cam.camS - 85 || relS > cam.camS + 230) continue;
+          const sideSign = secTrain.branch === 'VILLEJUIF' ? -1 : 1;
+          const trackOffset = secTrain.direction === 'NORTHBOUND' ? M7_OPPOSITE_TRACK_OFFSET_M : 0;
+          const sideX = trackOffset + (engine.direction === 'SOUTHBOUND' ? sideSign * 4.2 : -sideSign * 4.2);
           drawMf77FullTrain3D(
             ctx,
             cam,
             relS,
             sideX,
-            secTrain.direction === 'SOUTHBOUND',
+            engine.direction === 'SOUTHBOUND'
+              ? secTrain.direction === 'SOUTHBOUND'
+              : secTrain.direction === 'NORTHBOUND',
             secTrain.destinationLabel,
-            secTrain.direction === 'NORTHBOUND',
+            true,
             getDoorOpenFrac(secTrain.doorState)
           );
         }

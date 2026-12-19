@@ -707,6 +707,14 @@ export function getM7BranchDestinationName(branch: M7Branch): string {
   return branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry';
 }
 
+export function formatM7DirectionLabel(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.includes('courneuve')) return 'La Courneuve';
+  if (lower.includes('villejuif') && lower.includes('aragon')) return 'Villejuif';
+  if (lower.includes('mairie') && lower.includes('ivry')) return 'Ivry';
+  return name;
+}
+
 export function getM7BranchShortCode(branch: M7Branch): string {
   return branch === 'VILLEJUIF' ? 'VJF' : 'IVR';
 }

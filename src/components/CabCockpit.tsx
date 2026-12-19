@@ -36,7 +36,9 @@ import {
   getSavedTargetFps,
   TargetFpsOption,
 } from '../sim/displaySettings';
-import { formatServiceClock, getSceneryAt, getSceneryLabel } from '../sim/t9LineData';
+import { formatM7DirectionLabel } from '../sim/m7LineData';
+import { getSceneryLabelForTheme } from '../sim/lineRegistry';
+import { formatServiceClock, getSceneryAt } from '../sim/t9LineData';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   ActiveWeather,
@@ -745,7 +747,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </span>
           </div>
           <span className="hidden truncate text-xs text-slate-300 lg:inline">
-            {getSceneryLabel(currentSeg.scenery)}
+            {getSceneryLabelForTheme(currentSeg.scenery)}
           </span>
           {behindQueueCount > 0 && (
             <span className="hidden rounded border border-amber-400/50 bg-amber-950/75 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-200 md:inline whitespace-nowrap shrink-0">
@@ -1397,7 +1399,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   </div>
                 )}
                 <div className={`truncate text-[11px] font-semibold ${isProvisionalActive ? 'text-amber-200' : 'text-slate-200'}`}>
-                  {terminusStation ? terminusStation.name : (snapshot.lineShortCode ?? 'T9')}
+                  {terminusStation
+                    ? snapshot.lineId === 'M7'
+                      ? formatM7DirectionLabel(terminusStation.name)
+                      : terminusStation.name
+                    : (snapshot.lineShortCode ?? 'T9')}
                 </div>
               </div>
 
@@ -2323,7 +2329,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               {Math.round(Math.abs(snapshot.tram.speedKmh))}
             </span>
             <span className="text-[9px] text-slate-400">
-              /{Math.round(snapshot.tram.currentSpeedLimitKmh)} km/h
+              /{Math.round(currentSpeedLimitKmh)} km/h
             </span>
           </div>
 
@@ -2386,7 +2392,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           <div className="flex items-center gap-1 font-mono-tabular text-[9px] font-bold">
             <span
               className={`rounded px-1.5 py-0.5 border ${
-                snapshot.tram.throttle > 0.08
+                snapshot.tram.throttleCommand > 0.08
                   ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
                   : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
               }`}
