@@ -36,6 +36,7 @@ import {
   getSpeedLimitAt,
 } from './t9LineData';
 import {
+  AccidentRecoveryState,
   ActiveRadioIncident,
   ActiveWeather,
   AheadTram,
@@ -453,6 +454,9 @@ export class TramSimulationEngine {
   private stationIncidents = new Map<string, string>();
   private obstacleWarnCooldownSec = 0;
   private roundaboutScratchSample: RoundaboutRampSample = { x: 0, sOff: 0, headingRad: 0 };
+  private playerGongCount = 0;
+  private playerGongLastRealSec = -999;
+  private accidentRecovery: AccidentRecoveryState | null = null;
 
   constructor() {
     this.tram = this.createInitialTramState(0);
@@ -886,6 +890,9 @@ export class TramSimulationEngine {
     this.stationSignalOverrides.clear();
     this.stationIncidents.clear();
     this.obstacleWarnCooldownSec = 0;
+    this.playerGongCount = 0;
+    this.playerGongLastRealSec = -999;
+    this.accidentRecovery = null;
     this.paceAssignedAtSec.clear();
     this.playerPaceSetAtSimSec = -999;
     this.playerPaceMode = 'NORMAL';
@@ -1244,6 +1251,79 @@ export class TramSimulationEngine {
       case 'TERMINUS_ALIGHT':
         text = `Terminus ${term?.name ?? ''}. Tous les voyageurs sont invités à descendre. Merci d’avoir voyagé sur cette ligne.`;
         type = 'ARRIVAL';
+        break;
+      case 'ALIGHT_SIDE': {
+        const refSt = this.findPlatformAtTram() ?? next ?? this.stations[this.nextStationIndex];
+        const side = refSt ? this.getPlatformSideForActiveCab(refSt) : 'RIGHT';
+        text =
+          side === 'LEFT'
+            ? 'Attention à la descente à gauche.'
+            : 'Attention à la descente à droite.';
+        type = 'APPROACH';
+        break;
+      }
+      case 'APPROACH_TERM_PROV': {
+        const provTarget =
+          this.pccRegulation.provisionalTerminusName ??
+          (this.playerShortTurnStationId
+            ? this.stationById.get(this.playerShortTurnStationId)?.name
+            : undefined) ??
+          term?.name ??
+          'la prochaine station';
+        text = `Information voyageurs : en raison d’un incident sur la ligne, cette rame aura pour terminus exceptionnel ${provTarget}.`;
+        type = 'ALERT';
+        break;
+      }
+      case 'SKIP_STOP': {
+        const skipName =
+          (this.playerSkipTargetStationId
+            ? this.stationById.get(this.playerSkipTargetStationId)?.name
+            : undefined) ??
+          next?.name ??
+          'la prochaine station';
+        text = `Information voyageurs : cette rame ne s’arrêtera pas à ${skipName}.`;
+        type = 'ALERT';
+        break;
+      }
+      case 'GAP_PLATFORM':
+        text =
+          'Attention à l’espace entre le marchepied et le quai en descendant de la rame.';
+        type = 'ARRIVAL';
+        break;
+      case 'BAGGAGE_SECURITY':
+        text =
+          'Mesdames, messieurs, dans le cadre du plan Vigipirate, ne laissez aucun bagage sans surveillance à bord ou sur les quais.';
+        type = 'ALERT';
+        break;
+      case 'VALIDATE_TICKET':
+        text =
+          'Bienvenue à bord. N’oubliez pas de valider votre titre de transport à chaque montée, même en correspondance.';
+        type = 'DEPARTURE';
+        break;
+      case 'HOLD_RAIL':
+        text =
+          'Pour votre sécurité, merci de bien vous tenir aux barres et poignées pendant la marche et le freinage de la rame.';
+        type = 'ALERT';
+        break;
+      case 'EVAC_EMERGENCY':
+        text =
+          'Attention voyageurs : suite à un incident, nous devons évacuer la rame. Veuillez descendre calmement et suivre les consignes du personnel.';
+        type = 'ALERT';
+        break;
+      case 'END_OF_SERVICE_DEPOT':
+        text =
+          'Fin de service pour cette rame. Tous les voyageurs sont invités à descendre. Retour au dépôt.';
+        type = 'ARRIVAL';
+        break;
+      case 'PICKPOCKET_WARN':
+        text =
+          'Des pickpockets peuvent être présents à bord. Veillez sur vos effets personnels et gardez vos sacs fermés.';
+        type = 'ALERT';
+        break;
+      case 'DOORS_CLEAR':
+        text =
+          'Merci de ne pas empêcher la fermeture des portes afin de ne pas retarder le départ de la rame.';
+        type = 'DEPARTURE';
         break;
       default:
         text = next
@@ -5952,11 +6032,44 @@ export class TramSimulationEngine {
         }
       }
     }
-    // Alert nearby road cars
+    // Alert nearby road cars (never honk crashed cars away)
     for (const ix of this.intersections) {
       if (Math.abs(ix.s - this.tram.s) < 90) {
         for (const v of ix.vehicles) {
-          v.honkedAt = true;
+          if (!v.crashed) v.honkedAt = true;
+        }
+      }
+    }
+    // Plusieurs coups de gong devant un signal qui ne nous détecte pas forcent la détection (apparition du losange)
+    if (!fromAutopilot) {
+      const nowReal = performance.now() * 0.001;
+      if (nowReal - this.playerGongLastRealSec <= 6.0) {
+        this.playerGongCount += 1;
+      } else {
+        this.playerGongCount = 1;
+      }
+      this.playerGongLastRealSec = nowReal;
+      const neededGongs = Math.abs(this.tram.speedKmh) < 12 ? 2 : 3;
+      if (this.playerGongCount >= neededGongs) {
+        const isCabA = this.tram.activeCab === 'A';
+        let targetIx: IntersectionState | null = null;
+        let bestDist = Infinity;
+        for (const ix of this.intersections) {
+          if ((ix.faultTimer ?? 0) > 0 || this.isTrafficInterruptedAt(ix.s)) continue;
+          const distAhead = isCabA ? ix.s - this.tram.s : this.tram.s - ix.s;
+          if (distAhead < -3 || distAhead > 68) continue;
+          const closedHere = isCabA ? ix.r17 === 'HORIZONTAL' : ix.r17Rev === 'HORIZONTAL';
+          const diamondHere = isCabA ? ix.sacDiamond : (ix.sacDiamondRev ?? ix.sacDiamond);
+          const notArmedExit =
+            isCabA && ix.kind === 'STATION_EXIT' && this.exitSigArmedId !== ix.id;
+          if (closedHere && (!diamondHere || !ix.loopTriggered || notArmedExit) && distAhead < bestDist) {
+            bestDist = distAhead;
+            targetIx = ix;
+          }
+        }
+        if (targetIx) {
+          this.forceSignalDetectionAtCab(targetIx, isCabA, false);
+          this.playerGongCount = 0;
         }
       }
     }
@@ -6000,7 +6113,7 @@ export class TramSimulationEngine {
     for (const ix of this.intersections) {
       if (Math.abs(ix.s - this.tram.s) < 130) {
         for (const v of ix.vehicles) {
-          v.honkedAt = true;
+          if (!v.crashed) v.honkedAt = true;
         }
       }
     }
@@ -8076,7 +8189,9 @@ export class TramSimulationEngine {
     const resistance = 1150 + 38 * v + 4.8 * v * v;
 
     let cmd = this.tram.throttleCommand;
-    if ((!this.tram.powered || this.tram.damaged) && cmd > 0) {
+    const hlpActive = Boolean(this.accidentRecovery?.active && this.accidentRecovery.allowLowSpeedHlp);
+    const damagedLocked = this.tram.damaged && !hlpActive;
+    if ((!this.tram.powered || damagedLocked) && cmd > 0) {
       cmd = 0;
     }
     if (this.tram.doorState !== 'CLOSED' && cmd > 0) {
@@ -8157,7 +8272,7 @@ export class TramSimulationEngine {
 
     let netForce = appliedForce + gradeForce - Math.sign(v) * resistance;
     const holdStandstill =
-      this.tram.damaged ||
+      damagedLocked ||
       (v <= 0.08 && appliedForce <= 0) ||
       (v < 0.28 && cmd <= 0 && !this.tram.powered) ||
       (v < 0.28 && this.tram.doorState !== 'CLOSED' && cmd <= 0) ||
@@ -8169,11 +8284,13 @@ export class TramSimulationEngine {
 
     let nextAccel = holdStandstill ? 0 : netForce / totalMass;
     let nextSpeed = holdStandstill ? 0 : v + nextAccel * dt;
-    if (this.tram.damaged || (nextSpeed <= 0.02 && appliedForce <= 0)) {
+    if (damagedLocked || (nextSpeed <= 0.02 && appliedForce <= 0)) {
       nextSpeed = 0;
       nextAccel = 0;
     }
-    const maxPhysicalSpeedMs = 100 / 3.6;
+    const maxPhysicalSpeedMs = hlpActive
+      ? (this.accidentRecovery?.hlpMaxKmh ?? 20) / 3.6
+      : 100 / 3.6;
     if (nextSpeed > maxPhysicalSpeedMs) {
       nextSpeed = maxPhysicalSpeedMs;
     }
@@ -8823,8 +8940,13 @@ export class TramSimulationEngine {
               upcomingStation.connections.length > 0
                 ? ` Correspondance : ${upcomingStation.connections.join(', ')}.`
                 : '';
+            const side = this.getPlatformSideForActiveCab(upcomingStation);
+            const sideText =
+              side === 'LEFT'
+                ? ' Attention à la descente à gauche.'
+                : ' Attention à la descente à droite.';
             this.triggerAnnouncement(
-              `Arrivée prochaine à ${upcomingStation.name}.${corr}`,
+              `Arrivée prochaine à ${upcomingStation.name}.${sideText}${corr}`,
               'APPROACH'
             );
           }
@@ -8890,8 +9012,13 @@ export class TramSimulationEngine {
               upcomingStation.connections.length > 0
                 ? ` Correspondance : ${upcomingStation.connections.join(', ')}.`
                 : '';
+            const side = this.getPlatformSideForActiveCab(upcomingStation);
+            const sideText =
+              side === 'LEFT'
+                ? ' Attention à la descente à gauche.'
+                : ' Attention à la descente à droite.';
             this.triggerAnnouncement(
-              `Arrivée prochaine à ${upcomingStation.name}.${corr}`,
+              `Arrivée prochaine à ${upcomingStation.name}.${sideText}${corr}`,
               'APPROACH'
             );
           }
@@ -9336,7 +9463,30 @@ export class TramSimulationEngine {
         }
       );
 
-      const crashMsg = `BOOM · Collision (${summary}) ! Les 2 rames sont endommagées — ${isPartial ? 'trafic interrompu partiellement' : 'trafic interrompu'} jusqu’à ${resumeClock}.`;
+      const involvedAiIds: string[] = [];
+      if (aheadA) involvedAiIds.push(aheadA.id);
+      if (aheadB) involvedAiIds.push(aheadB.id);
+      if (oppA) involvedAiIds.push(oppA.id);
+      if (oppB) involvedAiIds.push(oppB.id);
+      this.accidentRecovery = {
+        active: true,
+        kind: 'TRAM_COLLISION',
+        summary,
+        contactS,
+        contactX: latX,
+        isPartial,
+        involvingPlayer,
+        step: involvingPlayer ? 'ASSESS_AND_EVACUATE' : 'CHOOSE_REMOVAL',
+        passengersEvacuated: !involvingPlayer,
+        removalMode: 'NONE',
+        involvedAiIds,
+        progressTimerSec: 0,
+        progressTotalSec: 0,
+        allowLowSpeedHlp: false,
+        hlpMaxKmh: 20,
+      };
+
+      const crashMsg = `BOOM · Collision (${summary}) ! Les 2 rames sont endommagées — ${isPartial ? 'trafic interrompu partiellement' : 'trafic interrompu'} jusqu’à ${resumeClock}. Suivez la procédure de retrait sur le SAEIV.`;
       this.pccMessage = {
         id: this.bannerSeq++,
         text: crashMsg,
@@ -9646,6 +9796,510 @@ export class TramSimulationEngine {
             'POS_S'
           );
         }
+      }
+    }
+
+    // 6. Joueur vs véhicules routiers (hitboxes face & flancs) + trams T3a
+    if (!collisionTriggered && this.collisionCooldownSec <= 0) {
+      this.checkRoadVehicleCollisions(playerMinS, playerMaxS, playerMidX, playerMovingPosS);
+    }
+  }
+
+  private forceSignalDetectionAtCab(
+    ix: IntersectionState,
+    isCabA: boolean,
+    fromBot: boolean,
+    sourceLabel?: string
+  ) {
+    ix.loopTriggered = true;
+    ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 0.8);
+    if (isCabA) {
+      ix.sacDiamond = true;
+      if (!fromBot && ix.kind === 'STATION_EXIT') {
+        this.exitSigArmedId = ix.id;
+        this.exitSigTimedOutId = null;
+        this.exitSigElapsedSec = 0;
+      }
+    } else {
+      ix.sacDiamondRev = true;
+    }
+    if (fromBot) {
+      const gAudio = this.getPointSpatialAudio(ix.s, isCabA ? 0 : -3.6, 110);
+      if (gAudio.gain > 0.03) audioEngine.playGong(gAudio.gain, gAudio.pan);
+      this.logPccDecision(
+        'RECOVERY',
+        `Gong bot · détection forcée (${ix.name})`,
+        `${sourceLabel ?? 'Rame IA'} a donné un coup de gong pour forcer le losange.`
+      );
+    } else {
+      audioEngine.playSacDetectionPing();
+      this.pushToast(`Détection forcée par gong au signal ${ix.name} — ouverture demandée !`, 'INFO');
+      this.logPccDecision(
+        'MANUAL',
+        `Détection forcée au gong (${ix.name})`,
+        'Le conducteur a sonné le gong pour réactiver la boucle SAC / losange.'
+      );
+    }
+  }
+
+  private checkRoadVehicleCollisions(
+    playerMinS: number,
+    playerMaxS: number,
+    playerMidX: number,
+    playerMovingPosS: boolean
+  ) {
+    const tramHalfW = 1.325;
+    // Vérifier d'abord les véhicules routiers à chaque carrefour / rond-point
+    for (let ixIdx = 0; ixIdx < this.intersections.length; ixIdx++) {
+      const ix = this.intersections[ixIdx];
+      if (ix.kind !== 'INTERSECTION' || ix.isT3aCrossing || ix.vehicles.length === 0) continue;
+      if (ix.s < playerMinS - 55 || ix.s > playerMaxS + 55) continue;
+
+      const rbR = ix.roundaboutRadiusM ?? 28;
+      for (let vi = 0; vi < ix.vehicles.length; vi++) {
+        const v = ix.vehicles[vi];
+        if (v.crashed) continue;
+        const isRoundaboutArm =
+          ix.isRoundabout && (v.roundaboutPhase === 'APPROACH' || v.roundaboutPhase === 'EXIT');
+        const isCirc = ix.isRoundabout && !isRoundaboutArm && v.roundaboutAngleRad !== undefined;
+        const ang = v.roundaboutAngleRad ?? 0;
+        const laneR = isCirc
+          ? (v.roundaboutRingRadiusM ?? getRoundaboutLaneRadius(rbR, v.roundaboutLaneIdx ?? 0))
+          : 0;
+        const vx = isCirc ? ROUNDABOUT_CENTER_X + Math.cos(ang) * laneR : v.lateralPos;
+        const vs = isRoundaboutArm
+          ? ix.s + (v.roundaboutArmS ?? (v.lane === 0 ? -3.1 : 3.1))
+          : isCirc
+            ? ix.s + (v.roundaboutArmS ?? Math.sin(ang) * laneR)
+            : ix.s + (v.lane === 0 ? -2.3 : 2.3);
+
+        // Demi-emprise orientée du véhicule (exacte selon le type : voiture / van / bus)
+        const vHalfL = Math.max(1.8, (v.lengthM || 4.4) * 0.5);
+        const vHalfW = v.type === 'BUS' ? 1.25 : v.type === 'VAN' ? 1.05 : 0.92;
+        const headRad = v.roundaboutHeadingRad ?? 0;
+        const cosH = Math.abs(Math.cos(headRad));
+        const sinH = Math.abs(Math.sin(headRad));
+        const effHalfX = ix.isRoundabout ? vHalfL * cosH + vHalfW * sinH : vHalfL;
+        const effHalfS = ix.isRoundabout ? vHalfL * sinH + vHalfW * cosH : vHalfW;
+
+        const overlapX = Math.abs(vx - playerMidX) < tramHalfW + effHalfX;
+        const overlapS = vs + effHalfS > playerMinS && vs - effHalfS < playerMaxS;
+        if (!overlapX || !overlapS) continue;
+
+        const relSpeed = Math.abs(this.tram.speedMs) + Math.abs(v.speedMs);
+        if (relSpeed < 0.65) continue;
+
+        const isSideHit = vs > playerMinS + 2.5 && vs < playerMaxS - 2.5;
+        const vehLabel =
+          v.type === 'BUS'
+            ? 'un bus'
+            : v.type === 'VAN'
+              ? 'un utilitaire'
+              : v.type === 'SUV'
+                ? 'un SUV'
+                : 'une voiture';
+        this.triggerVehicleAccident(
+          vs,
+          vx,
+          `${isSideHit ? 'Choc latéral' : 'Choc frontal'} avec ${vehLabel} (${ix.name})`,
+          playerMovingPosS ? 'POS_S' : 'NEG_S',
+          ix,
+          v
+        );
+        return;
+      }
+    }
+
+    // Vérifier aussi les rames T3a au croisement Bd Masséna / Porte de Choisy
+    if (this.t3aCrossingS !== null && this.t3aTrams.length > 0) {
+      if (this.t3aCrossingS >= playerMinS - 25 && this.t3aCrossingS <= playerMaxS + 25) {
+        for (let ti = 0; ti < this.t3aTrams.length; ti++) {
+          const t = this.t3aTrams[ti];
+          const overlapX = Math.abs(t.x - playerMidX) < tramHalfW + 15.5;
+          const overlapS = Math.abs(t.sTrack - (playerMinS + playerMaxS) * 0.5) < (playerMaxS - playerMinS) * 0.5 + 1.325;
+          if (!overlapX || !overlapS) continue;
+          if (Math.abs(this.tram.speedMs) + Math.abs(t.speedMs) < 0.65) continue;
+          t.speedMs = 0;
+          t.braking = true;
+          this.triggerVehicleAccident(
+            t.sTrack,
+            t.x,
+            'Collision croisement tram T3a (Porte de Choisy)',
+            playerMovingPosS ? 'POS_S' : 'NEG_S',
+            null,
+            null
+          );
+          return;
+        }
+      }
+    }
+  }
+
+  private triggerVehicleAccident(
+    contactS: number,
+    contactX: number,
+    summary: string,
+    playerEnd: 'POS_S' | 'NEG_S',
+    ix: IntersectionState | null,
+    vehicle: RoadVehicle | null
+  ) {
+    this.collisionCooldownSec = 10;
+    const impactKmh = Math.round(Math.abs(this.tram.speedKmh));
+    const isNearTerminus = contactS <= 95 || contactS >= this.routeLengthM - 95;
+    const isPartial = !isNearTerminus && impactKmh < 38;
+    const durSec = 900 + Math.random() * 360;
+
+    if (vehicle) {
+      vehicle.speedMs = 0;
+      vehicle.braking = true;
+      vehicle.strandedOnRails = true;
+      vehicle.crashed = true;
+      vehicle.honkedAt = false;
+    }
+
+    this.tram.damaged = true;
+    this.tram.damagedWorldEnd = this.tram.damagedWorldEnd === 'BOTH' || (this.tram.damagedWorldEnd && this.tram.damagedWorldEnd !== playerEnd)
+      ? 'BOTH'
+      : playerEnd;
+    this.tram.speedMs = 0;
+    this.tram.speedKmh = 0;
+    this.tram.accelMs2 = 0;
+    this.tram.throttleCommand = 0;
+    this.tram.notch = 0;
+    this.telemetry.comfortScore = Math.max(15, this.telemetry.comfortScore - 22);
+    this.triggerEmergencyBrake(`ACCIDENT : ${summary} — Secours mobilisés`);
+
+    if (this.sandbox.timeScale <= 8) {
+      audioEngine.playCrashBoom(1.2);
+    }
+
+    if (isPartial) {
+      this.triggerLocalParcelleInterruption(
+        `Accident routier · ${ix?.name ?? 'Ligne'}`,
+        contactS,
+        durSec,
+        `Accident & débris (${ix?.name ?? 'croisement'})`,
+        summary
+      );
+    } else {
+      this.interruptionZoneMinS = null;
+      this.interruptionZoneMaxS = null;
+      this.interruptionUpstreamTpId = null;
+      this.interruptionDownstreamTpId = null;
+      this.interruptionResumeSimSec = this.telemetry.simTimeSec + durSec;
+      this.pccRegulation = {
+        ...this.pccRegulation,
+        mode: 'TRAFFIC_INTERRUPTED',
+        reason: `Accident routier (interruption totale)`,
+        interruptionRemainingSec: durSec,
+        interruptionHoldSignalId: null,
+        interruptionElements: [
+          {
+            id: `acc-bar-${this.bannerSeq++}`,
+            s: contactS,
+            kind: 'ROAD_ACCIDENT',
+            label: `${summary} · Secours en cours`,
+          },
+        ],
+        disruptionAnnouncedCount: this.pccRegulation.disruptionAnnouncedCount + 1,
+      };
+    }
+
+    this.visibleIncidents.push(
+      {
+        id: `crash-debris-${this.bannerSeq++}`,
+        incidentKind: 'ENCOMBREMENT_VOIE',
+        kind: 'CRASH_DEBRIS',
+        s: contactS,
+        lateralX: contactX * 0.5,
+        label: `Débris · ${summary}`,
+        phase: 'PROBLEM',
+        remainingSec: durSec,
+        totalSec: durSec,
+      },
+      {
+        id: `crash-samu-${this.bannerSeq++}`,
+        incidentKind: 'MALAISE_VOYAGEUR',
+        kind: 'SAMU_AMBULANCE',
+        s: contactS - 7,
+        lateralX: contactX + (contactX >= 0 ? 3.4 : -3.4),
+        label: 'SAMU & Pompiers · Accident',
+        phase: 'RESPONDER_ARRIVING',
+        remainingSec: Math.min(240, durSec),
+        totalSec: Math.min(240, durSec),
+      },
+      {
+        id: `crash-pol-${this.bannerSeq++}`,
+        incidentKind: 'ENCOMBREMENT_VOIE',
+        kind: 'POLICE_INTERVENTION',
+        s: contactS + 7,
+        lateralX: contactX - (contactX >= 0 ? 3.2 : -3.2),
+        label: 'Périmètre Police · Constatation',
+        phase: 'RESPONDER_ARRIVING',
+        remainingSec: Math.min(240, durSec),
+        totalSec: Math.min(240, durSec),
+      }
+    );
+
+    this.accidentRecovery = {
+      active: true,
+      kind: 'VEHICLE_COLLISION',
+      summary,
+      contactS,
+      contactX,
+      isPartial,
+      involvingPlayer: true,
+      step: 'ASSESS_AND_EVACUATE',
+      passengersEvacuated: false,
+      removalMode: 'NONE',
+      involvedAiIds: [],
+      progressTimerSec: 0,
+      progressTotalSec: 0,
+      allowLowSpeedHlp: false,
+      hlpMaxKmh: 20,
+    };
+
+    const resumeClock = this.formatClockHhMm(this.telemetry.simTimeSec + durSec);
+    const msg = `ACCIDENT · ${summary} ! Trafic ${isPartial ? 'interrompu sur la parcelle' : 'totalement interrompu'} (reprise estimée ${resumeClock}). Ouvrez le SAEIV pour évacuer et retirer la rame.`;
+    this.pccMessage = {
+      id: this.bannerSeq++,
+      text: msg,
+      expiresAt: this.telemetry.simTimeSec + 12,
+    };
+    this.pushToast(msg, 'CRITICAL');
+    this.logPccDecision('RECOVERY', 'Accident véhicule', msg);
+    this.triggerAnnouncement(
+      `Attention voyageurs : suite à un accident sur les voies, le trafic est ${isPartial ? 'partiellement' : 'totalement'} interrompu. Veuillez rester calmes et suivre les consignes de sécurité.`,
+      'ALERT'
+    );
+  }
+
+  public startAccidentEvacuation() {
+    const rec = this.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.passengersEvacuated = true;
+    rec.step = 'CHOOSE_REMOVAL';
+    if (rec.involvingPlayer) {
+      this.tram.passengerCount = 0;
+      this.evacuatedEmptyRun = true;
+      if (this.tram.doorState === 'CLOSED') {
+        const atPlat = this.findPlatformAtTram();
+        const side = atPlat ? this.getPlatformSideForActiveCab(atPlat) : 'RIGHT';
+        this.toggleDoors(side, true);
+      }
+      this.triggerAnnouncement(
+        'Attention voyageurs : évacuation de la rame suite à l’incident. Veuillez descendre calmement en vous éloignant de la chaussée.',
+        'ALERT'
+      );
+      this.pushToast(
+        'Voyageurs évacués et périmètre sécurisé. Choisissez le retrait de la rame vers le dépôt ou une voie de garage.',
+        'INFO'
+      );
+    }
+    this.logPccDecision('RECOVERY', 'Évacuation & sécurisation', `${rec.summary} — prêt pour retrait de rame.`);
+  }
+
+  public chooseAccidentRemoval(mode: 'HLP_DEPOT' | 'TOW_DEPOT' | 'SIDING_CLEAR') {
+    const rec = this.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.removalMode = mode;
+
+    // Retirer proprement les rames IA endommagées vers le dépôt dès qu'on lance l'opération
+    if (mode === 'TOW_DEPOT') {
+      rec.step = 'DRIVING_TO_DEPOT';
+      rec.progressTotalSec = 18;
+      rec.progressTimerSec = 18;
+      rec.allowLowSpeedHlp = false;
+      this.pushToast('Remorquage direct vers le dépôt engagé — dégagement des voies en cours...', 'INFO');
+      this.logPccDecision('RECOVERY', 'Remorquage direct dépôt', rec.summary);
+      return;
+    }
+
+    // HLP_DEPOT ou SIDING_CLEAR : autorise le conducteur à déplacer sa rame endommagée à vitesse réduite (aiguillages / Cab A ou B)
+    rec.step = 'DRIVING_TO_DEPOT';
+    rec.allowLowSpeedHlp = rec.involvingPlayer;
+    rec.hlpMaxKmh = mode === 'HLP_DEPOT' ? 20 : 15;
+    if (rec.involvingPlayer) {
+      this.tram.isEmergencyBrake = false;
+      this.tram.doorsLocked = true;
+      if (this.tram.doorState !== 'CLOSED') {
+        this.beginDoorClosing(true, true);
+      }
+      if (mode === 'HLP_DEPOT') {
+        this.playerRoutedToOrlyDepot = true;
+        this.evacuatedEmptyRun = true;
+        this.pushToast(
+          'Mode HLP dépôt autorisé (max 20 km/h) ! Utilisez les aiguillages / changement de cabine si besoin pour rejoindre le dépôt.',
+          'INFO'
+        );
+      } else {
+        this.evacuatedEmptyRun = true;
+        this.pushToast(
+          'Repli voie de garage autorisé (max 15 km/h) ! Dégagez la zone via l’aiguillage ou reculez en Cab B.',
+          'INFO'
+        );
+      }
+    }
+    this.logPccDecision(
+      'RECOVERY',
+      mode === 'HLP_DEPOT' ? 'Acheminement HLP dépôt' : 'Repli voie de garage',
+      `${rec.summary} — traction réduite max ${rec.hlpMaxKmh} km/h.`
+    );
+  }
+
+  public cancelAccidentHlpMode() {
+    const rec = this.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.allowLowSpeedHlp = false;
+    rec.removalMode = 'NONE';
+    rec.step = 'CHOOSE_REMOVAL';
+    rec.progressTimerSec = 0;
+    rec.progressTotalSec = 0;
+    this.pushToast('Retour au choix du mode de retrait de la rame.', 'INFO');
+  }
+
+  public completeAccidentClearance() {
+    const rec = this.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.step = 'CLEARING_DEBRIS';
+    rec.progressTotalSec = 6;
+    rec.progressTimerSec = 6;
+    rec.allowLowSpeedHlp = false;
+    this.pushToast('Équipes en cours de dégagement des débris et nettoyage des rails...', 'INFO');
+    this.logPccDecision('RECOVERY', 'Dégagement des débris', rec.summary);
+  }
+
+  private finalizeAccidentRecovery() {
+    const rec = this.accidentRecovery;
+    if (!rec) return;
+
+    // 1. Retirer les véhicules routiers accidentés
+    for (const ix of this.intersections) {
+      if (ix.vehicles.some((v) => v.crashed)) {
+        ix.vehicles = ix.vehicles.filter((v) => !v.crashed);
+      }
+    }
+
+    // 2. Retirer proprement les rames IA impliquées (retrait dépôt)
+    if (rec.involvedAiIds.length > 0) {
+      const idSet = new Set(rec.involvedAiIds);
+      this.aheadTrams = this.aheadTrams.filter((a) => !(a.damaged && idSet.has(a.id)));
+      this.oppositeTrams = this.oppositeTrams.filter((o) => !(o.damaged && idSet.has(o.id)));
+    }
+    for (const a of this.aheadTrams) {
+      if (a.damaged) {
+        a.damaged = false;
+        a.damagedWorldEnd = undefined;
+        a.delayTimer = 0;
+        a.delayedReason = null;
+      }
+    }
+    for (const o of this.oppositeTrams) {
+      if (o.damaged) {
+        o.damaged = false;
+        o.damagedWorldEnd = undefined;
+        o.delayTimer = 0;
+        o.delayedReason = null;
+      }
+    }
+
+    // 3. Si le joueur a été remorqué au dépôt, remettre une rame saine prête au dépôt / origine
+    if (rec.involvingPlayer && rec.removalMode === 'TOW_DEPOT') {
+      this.tram.damaged = false;
+      this.tram.damagedWorldEnd = undefined;
+      this.tram.isEmergencyBrake = false;
+      this.tram.speedMs = 0;
+      this.tram.speedKmh = 0;
+      this.tram.throttleCommand = 0;
+      this.tram.notch = 0;
+      this.tram.passengerCount = 0;
+      this.evacuatedEmptyRun = false;
+      this.playerRoutedToOrlyDepot = false;
+      const startSt = this.stations[0];
+      if (startSt) {
+        this.tram.activeCab = 'A';
+        this.tram.s = startSt.s;
+        this.prevTramS = startSt.s;
+        this.tram.lateralX = 0;
+        this.tram.tailLateralX = 0;
+        this.tram.onDepartureTrack = false;
+        this.tram.terminusPhase = 'NONE';
+        this.nextStationIndex = Math.min(1, this.stations.length - 1);
+      }
+    } else if (rec.involvingPlayer && rec.removalMode === 'SIDING_CLEAR') {
+      this.tram.damaged = false;
+      this.tram.damagedWorldEnd = undefined;
+      this.tram.isEmergencyBrake = false;
+    } else if (rec.involvingPlayer && rec.removalMode === 'HLP_DEPOT') {
+      // Laisse le joueur terminer son HLP jusqu'au dépôt avec une rame saine une fois la zone dégagée
+      this.tram.damaged = false;
+      this.tram.damagedWorldEnd = undefined;
+      this.tram.isEmergencyBrake = false;
+    }
+
+    // 4. Nettoyer les débris et intervenants liés à la collision
+    this.visibleIncidents = this.visibleIncidents.filter(
+      (v) =>
+        v.kind !== 'CRASH_DEBRIS' &&
+        !v.id.startsWith('crash-samu-') &&
+        !v.id.startsWith('crash-pol-')
+    );
+
+    // 5. Rétablir le trafic sur la parcelle ou toute la ligne
+    this.pccRegulation = {
+      ...this.pccRegulation,
+      mode:
+        this.pccRegulation.disruptionAnnouncedCount > 0
+          ? 'DISRUPTED_ANNOUNCED'
+          : 'NORMAL',
+      reason: null,
+      interruptionRemainingSec: 0,
+      interruptionHoldSignalId: null,
+      interruptionElements: [],
+    };
+    this.clearLocalInterruptionState();
+    this.interruptionResumeSimSec = null;
+    if (this.activeIncident?.startsWith('ACCIDENT') || this.activeIncident?.startsWith('COLLISION') || this.activeIncident?.startsWith('TRAFIC INTERROMPU')) {
+      this.activeIncident = null;
+    }
+    this.accidentRecovery = null;
+    this.telemetry.incidentsResolved += 1;
+
+    const resumeMsg = `PCC Régulation ${this.lineId} : Voies dégagées et débris évacués — reprise progressive du trafic !`;
+    this.pccMessage = {
+      id: this.bannerSeq++,
+      text: resumeMsg,
+      expiresAt: this.telemetry.simTimeSec + 9,
+    };
+    this.pushToast(resumeMsg, 'INFO');
+    this.logPccDecision('RECOVERY', 'Trafic rétabli après accident', resumeMsg);
+    this.triggerAnnouncement(
+      'Information voyageurs : les secours ont dégagé les voies. Le trafic reprend progressivement sur l’ensemble de la ligne.',
+      'ALERT'
+    );
+  }
+
+  private updateAccidentRecovery(dt: number) {
+    const rec = this.accidentRecovery;
+    if (!rec || !rec.active) return;
+
+    if (rec.step === 'DRIVING_TO_DEPOT') {
+      if (rec.removalMode === 'TOW_DEPOT') {
+        rec.progressTimerSec = Math.max(0, rec.progressTimerSec - dt);
+        if (rec.progressTimerSec <= 0) {
+          this.completeAccidentClearance();
+        }
+      } else if (rec.involvingPlayer && (rec.removalMode === 'HLP_DEPOT' || rec.removalMode === 'SIDING_CLEAR')) {
+        const distCleared = Math.abs(this.tram.s - rec.contactS);
+        const thresh = rec.removalMode === 'HLP_DEPOT' ? 120 : 65;
+        if (distCleared >= thresh || this.tram.terminusPhase === 'TO_DEPOT') {
+          this.completeAccidentClearance();
+        }
+      }
+    } else if (rec.step === 'CLEARING_DEBRIS') {
+      rec.progressTimerSec = Math.max(0, rec.progressTimerSec - dt);
+      if (rec.progressTimerSec <= 0) {
+        this.finalizeAccidentRecovery();
       }
     }
   }
@@ -13991,6 +14645,22 @@ export class TramSimulationEngine {
             if (res.aiCautionTimer !== undefined) opp.aiCautionTimer = res.aiCautionTimer;
           }
         }
+      } else if (
+        blockingIx !== null &&
+        redIxStopS !== null &&
+        opp.s - redIxStopS <= 2.4 &&
+        opp.speedMs < 0.25 &&
+        opp.doorState === 'CLOSED' &&
+        blockingIx.r17Rev === 'HORIZONTAL' &&
+        !(blockingIx.sacDiamondRev ?? blockingIx.sacDiamond) &&
+        !this.isTrafficInterruptedAt(blockingIx.s) &&
+        (blockingIx.faultTimer ?? 0) <= 0
+      ) {
+        opp.signalWaitSec = (opp.signalWaitSec ?? 0) + dt;
+        if (opp.signalWaitSec >= 4.5) {
+          this.forceSignalDetectionAtCab(blockingIx, false, true, tramLabel);
+          opp.signalWaitSec = 0;
+        }
       } else {
         opp.signalWaitSec = 0;
       }
@@ -14537,6 +15207,9 @@ export class TramSimulationEngine {
       }
     }
 
+    // Procédure réaliste de retrait de rame et dégagement après accident / collision
+    this.updateAccidentRecovery(dt);
+
     // Gestion d'une interruption temporaire de trafic en cours
     if (this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED') {
       if (this.interruptionZoneMinS !== null && this.interruptionZoneMaxS !== null) {
@@ -14575,6 +15248,12 @@ export class TramSimulationEngine {
           }
         }
         this.visibleIncidents = this.visibleIncidents.filter((v) => v.kind !== 'CRASH_DEBRIS');
+        for (const ix of this.intersections) {
+          if (ix.vehicles.some((v) => v.crashed)) {
+            ix.vehicles = ix.vehicles.filter((v) => !v.crashed);
+          }
+        }
+        this.accidentRecovery = null;
         this.radioIncidentSpeedCapKmh = null;
         this.radioIncidentSpeedCapTimer = 0;
         if (this.activeIncident?.startsWith('TRAFIC INTERROMPU')) {
@@ -17405,6 +18084,22 @@ export class TramSimulationEngine {
             if (res.aiCautionTimer !== undefined) ahead.aiCautionTimer = res.aiCautionTimer;
           }
         }
+      } else if (
+        blockingIx !== null &&
+        redIxStopS !== null &&
+        redIxStopS - ahead.s <= 2.4 &&
+        ahead.speedMs < 0.25 &&
+        ahead.doorState === 'CLOSED' &&
+        blockingIx.r17 === 'HORIZONTAL' &&
+        !blockingIx.sacDiamond &&
+        !this.isTrafficInterruptedAt(blockingIx.s) &&
+        (blockingIx.faultTimer ?? 0) <= 0
+      ) {
+        ahead.signalWaitSec = (ahead.signalWaitSec ?? 0) + dt;
+        if (ahead.signalWaitSec >= 4.5) {
+          this.forceSignalDetectionAtCab(blockingIx, true, true, tramLabel);
+          ahead.signalWaitSec = 0;
+        }
       } else {
         ahead.signalWaitSec = 0;
       }
@@ -17790,11 +18485,13 @@ export class TramSimulationEngine {
           }
         }
         if (hasNormalVeh) {
-          ix.vehicles = ix.vehicles.filter((v) => Boolean(v.strandedOnRails));
+          ix.vehicles = ix.vehicles.filter((v) => Boolean(v.strandedOnRails || v.crashed));
         }
       }
       if (this.openSignalStrandedIxId === ix.id && Math.abs(ix.s - this.tram.s) > 260) {
-        for (const v of ix.vehicles) v.strandedOnRails = false;
+        for (const v of ix.vehicles) {
+          if (!v.crashed) v.strandedOnRails = false;
+        }
         this.openSignalStrandedIxId = null;
         this.openSignalStrandedHonks = 0;
       }
@@ -19171,6 +19868,11 @@ export class TramSimulationEngine {
       const sample = this.roundaboutScratchSample;
       for (let i = ix.vehicles.length - 1; i >= 0; i--) {
         const veh = ix.vehicles[i];
+        if (veh.crashed) {
+          veh.speedMs = 0;
+          veh.braking = true;
+          continue;
+        }
         const phase = veh.roundaboutPhase ?? 'RING';
         const laneIdx: 0 | 1 = veh.roundaboutLaneIdx ?? (veh.lane === 0 ? 0 : 1);
         const laneR = veh.roundaboutRingRadiusM ?? getRoundaboutLaneRadius(rbRadius, laneIdx);
@@ -19390,6 +20092,11 @@ export class TramSimulationEngine {
 
     for (let i = ix.vehicles.length - 1; i >= 0; i--) {
       const veh = ix.vehicles[i];
+      if (veh.crashed) {
+        veh.speedMs = 0;
+        veh.braking = true;
+        continue;
+      }
       const dir = veh.lane === 0 ? 1 : -1;
 
       // Véhicule immobilisé sur les rails malgré le signal R17 ouvert -> accélère et dégage uniquement après klaxon (H/G)
@@ -20305,6 +21012,7 @@ export class TramSimulationEngine {
       t3aSignalAspect: this.t3aSignalAspect,
       lineDisruption: this.lineDisruption ? { ...this.lineDisruption } : null,
       visibleIncidents: this.visibleIncidents.map((v) => ({ ...v })),
+      accidentRecovery: this.accidentRecovery ? { ...this.accidentRecovery } : null,
       realismLevel: this.realismLevel,
       weather: { ...this.weather },
       stations: snapshotStations,
@@ -22116,7 +22824,7 @@ export class TramSimulationEngine {
     for (const ix of this.intersections) {
       ix.faultTimer = 0;
       ix.faultReason = null;
-      ix.vehicles = ix.vehicles.filter((v) => !v.strandedOnRails);
+      ix.vehicles = ix.vehicles.filter((v) => !v.strandedOnRails && !v.crashed);
     }
     for (const a of this.aheadTrams) {
       a.damaged = false;

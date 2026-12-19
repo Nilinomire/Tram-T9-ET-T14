@@ -195,6 +195,7 @@ export interface RoadVehicle {
   braking: boolean;
   honkedAt: boolean;
   strandedOnRails?: boolean;
+  crashed?: boolean;
   roundaboutAngleRad?: number;
   roundaboutPhase?: 'APPROACH' | 'RING' | 'EXIT';
   roundaboutArmSide?: -1 | 1;
@@ -622,6 +623,24 @@ export interface VisibleIncidentScene {
   side?: DoorSide;
 }
 
+export interface AccidentRecoveryState {
+  active: boolean;
+  kind: 'VEHICLE_COLLISION' | 'TRAM_COLLISION';
+  summary: string;
+  contactS: number;
+  contactX: number;
+  isPartial: boolean;
+  involvingPlayer: boolean;
+  step: 'ASSESS_AND_EVACUATE' | 'CHOOSE_REMOVAL' | 'DRIVING_TO_DEPOT' | 'CLEARING_DEBRIS';
+  passengersEvacuated: boolean;
+  removalMode: 'NONE' | 'HLP_DEPOT' | 'TOW_DEPOT' | 'SIDING_CLEAR';
+  involvedAiIds: string[];
+  progressTimerSec: number;
+  progressTotalSec: number;
+  allowLowSpeedHlp: boolean;
+  hlpMaxKmh: number;
+}
+
 export type BackgroundIncidentKind =
   | 'COLIS_SUSPECT'
   | 'MALAISE_VOYAGEUR'
@@ -830,6 +849,7 @@ export interface SimulationSnapshot {
     isRecovery?: boolean;
   } | null;
   visibleIncidents: VisibleIncidentScene[];
+  accidentRecovery?: AccidentRecoveryState | null;
   realismLevel: RealismLevel;
   delaySeconds: number; // positive = late, negative = early
   startMinuteOfDay: number;

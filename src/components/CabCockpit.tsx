@@ -1526,6 +1526,25 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               engine.dismissSaeivPaceNotice();
               setSnapshot(engine.getSnapshot());
             }}
+            onAccidentEvacuate={() => {
+              audioEngine.init();
+              engine.startAccidentEvacuation();
+              setSnapshot(engine.getSnapshot());
+            }}
+            onAccidentChooseRemoval={(mode) => {
+              audioEngine.init();
+              engine.chooseAccidentRemoval(mode);
+              setSnapshot(engine.getSnapshot());
+            }}
+            onAccidentClear={() => {
+              audioEngine.init();
+              engine.completeAccidentClearance();
+              setSnapshot(engine.getSnapshot());
+            }}
+            onAccidentCancelHlp={() => {
+              engine.cancelAccidentHlpMode();
+              setSnapshot(engine.getSnapshot());
+            }}
           />
 
           {/* Right Thumb Zone: À quai -> Gestion complète des portes ; En ligne -> grille 5x2 */}
