@@ -105,6 +105,7 @@ interface FleetEntry {
   tiroirBranch?: 1 | 2;
   retiringToOrlyDepot?: boolean;
   inInterruptedZone?: boolean;
+  noPassengers?: boolean;
 }
 
 function formatDelayLabel(delaySec: number): {
@@ -450,6 +451,14 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       tiroirBranch: tram.tiroirBranch,
       retiringToOrlyDepot: tram.terminusPhase === 'TO_DEPOT',
       inInterruptedZone: false,
+      noPassengers:
+        !tram.powered ||
+        Boolean(snapshot.evacuatedEmptyRun) ||
+        Boolean(snapshot.playerLockedToOrlyDepot) ||
+        tram.terminusPhase === 'TO_DEPOT' ||
+        tram.terminusPhase === 'FROM_DEPOT' ||
+        Boolean(tram.damaged) ||
+        Boolean(snapshot.accidentRecovery?.active && snapshot.accidentRecovery.involvingPlayer),
     });
 
     for (const a of aheadTrams) {
@@ -499,6 +508,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         tiroirBranch: a.tiroirBranch,
         retiringToOrlyDepot: Boolean(a.retiringToOrlyDepot) || phase === 'TO_DEPOT',
         inInterruptedZone: Boolean(a.inInterruptedZone),
+        noPassengers:
+          Boolean(a.retiringToOrlyDepot) ||
+          Boolean(a.inInterruptedZone) ||
+          Boolean(a.damaged) ||
+          phase === 'TO_DEPOT' ||
+          phase === 'FROM_DEPOT' ||
+          /sans voyageur|hors service|d[ée]p[ôo]t/i.test(a.destinationLabel ?? ''),
       });
     }
 
@@ -549,6 +565,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         tiroirBranch: o.tiroirBranch,
         retiringToOrlyDepot: Boolean(o.retiringToOrlyDepot) || phase === 'TO_DEPOT',
         inInterruptedZone: Boolean(o.inInterruptedZone),
+        noPassengers:
+          Boolean(o.retiringToOrlyDepot) ||
+          Boolean(o.inInterruptedZone) ||
+          Boolean(o.damaged) ||
+          phase === 'TO_DEPOT' ||
+          phase === 'FROM_DEPOT' ||
+          /sans voyageur|hors service|d[ée]p[ôo]t/i.test(o.destinationLabel ?? ''),
       });
     }
 
@@ -1534,8 +1557,9 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   }
                   const isSel = selectionMode === 'TRAM' && selectedTram?.id === entry.id;
                   const delayInfo = formatDelayLabel(entry.delaySec);
-                  const fillColor = entry.inInterruptedZone
-                    ? '#090D14'
+                  const isBlackNoPax = Boolean(entry.inInterruptedZone || entry.noPassengers);
+                  const fillColor = isBlackNoPax
+                    ? '#06080D'
                     : entry.isPlayer
                       ? '#22D3EE'
                       : delayInfo.tone === 'CRITICAL'
@@ -1584,7 +1608,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         rx={3}
                         fill={fillColor}
                         stroke={
-                          entry.inInterruptedZone
+                          isBlackNoPax
                             ? '#94A3B8'
                             : entry.isPlayer
                               ? '#ECFEFF'

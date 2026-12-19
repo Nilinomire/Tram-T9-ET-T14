@@ -627,9 +627,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       Boolean(snapshot.playerLockedToOrlyDepot) ||
       tram.terminusPhase !== 'NONE');
 
+  const [dockShowGlobalControls, setDockShowGlobalControls] = useState(false);
+
   useEffect(() => {
     if (isDockedAtPlatform) {
       setSideCamCollapsed(false);
+    } else {
+      setDockShowGlobalControls(false);
     }
   }, [isDockedAtPlatform]);
   const distToStationM = atPlatformStation
@@ -1547,8 +1551,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             }}
           />
 
-          {/* Right Thumb Zone: À quai -> Gestion complète des portes ; En ligne -> grille 5x2 */}
-          {isDockedAtPlatform ? (
+          {/* Right Thumb Zone: À quai -> Gestion complète des portes + interrupteur vers actions globales ; En ligne -> grille 5x2 */}
+          <div className="flex shrink-0 items-stretch gap-1.5">
+          {isDockedAtPlatform && !dockShowGlobalControls ? (
             <div
               className={`grid w-[368px] shrink-0 grid-cols-6 gap-1.5 rounded-xl border p-2 ${
                 isT14
@@ -2051,6 +2056,37 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </button>
           </div>
           )}
+          {isDockedAtPlatform && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('INTERFACE');
+                setDockShowGlobalControls((v) => !v);
+              }}
+              title={
+                dockShowGlobalControls
+                  ? 'Revenir aux actions précises des portes'
+                  : 'Basculer vers les actions globales du tram'
+              }
+              className={`flex w-[34px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border px-0.5 text-[9px] font-bold uppercase tracking-wider transition active:scale-95 ${
+                dockShowGlobalControls
+                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                  : isT14
+                    ? 'border-[#00A88F]/40 bg-[#0A1724] text-[#5CE1CC] hover:bg-[#112438]'
+                    : 'border-slate-700 bg-[#0D151E] text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <span
+                className={`h-2.5 w-2.5 rounded-full transition ${
+                  dockShowGlobalControls ? 'bg-amber-300' : 'bg-sky-400'
+                }`}
+              />
+              <span className="[writing-mode:vertical-rl] rotate-180">
+                {dockShowGlobalControls ? 'Portes' : 'Rame'}
+              </span>
+            </button>
+          )}
+          </div>
         </div>
       </footer>
       )}

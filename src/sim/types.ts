@@ -196,6 +196,7 @@ export interface RoadVehicle {
   honkedAt: boolean;
   strandedOnRails?: boolean;
   crashed?: boolean;
+  forceClearRails?: boolean;
   roundaboutAngleRad?: number;
   roundaboutPhase?: 'APPROACH' | 'RING' | 'EXIT';
   roundaboutArmSide?: -1 | 1;
@@ -367,6 +368,7 @@ export interface OppositeTram {
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
   alightBeforeBoardPending?: boolean;
   inInterruptedZone?: boolean;
+  antiBugStuckSec?: number;
 }
 
 export interface AheadTram {
@@ -415,6 +417,7 @@ export interface AheadTram {
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
   alightBeforeBoardPending?: boolean;
   inInterruptedZone?: boolean;
+  antiBugStuckSec?: number;
 }
 
 export type PccTramDebugAction =

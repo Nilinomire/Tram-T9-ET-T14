@@ -3755,9 +3755,11 @@ export class CabViewRenderer {
         const platSide = centerX < -1.8 ? 'LEFT' : (nearSt?.platformSide ?? 'RIGHT');
         const negOp = platSide === 'LEFT' ? Array(aiDoorCnt).fill(aiOpen) : Array(aiDoorCnt).fill(0);
         const posOp = platSide === 'RIGHT' ? Array(aiDoorCnt).fill(aiOpen) : Array(aiDoorCnt).fill(0);
+        const noPaxDisp = engine.getAiNoPassengersDisplay(boardedAhead);
         const isStoppingOrAtStop =
-          boardedAhead.doorState !== 'CLOSED' ||
-          (nextStObj !== undefined && Math.abs(nextStObj.s - boardedAhead.s) <= 135);
+          !noPaxDisp &&
+          (boardedAhead.doorState !== 'CLOSED' ||
+            (nextStObj !== undefined && Math.abs(nextStObj.s - boardedAhead.s) <= 135));
         items.push({
           dist: 0.4,
           draw: () =>
@@ -3770,15 +3772,15 @@ export class CabViewRenderer {
               true,
               boardedAhead.passengerCount,
               engine.getCurrentHourDecimal(),
-              boardedAhead.destinationLabel,
-              nextSt,
+              noPaxDisp ?? boardedAhead.destinationLabel,
+              noPaxDisp ?? nextSt,
               timeMs,
               negOp,
               posOp,
               {
-                upcomingStops,
+                upcomingStops: noPaxDisp ? [noPaxDisp] : upcomingStops,
                 isStoppingOrAtStop,
-                stopDisplayName: nearSt?.name ?? nextSt,
+                stopDisplayName: noPaxDisp ?? nearSt?.name ?? nextSt,
               }
             ),
         });
@@ -3806,9 +3808,11 @@ export class CabViewRenderer {
         const onTrack1Side = centerX > -1.8;
         const negOp = onTrack1Side ? Array(aiDoorCnt).fill(0) : Array(aiDoorCnt).fill(aiOpen);
         const posOp = onTrack1Side ? Array(aiDoorCnt).fill(aiOpen) : Array(aiDoorCnt).fill(0);
+        const noPaxDisp = engine.getAiNoPassengersDisplay(boardedOpp);
         const isStoppingOrAtStop =
-          boardedOpp.doorState !== 'CLOSED' ||
-          (nextOppObj !== undefined && Math.abs(nextOppObj.s - aiLen - boardedOpp.s) <= 135);
+          !noPaxDisp &&
+          (boardedOpp.doorState !== 'CLOSED' ||
+            (nextOppObj !== undefined && Math.abs(nextOppObj.s - aiLen - boardedOpp.s) <= 135));
         items.push({
           dist: 0.4,
           draw: () =>
@@ -3821,15 +3825,15 @@ export class CabViewRenderer {
               true,
               boardedOpp.passengerCount ?? 110,
               engine.getCurrentHourDecimal(),
-              boardedOpp.destinationLabel,
-              nextOppSt,
+              noPaxDisp ?? boardedOpp.destinationLabel,
+              noPaxDisp ?? nextOppSt,
               timeMs,
               negOp,
               posOp,
               {
-                upcomingStops,
+                upcomingStops: noPaxDisp ? [noPaxDisp] : upcomingStops,
                 isStoppingOrAtStop,
-                stopDisplayName: nextOppObj?.name ?? nextOppSt,
+                stopDisplayName: noPaxDisp ?? nextOppObj?.name ?? nextOppSt,
               }
             ),
         });
@@ -8194,12 +8198,14 @@ export class CabViewRenderer {
           upcomingStops.push(st.name);
         }
       }
+      const playerNoPaxDisp = engine.getPlayerNoPassengersDisplay();
       const isStoppingOrAtStop =
-        tram.doorState !== 'CLOSED' ||
-        Boolean(atPlat) ||
-        (distToNextM <= 135 &&
-          tram.terminusPhase !== 'IN_TIROIR' &&
-          tram.terminusPhase !== 'TO_DEPOT');
+        !playerNoPaxDisp &&
+        (tram.doorState !== 'CLOSED' ||
+          Boolean(atPlat) ||
+          (distToNextM <= 135 &&
+            tram.terminusPhase !== 'IN_TIROIR' &&
+            tram.terminusPhase !== 'TO_DEPOT'));
       this.drawCitadisSaloonInterior(
         ctx,
         cam,
@@ -8209,15 +8215,15 @@ export class CabViewRenderer {
         tram.powered,
         tram.passengerCount,
         engine.getCurrentHourDecimal(),
-        destStation?.name ?? 'Orly',
-        nextStationName,
+        playerNoPaxDisp ?? destStation?.name ?? 'Orly',
+        playerNoPaxDisp ?? nextStationName,
         timeMs,
         worldNegXDoors,
         worldPosXDoors,
         {
-          upcomingStops,
+          upcomingStops: playerNoPaxDisp ? [playerNoPaxDisp] : upcomingStops,
           isStoppingOrAtStop,
-          stopDisplayName: atPlat?.name ?? nextStationName,
+          stopDisplayName: playerNoPaxDisp ?? atPlat?.name ?? nextStationName,
         }
       );
       return;
@@ -8255,7 +8261,8 @@ export class CabViewRenderer {
 
     const playerDestInfo = engine.getPlayerDestinationInfo();
     const canonDest = playerDestInfo.label;
-    const destLabel = tram.powered ? `${engine.lineId} ${canonDest.toUpperCase()}` : 'HORS SERVICE';
+    const destLabel =
+      engine.getPlayerNoPassengersDisplay() ?? `${engine.lineId} ${canonDest.toUpperCase()}`;
     const moduleCount = engine.lineId === 'T14' ? 4 : 7;
     const moduleStride = tram.lengthM / moduleCount;
     const liveryMain = engine.lineId === 'T14' ? T14_COLORS.lineTurquoise : '#0066CC';
@@ -10048,15 +10055,15 @@ export class CabViewRenderer {
     const headX = getCenterX(sHead);
     const tailX = getCenterX(sTail);
     const isShuntingOut = opp.turnaroundPhase === 'SHUNT_TO_DEPARTURE';
+    const oppDestText =
+      engine.getAiNoPassengersDisplay(opp) ?? `${engine.lineId} ${opp.destinationLabel}`;
     const pHead = cam.projectRaw(headX, 1.5, sHead);
     if (pHead.rz > -10 && pHead.rz < maxDrawDist + 20) {
       items.push({
         dist: pHead.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, headX, sHead, halfW, tramH, {
-            destText: opp.inInterruptedZone
-              ? 'Sans voyageurs'
-              : `${engine.lineId} ${opp.destinationLabel}`,
+            destText: oppDestText,
             isHeadEnd: !isShuntingOut,
             headlightsOn: opp.headlights,
             powered: true,
@@ -10075,9 +10082,7 @@ export class CabViewRenderer {
         dist: pTail.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, tailX, sTail, halfW, tramH, {
-            destText: opp.inInterruptedZone
-              ? 'Sans voyageurs'
-              : `${engine.lineId} ${opp.destinationLabel}`,
+            destText: oppDestText,
             isHeadEnd: isShuntingOut,
             headlightsOn: isShuntingOut && opp.headlights,
             powered: true,
@@ -10415,15 +10420,15 @@ export class CabViewRenderer {
     const rearX = getCenterX(sRear);
     const frontX = getCenterX(sFront);
 
+    const aheadDestText =
+      engine.getAiNoPassengersDisplay(ahead) ?? `${engine.lineId} ${ahead.destinationLabel}`;
     const pRear = cam.projectRaw(rearX, 1.5, sRear);
     if (pRear.rz > -10 && pRear.rz < maxDrawDist + 20) {
       items.push({
         dist: pRear.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, rearX, sRear, halfW, tramH, {
-            destText: ahead.inInterruptedZone
-              ? 'Sans voyageurs'
-              : `${engine.lineId} ${ahead.destinationLabel}`,
+            destText: aheadDestText,
             isHeadEnd: false,
             headlightsOn: false,
             powered: true,
@@ -10442,9 +10447,7 @@ export class CabViewRenderer {
         dist: pFront.rz,
         draw: () => {
           this.drawCitadisEndMask3D(ctx, cam, frontX, sFront, halfW, tramH, {
-            destText: ahead.inInterruptedZone
-              ? 'Sans voyageurs'
-              : `${engine.lineId} ${ahead.destinationLabel}`,
+            destText: aheadDestText,
             isHeadEnd: true,
             headlightsOn: true,
             powered: true,

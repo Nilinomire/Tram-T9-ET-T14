@@ -457,6 +457,7 @@ export class TramSimulationEngine {
   private playerGongCount = 0;
   private playerGongLastRealSec = -999;
   private accidentRecovery: AccidentRecoveryState | null = null;
+  private antiBugCheckAccumSec = 0;
 
   constructor() {
     this.tram = this.createInitialTramState(0);
@@ -893,6 +894,7 @@ export class TramSimulationEngine {
     this.playerGongCount = 0;
     this.playerGongLastRealSec = -999;
     this.accidentRecovery = null;
+    this.antiBugCheckAccumSec = 0;
     this.paceAssignedAtSec.clear();
     this.playerPaceSetAtSimSec = -999;
     this.playerPaceMode = 'NORMAL';
@@ -5329,6 +5331,56 @@ export class TramSimulationEngine {
     return this.getLineTerminusS();
   }
 
+  public isPlayerNoPassengers(): boolean {
+    const phase = this.tram.terminusPhase ?? 'NONE';
+    return Boolean(
+      !this.tram.powered ||
+      this.evacuatedEmptyRun ||
+      this.playerLockedToOrlyDepot ||
+      phase === 'TO_DEPOT' ||
+      phase === 'FROM_DEPOT' ||
+      this.tram.damaged ||
+      this.accidentRecovery?.involvingPlayer
+    );
+  }
+
+  public getPlayerNoPassengersDisplay(): string | null {
+    const phase = this.tram.terminusPhase ?? 'NONE';
+    if (!this.tram.powered) return 'HORS SERVICE';
+    if (this.tram.damaged || this.accidentRecovery?.involvingPlayer) {
+      return 'HORS SERVICE · DÉPÔT';
+    }
+    if (this.playerLockedToOrlyDepot || phase === 'TO_DEPOT') {
+      return 'SANS VOYAGEURS · DÉPÔT';
+    }
+    if (this.evacuatedEmptyRun || phase === 'FROM_DEPOT') {
+      return 'SANS VOYAGEURS';
+    }
+    return null;
+  }
+
+  public isAiTramNoPassengers(ai: AheadTram | OppositeTram): boolean {
+    const phase = ai.turnaroundPhase ?? 'NONE';
+    return Boolean(
+      ai.retiringToOrlyDepot ||
+      ai.inInterruptedZone ||
+      ai.damaged ||
+      phase === 'TO_DEPOT' ||
+      phase === 'FROM_DEPOT' ||
+      /sans voyageur|hors service|d[ée]p[ôo]t/i.test(ai.destinationLabel ?? '')
+    );
+  }
+
+  public getAiNoPassengersDisplay(ai: AheadTram | OppositeTram): string | null {
+    if (!this.isAiTramNoPassengers(ai)) return null;
+    const phase = ai.turnaroundPhase ?? 'NONE';
+    if (ai.damaged) return 'HORS SERVICE';
+    if (ai.retiringToOrlyDepot || phase === 'TO_DEPOT') {
+      return 'SANS VOYAGEURS · DÉPÔT';
+    }
+    return 'SANS VOYAGEURS';
+  }
+
   public getPlayerDestinationInfo(): {
     station: RouteStation;
     label: string;
@@ -6070,6 +6122,43 @@ export class TramSimulationEngine {
         if (targetIx) {
           this.forceSignalDetectionAtCab(targetIx, isCabA, false);
           this.playerGongCount = 0;
+        }
+      }
+      // Si plusieurs coups de gong rapides à faible vitesse, force une voiture non accidentée trop proche des rails à dégager
+      if (this.playerGongCount >= 2 && Math.abs(this.tram.speedKmh) < 10) {
+        let clearedAny = false;
+        for (const ix of this.intersections) {
+          if (ix.kind !== 'INTERSECTION' || Math.abs(ix.s - this.tram.s) > 45) continue;
+          const isRb = Boolean(ix.isRoundabout);
+          const rbRadius = ix.roundaboutRadiusM ?? 20;
+          const cx = -1.8;
+          for (const v of ix.vehicles) {
+            if (v.crashed || v.strandedOnRails || v.forceClearRails || v.speedMs >= 2.2) continue;
+            if (isRb) {
+              if ((v.roundaboutPhase ?? 'RING') !== 'RING') continue;
+              const laneR =
+                v.roundaboutRingRadiusM ??
+                getRoundaboutLaneRadius(rbRadius, v.roundaboutLaneIdx ?? 0);
+              const ang = v.roundaboutAngleRad ?? 0;
+              const xPos = cx + Math.cos(ang) * laneR;
+              const sinA = Math.sin(ang);
+              if (Math.abs(sinA) > 0.35 && xPos >= -14.5 && xPos <= 11.0) {
+                v.forceClearRails = true;
+                v.honkedAt = true;
+                v.braking = false;
+                clearedAny = true;
+              }
+            } else if (Math.abs(v.lateralPos) < 10.5) {
+              v.forceClearRails = true;
+              v.honkedAt = true;
+              v.braking = false;
+              clearedAny = true;
+            }
+          }
+        }
+        if (clearedAny) {
+          this.playerGongCount = 0;
+          this.pushToast('La voiture avance pour dégager les rails.', 'INFO');
         }
       }
     }
@@ -9624,13 +9713,17 @@ export class TramSimulationEngine {
     }
 
     // 3. AI Ahead vs Opposite (aiguillages / tiroirs / contre-sens)
+    let deleteAheadIds: Set<string> | null = null;
+    let deleteOppIds: Set<string> | null = null;
     for (let i = 0; i < this.aheadTrams.length; i++) {
       const a = this.aheadTrams[i];
       if (a.turnaroundPhase === 'TO_DEPOT' || a.turnaroundPhase === 'FROM_DEPOT') continue;
+      if (deleteAheadIds?.has(a.id)) continue;
       const aMidX = ((a.lateralX ?? 0) + (a.tailLateralX ?? 0)) * 0.5;
       for (let j = 0; j < this.oppositeTrams.length; j++) {
         const o = this.oppositeTrams[j];
         if (o.turnaroundPhase === 'TO_DEPOT' || o.turnaroundPhase === 'FROM_DEPOT') continue;
+        if (deleteOppIds?.has(o.id)) continue;
         const aMinS = a.s - TRAM_LENGTH_M;
         const aMaxS = a.s;
         const oMinS = o.s;
@@ -9639,6 +9732,37 @@ export class TramSimulationEngine {
         if (overlapS <= 0.005) continue;
         const oMidX = ((o.lateralX ?? -3.6) + (o.tailLateralX ?? -3.6)) * 0.5;
         if (Math.abs(aMidX - oMidX) >= 1.75) continue;
+
+        // Anti-bug face-à-face hors manœuvre de retournement : supprimer la rame en contresens
+        if (
+          (a.turnaroundPhase ?? 'NONE') === 'NONE' &&
+          (o.turnaroundPhase ?? 'NONE') === 'NONE'
+        ) {
+          const aWrong = Math.abs(a.lateralX ?? 0) > 1.8;
+          const oWrong = Math.abs((o.lateralX ?? -3.6) + 3.6) > 1.8;
+          const removeAhead = aWrong && !oWrong ? true : oWrong && !aWrong ? false : a.speedMs <= o.speedMs;
+          if (removeAhead) {
+            if (!deleteAheadIds) deleteAheadIds = new Set<string>();
+            deleteAheadIds.add(a.id);
+            this.logPccDecision(
+              'RECOVERY',
+              'Anti-bug · Contresens supprimé',
+              `Rame ${a.id} retirée automatiquement (face-à-face en contresens avec ${o.id}).`
+            );
+            this.sielCache.clear();
+            break;
+          } else {
+            if (!deleteOppIds) deleteOppIds = new Set<string>();
+            deleteOppIds.add(o.id);
+            this.logPccDecision(
+              'RECOVERY',
+              'Anti-bug · Contresens supprimé',
+              `Rame ${o.id} retirée automatiquement (face-à-face en contresens avec ${a.id}).`
+            );
+            this.sielCache.clear();
+            continue;
+          }
+        }
 
         const aOnNegSide = (aMinS + aMaxS) * 0.5 <= (oMinS + oMaxS) * 0.5;
         const aEnd: 'POS_S' | 'NEG_S' = aOnNegSide ? 'POS_S' : 'NEG_S';
@@ -9687,6 +9811,12 @@ export class TramSimulationEngine {
           );
         }
       }
+    }
+    if (deleteAheadIds) {
+      this.aheadTrams = this.aheadTrams.filter((a) => !deleteAheadIds!.has(a.id));
+    }
+    if (deleteOppIds) {
+      this.oppositeTrams = this.oppositeTrams.filter((o) => !deleteOppIds!.has(o.id));
     }
 
     // 4. AI Ahead vs Ahead (rattrapage sur Voie 1 : +s)
@@ -10277,6 +10407,138 @@ export class TramSimulationEngine {
       'Information voyageurs : les secours ont dégagé les voies. Le trafic reprend progressivement sur l’ensemble de la ligne.',
       'ALERT'
     );
+  }
+
+  private updateAntiBugWatchdog(dt: number) {
+    this.antiBugCheckAccumSec += dt;
+    if (this.antiBugCheckAccumSec < 1.0) return;
+    const elapsed = this.antiBugCheckAccumSec;
+    this.antiBugCheckAccumSec = 0;
+
+    if (this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED') return;
+
+    const resetAiInPlace = (ai: AheadTram | OppositeTram, label: string) => {
+      ai.speedMs = 0;
+      ai.braking = false;
+      ai.doorState = 'CLOSED';
+      ai.dwellTimer = 0;
+      ai.delayTimer = 0;
+      ai.delayedReason = null;
+      ai.aiIncidentChoice = null;
+      ai.aiCautionSpeedKmh = null;
+      ai.aiCautionTimer = 0;
+      ai.signalWaitSec = 0;
+      ai.plannedHoldSec = 0;
+      ai.closedStallSec = 0;
+      ai.antiBugStuckSec = 0;
+      ai.alightBeforeBoardPending = false;
+      ai.lastServedStationId = null;
+      this.sielCache.clear();
+      this.logPccDecision(
+        'RECOVERY',
+        `Anti-bug · Réinit. auto ${label}`,
+        `Rame bloquée sans cause apparente pendant 8 min jeu : IA réinitialisée sur place.`
+      );
+    };
+
+    const isBlockedBySignalAhead = (s: number, isAhead: boolean): boolean => {
+      for (let i = 0; i < this.intersections.length; i++) {
+        const ix = this.intersections[i];
+        const dist = isAhead ? ix.s - s : s - ix.s;
+        if (dist < -1.0 || dist > 26) continue;
+        if ((ix.faultTimer ?? 0) > 0) return true;
+        const aspect = isAhead ? ix.r17 : (ix.r17Rev ?? ix.r17);
+        if (aspect === 'HORIZONTAL') return true;
+      }
+      return false;
+    };
+
+    const isBlockedByTramAhead = (
+      s: number,
+      x: number,
+      selfId: string,
+      isAhead: boolean
+    ): boolean => {
+      const playerRearGap = isAhead
+        ? this.tram.s - s
+        : s - this.tram.s;
+      if (playerRearGap > 0 && playerRearGap < 68 && Math.abs(this.tram.lateralX - x) < 2.2) {
+        return true;
+      }
+      for (let i = 0; i < this.aheadTrams.length; i++) {
+        const o = this.aheadTrams[i];
+        if (o.id === selfId) continue;
+        const gap = isAhead ? o.s - s : s - o.s;
+        if (gap > 0 && gap < 68 && Math.abs((o.lateralX ?? 0) - x) < 2.2) return true;
+      }
+      for (let i = 0; i < this.oppositeTrams.length; i++) {
+        const o = this.oppositeTrams[i];
+        if (o.id === selfId) continue;
+        const gap = isAhead ? o.s - s : s - o.s;
+        if (gap > 0 && gap < 68 && Math.abs((o.lateralX ?? -3.6) - x) < 2.2) return true;
+      }
+      return false;
+    };
+
+    for (let i = 0; i < this.aheadTrams.length; i++) {
+      const a = this.aheadTrams[i];
+      if (
+        a.speedMs >= 0.15 ||
+        a.doorState !== 'CLOSED' ||
+        (a.turnaroundPhase ?? 'NONE') !== 'NONE' ||
+        a.damaged ||
+        (a.delayTimer ?? 0) > 0 ||
+        (a.plannedHoldSec ?? 0) > 0 ||
+        a.inInterruptedZone ||
+        this.isTrafficInterruptedAt(a.s)
+      ) {
+        a.antiBugStuckSec = 0;
+        continue;
+      }
+      if (
+        isBlockedBySignalAhead(a.s, true) ||
+        isBlockedByTramAhead(a.s, a.lateralX ?? 0, a.id, true)
+      ) {
+        a.antiBugStuckSec = 0;
+        continue;
+      }
+      const nextStuck = (a.antiBugStuckSec ?? 0) + elapsed;
+      if (nextStuck >= 480) {
+        resetAiInPlace(a, a.id);
+      } else {
+        a.antiBugStuckSec = nextStuck;
+      }
+    }
+
+    for (let i = 0; i < this.oppositeTrams.length; i++) {
+      const o = this.oppositeTrams[i];
+      if (
+        o.speedMs >= 0.15 ||
+        o.doorState !== 'CLOSED' ||
+        (o.turnaroundPhase ?? 'NONE') !== 'NONE' ||
+        o.damaged ||
+        (o.delayTimer ?? 0) > 0 ||
+        (o.plannedHoldSec ?? 0) > 0 ||
+        o.inInterruptedZone ||
+        this.isTrafficInterruptedAt(o.s)
+      ) {
+        o.antiBugStuckSec = 0;
+        continue;
+      }
+      if (
+        isBlockedBySignalAhead(o.s, false) ||
+        isBlockedByTramAhead(o.s, o.lateralX ?? -3.6, o.id, false)
+      ) {
+        o.antiBugStuckSec = 0;
+        continue;
+      }
+      const nextStuck = (o.antiBugStuckSec ?? 0) + elapsed;
+      if (nextStuck >= 480) {
+        resetAiInPlace(o, o.id);
+      } else {
+        o.antiBugStuckSec = nextStuck;
+      }
+    }
   }
 
   private updateAccidentRecovery(dt: number) {
@@ -14322,6 +14584,7 @@ export class TramSimulationEngine {
             opp.provisionalShortTurnS != null &&
             Math.abs(st.s - opp.provisionalShortTurnS) < 12;
           const isOppFinal = st.id === origStation.id || isOppPersonalTp;
+          if (this.isAiTramNoPassengers(opp) && !isOppFinal) continue;
           const isSkipped =
             ((opp.skipNextStop && opp.skipTargetStationId === st.id) ||
               this.closedStationIds.has(st.id)) &&
@@ -15209,6 +15472,9 @@ export class TramSimulationEngine {
 
     // Procédure réaliste de retrait de rame et dégagement après accident / collision
     this.updateAccidentRecovery(dt);
+
+    // Watchdog anti-bug léger (1×/s sim) : réinitialise toute rame IA bloquée sans raison ≥ 8 min jeu
+    this.updateAntiBugWatchdog(dt);
 
     // Gestion d'une interruption temporaire de trafic en cours
     if (this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED') {
@@ -17792,6 +18058,7 @@ export class TramSimulationEngine {
         for (let i = 0; i < this.stations.length; i++) {
           const st = this.stations[i];
           if (st.s > targetTermS + 2) break;
+          if (this.isAiTramNoPassengers(ahead) && st.id !== targetTermSt.id) continue;
           if (
             ((ahead.skipNextStop && ahead.skipTargetStationId === st.id) ||
               this.closedStationIds.has(st.id)) &&
@@ -19175,28 +19442,57 @@ export class TramSimulationEngine {
             }
           }
 
-          // Le signal de sortie s'active pour le joueur UNIQUEMENT lorsqu'on a appuyé sur fermer les portes (même si une porte est bloquée)
-          const playerReadyToDepart =
-            playerAtExit &&
-            this.exitSigArmedId === ix.id &&
+          const playerNoPax = this.isPlayerNoPassengers();
+          const aheadNoPax = aheadAtExit !== undefined && this.isAiTramNoPassengers(aheadAtExit);
+          let aheadNoPaxApproaching = false;
+          if (st) {
+            for (let ai = 0; ai < this.aheadTrams.length; ai++) {
+              const a = this.aheadTrams[ai];
+              if (!this.isAiTramNoPassengers(a)) continue;
+              const ad = ix.s - a.s;
+              if (ad >= -2 && ad <= 115 && this.getAheadTramCenterX(a, a.s) >= -1.8) {
+                aheadNoPaxApproaching = true;
+                break;
+              }
+            }
+          }
+          const playerNoPaxApproaching =
+            playerNoPax &&
+            isCabA &&
+            !bypassTrack1ForDivertedPlayer &&
             !playerUnattendedParked &&
-            this.tram.powered;
+            this.tram.powered &&
+            dist >= -2 &&
+            dist <= 115;
+
+          // Le signal de sortie s'active pour le joueur lorsqu'on a appuyé sur fermer les portes,
+          // OU automatiquement dès l'approche si la rame circule sans voyageurs.
+          const playerReadyToDepart =
+            (playerAtExit &&
+              (this.exitSigArmedId === ix.id || playerNoPax) &&
+              !playerUnattendedParked &&
+              this.tram.powered) ||
+            playerNoPaxApproaching;
 
           const aheadWaitingReg =
             aheadAtExit !== undefined &&
+            !aheadNoPax &&
             aheadAtExit.turnaroundPhase === 'AT_DEPARTURE_PLATFORM' &&
             (aheadAtExit.returnDepartureSimSec ?? 0) > this.telemetry.simTimeSec + 2.5;
           const aheadDwelling =
             aheadAtExit !== undefined &&
+            !aheadNoPax &&
             (aheadAtExit.doorState === 'OPEN' ||
               aheadAtExit.doorState === 'OPENING' ||
               aheadAtExit.delayTimer > 0 ||
               aheadWaitingReg);
           const aheadReadyToDepart =
-            aheadAtExit !== undefined &&
-            !aheadWaitingReg &&
-            aheadAtExit.delayTimer <= 0 &&
-            (aheadAtExit.doorState === 'CLOSING' || aheadAtExit.doorState === 'CLOSED');
+            aheadNoPaxApproaching ||
+            (aheadAtExit !== undefined &&
+              (aheadNoPax ||
+                (!aheadWaitingReg &&
+                  aheadAtExit.delayTimer <= 0 &&
+                  (aheadAtExit.doorState === 'CLOSING' || aheadAtExit.doorState === 'CLOSED'))));
 
           const blockingDwelling =
             playerAtExit && (!aheadAtExit || this.tram.s > aheadAtExit.s + 2)
@@ -19220,11 +19516,14 @@ export class TramSimulationEngine {
               ix.loopTriggered = true;
               ix.sacDiamond = true;
               ix.minRoadGreenLeft =
-                aheadAtExit?.turnaroundPhase === 'NONE' || aheadAtExit?.doorState === 'CLOSED'
+                playerNoPaxApproaching ||
+                aheadNoPaxApproaching ||
+                aheadAtExit?.turnaroundPhase === 'NONE' ||
+                aheadAtExit?.doorState === 'CLOSED'
                   ? 0.25 + Math.random() * 0.45
                   : 0.4 + Math.random() * 1.0;
             }
-          } else if (!playerAtExit && !aheadAtExit) {
+          } else if (!playerAtExit && !aheadAtExit && !playerNoPaxApproaching && !aheadNoPaxApproaching) {
             ix.loopTriggered = false;
             ix.sacDiamond = false;
             ix.sacExclamation = false;
@@ -19993,27 +20292,31 @@ export class TramSimulationEngine {
         const beforeTrackStop = beforeTopCrossing || beforeBotCrossing;
 
         let shouldStop = false;
-        if (!insideRailsBox && beforeTrackStop && (!roadIsGreen || tramNearRing)) {
-          if (!(roadIsAmber && veh.speedMs > 7.4 && !veh.honkedAt)) {
-            shouldStop = true;
+        if (!veh.forceClearRails) {
+          if (!insideRailsBox && beforeTrackStop && (!roadIsGreen || tramNearRing)) {
+            if (!(roadIsAmber && veh.speedMs > 7.4 && !veh.honkedAt)) {
+              shouldStop = true;
+            }
           }
-        }
 
-        for (let j = 0; j < ix.vehicles.length; j++) {
-          if (i === j) continue;
-          const other = ix.vehicles[j];
-          if ((other.roundaboutPhase ?? 'RING') !== 'RING') continue;
-          const oLaneR =
-            other.roundaboutRingRadiusM ??
-            getRoundaboutLaneRadius(rbRadius, other.roundaboutLaneIdx ?? 0);
-          if (Math.abs(oLaneR - laneR) >= 2.2) continue;
-          const oAng = (((other.roundaboutAngleRad ?? 0) % twoPi) + twoPi) % twoPi;
-          const dAng = (oAng - ang + twoPi) % twoPi;
-          const arcGap = dAng * laneR - (other.lengthM + veh.lengthM) * 0.5;
-          if (arcGap > 0 && arcGap < 5.8 && !insideRailsBox) {
-            shouldStop = true;
-            break;
+          for (let j = 0; j < ix.vehicles.length; j++) {
+            if (i === j) continue;
+            const other = ix.vehicles[j];
+            if ((other.roundaboutPhase ?? 'RING') !== 'RING') continue;
+            const oLaneR =
+              other.roundaboutRingRadiusM ??
+              getRoundaboutLaneRadius(rbRadius, other.roundaboutLaneIdx ?? 0);
+            if (Math.abs(oLaneR - laneR) >= 2.2) continue;
+            const oAng = (((other.roundaboutAngleRad ?? 0) % twoPi) + twoPi) % twoPi;
+            const dAng = (oAng - ang + twoPi) % twoPi;
+            const arcGap = dAng * laneR - (other.lengthM + veh.lengthM) * 0.5;
+            if (arcGap > 0 && arcGap < 5.8 && !insideRailsBox) {
+              shouldStop = true;
+              break;
+            }
           }
+        } else if (xPos > 11.5 || xPos < -15.0 || Math.abs(sinA) <= 0.35) {
+          veh.forceClearRails = false;
         }
 
         if (shouldStop) {
@@ -20021,7 +20324,10 @@ export class TramSimulationEngine {
           veh.speedMs = Math.max(0, veh.speedMs - (veh.honkedAt ? 10.5 : 8.0) * dt);
         } else {
           veh.braking = false;
-          veh.speedMs = Math.min(veh.maxSpeedMs, veh.speedMs + (insideRailsBox ? 7.0 : 3.3) * dt);
+          veh.speedMs = Math.min(
+            veh.maxSpeedMs,
+            veh.speedMs + (insideRailsBox || veh.forceClearRails ? 7.0 : 3.3) * dt
+          );
         }
 
         const dsRing = veh.speedMs * dt;
@@ -20199,22 +20505,29 @@ export class TramSimulationEngine {
       }
 
       const insideRailsBox = Math.abs(veh.lateralPos) < (ix.isLevelCrossing ? 3.5 : 7.2);
-      if (insideRailsBox) {
-        // Véhicule engagé dans le gabarit des voies : accélère franchement pour libérer les voies sans bloquer les trams !
+      if (veh.forceClearRails) {
         shouldStop = false;
-      } else if (tramNearBox && distToStopLine > -0.5 && distToStopLine < (ix.isLevelCrossing ? 34 : 22)) {
-        shouldStop = true;
-      }
-
-      // Check car ahead in same lane
-      for (let j = 0; j < ix.vehicles.length; j++) {
-        if (i === j) continue;
-        const other = ix.vehicles[j];
-        if (other.lane !== veh.lane) continue;
-        const gap = (other.lateralPos - veh.lateralPos) * dir - (other.lengthM + veh.lengthM) * 0.5;
-        if (gap > 0 && gap < 8.5 && !insideRailsBox) {
+        if (Math.abs(veh.lateralPos) > 12.0) {
+          veh.forceClearRails = false;
+        }
+      } else {
+        if (insideRailsBox) {
+          // Véhicule engagé dans le gabarit des voies : accélère franchement pour libérer les voies sans bloquer les trams !
+          shouldStop = false;
+        } else if (tramNearBox && distToStopLine > -0.5 && distToStopLine < (ix.isLevelCrossing ? 34 : 22)) {
           shouldStop = true;
-          break;
+        }
+
+        // Check car ahead in same lane
+        for (let j = 0; j < ix.vehicles.length; j++) {
+          if (i === j) continue;
+          const other = ix.vehicles[j];
+          if (other.lane !== veh.lane) continue;
+          const gap = (other.lateralPos - veh.lateralPos) * dir - (other.lengthM + veh.lengthM) * 0.5;
+          if (gap > 0 && gap < 8.5 && !insideRailsBox) {
+            shouldStop = true;
+            break;
+          }
         }
       }
 
@@ -20224,7 +20537,10 @@ export class TramSimulationEngine {
         veh.speedMs = Math.max(0, veh.speedMs - decel * dt);
       } else {
         veh.braking = false;
-        veh.speedMs = Math.min(veh.maxSpeedMs, veh.speedMs + (insideRailsBox ? 7.2 : 3.6) * dt);
+        veh.speedMs = Math.min(
+          veh.maxSpeedMs,
+          veh.speedMs + (insideRailsBox || veh.forceClearRails ? 7.2 : 3.6) * dt
+        );
       }
 
       veh.lateralPos += dir * veh.speedMs * dt;
@@ -21578,7 +21894,7 @@ export class TramSimulationEngine {
     const isOriginDep = st.order === 1;
     if (!isBeyondProvisional) {
       for (const a of this.aheadTrams) {
-        if (a.inInterruptedZone) continue;
+        if (a.inInterruptedZone || this.isAiTramNoPassengers(a)) continue;
         const phase = a.turnaroundPhase ?? 'NONE';
         if (phase === 'TO_DEPOT') continue;
         if (!isOriginDep && (phase === 'SHUNT_TO_TIROIR' || phase === 'IN_TIROIR' || phase === 'FROM_DEPOT')) continue;
@@ -21707,7 +22023,7 @@ export class TramSimulationEngine {
         }
         const turningOpps = this.oppositeTrams
           .filter((opp) => {
-            if (opp.retiringToOrlyDepot) return false;
+            if (opp.retiringToOrlyDepot || this.isAiTramNoPassengers(opp)) return false;
             const oppPhase = opp.turnaroundPhase ?? 'NONE';
             if (oppPhase === 'TO_DEPOT') return false;
             if (isLocalDownstreamTp) {
@@ -21788,7 +22104,7 @@ export class TramSimulationEngine {
         !playerOutOfServiceOrly &&
         this.tram.activeCab === 'A' &&
         (this.tram.s <= st.s + 3 || playerAtQuai1) &&
-        !this.evacuatedEmptyRun
+        !this.isPlayerNoPassengers()
       ) {
         if (isOriginDep) {
           const depSec = this.tram.returnDepartureSimSec ?? st.scheduledDepartureSec;
@@ -21950,7 +22266,7 @@ export class TramSimulationEngine {
     const isTermDepPlatform = st.id === activeTerm.id;
     if (!isBeyondProvisional) {
       for (const opp of this.oppositeTrams) {
-        if (opp.inInterruptedZone) continue;
+        if (opp.inInterruptedZone || this.isAiTramNoPassengers(opp)) continue;
         const phase = opp.turnaroundPhase ?? 'NONE';
         if (phase === 'TO_DEPOT') continue;
         if (!isTermDepPlatform && (phase === 'SHUNT_TO_TIROIR' || phase === 'IN_TIROIR' || phase === 'FROM_DEPOT')) {
@@ -22073,7 +22389,7 @@ export class TramSimulationEngine {
         }
         const turningAheads = this.aheadTrams
           .filter((a) => {
-            if (a.retiringToOrlyDepot) return false;
+            if (a.retiringToOrlyDepot || this.isAiTramNoPassengers(a)) return false;
             const targetTpS = isLocalUpstreamTp ? st.s : activeTerm.s;
             if (isLocalUpstreamTp) {
               if (
@@ -22152,7 +22468,7 @@ export class TramSimulationEngine {
             this.tram.activeCab === 'A' &&
             (this.tram.terminusPhase === 'AT_ARRIVAL_PLATFORM' ||
               this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM'))) &&
-        !this.evacuatedEmptyRun;
+        !this.isPlayerNoPassengers();
       if (playerAtTermDep) {
         const depSec =
           this.tram.returnDepartureSimSec ??
@@ -22180,7 +22496,7 @@ export class TramSimulationEngine {
           !playerSkipsDir2 &&
           this.tram.activeCab === 'B' &&
           (this.tram.s >= oppStopS - 3 || playerAtQuai2) &&
-          !this.evacuatedEmptyRun
+          !this.isPlayerNoPassengers()
         ) {
           const dist = Math.max(0, this.tram.s - oppStopS);
           const approaching =
@@ -23677,6 +23993,7 @@ export class TramSimulationEngine {
       ai.signalWaitSec = 0;
       ai.plannedHoldSec = 0;
       ai.closedStallSec = 0;
+      ai.antiBugStuckSec = 0;
       ai.alightBeforeBoardPending = false;
       ai.damaged = false;
       ai.damagedWorldEnd = undefined;
