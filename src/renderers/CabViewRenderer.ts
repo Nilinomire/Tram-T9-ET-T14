@@ -22,12 +22,14 @@ import {
 } from './t14Renderer';
 import {
   M7_COLORS,
-  drawM7MetroSignal3D,
+  M7BlockAspect,
+  StationSliceInfo,
+  drawM7BlockSignal3D,
   drawM7SielBoard,
-  drawM7StationSignage,
-  drawM7TunnelSlice,
+  drawM7StationDetails,
   drawM7UndergroundBackdrop,
-  drawMf77EndMask3D,
+  drawM7WorldSlice,
+  drawMf77FullTrain3D,
   drawMf77InteriorBanner,
 } from './m7Renderer';
 import { M7_OPPOSITE_TRACK_OFFSET_M } from '../sim/m7LineData';
@@ -1463,17 +1465,18 @@ export class CabViewRenderer {
 
     const isT14Line = engine.lineId === 'T14';
     if (engine.lineId === 'M7') {
-      const inStation = engine.stations.some((st) => Math.abs(cam.camS - st.s) < 55);
-      drawM7UndergroundBackdrop(ctx, width, height, cam.horizonY, inStation);
+      const inStation = engine.stations.some((st) => Math.abs(cam.camS - st.s) < 52);
+      drawM7UndergroundBackdrop(ctx, width, height, cam.horizonY, inStation, tram.headlights);
 
-      const sliceStep = 10;
-      const farS = Math.min(engine.routeLengthM + 260, cam.camS + 200);
-      const nearS = Math.max(-280, cam.camS - 18);
-      for (let sCur = farS; sCur > nearS; sCur -= sliceStep) {
-        const s0 = sCur - sliceStep;
-        const s1 = sCur;
-        const sMid = (s0 + s1) * 0.5;
-        let stHit = null;
+      // Découpe STRICTEMENT ancrée sur des multiples monde de 6 m (aucun glissement ni scintillement)
+      const step = 6;
+      const farS = Math.min(engine.routeLengthM + 260, Math.ceil((cam.camS + 228) / step) * step);
+      const nearS = Math.max(-280, Math.floor((cam.camS - 18) / step) * step);
+
+      for (let s0 = farS - step; s0 >= nearS; s0 -= step) {
+        const s1 = s0 + step;
+        const sMid = s0 + step * 0.5;
+        let stHit: StationSliceInfo | null = null;
         for (const st of engine.stations) {
           if (Math.abs(sMid - st.s) < 48) {
             stHit = {
@@ -1482,217 +1485,137 @@ export class CabViewRenderer {
               scenery: st.scenery,
               startS: st.s - 48,
               endS: st.s + 48,
+              style:
+                st.scenery === 'M7_BOX_CONCRETE' || st.scenery === 'M7_TERMINUS_MODERN'
+                  ? 'BOX'
+                  : 'VAULT',
             };
             break;
           }
         }
-        drawM7TunnelSlice(
+        drawM7WorldSlice(
           ctx,
           cam,
           s0,
           s1,
           stHit,
-          stHit?.scenery === 'M7_BOX_CONCRETE' || stHit?.scenery === 'M7_TERMINUS_MODERN'
-            ? 'BOX'
-            : 'VAULT',
           engine.direction,
           engine.routeLengthM,
-          engine.m7Branch
+          engine.m7Branch,
+          tram.headlights
         );
       }
 
-      // Rails de roulement Voie 1 & Voie 2 + traverses
-      const drawTrackPair = (centerX: number) => {
-        for (const off of [-0.7175, 0.7175]) {
-          const rx = centerX + off;
-          let started = false;
-          ctx.beginPath();
-          for (let sCur = nearS; sCur <= farS; sCur += 8) {
-            const p = cam.project(rx, 0.04, sCur);
-            if (!p) continue;
-            if (!started) {
-              ctx.moveTo(p.x, p.y);
-              started = true;
-            } else {
-              ctx.lineTo(p.x, p.y);
-            }
-          }
-          ctx.strokeStyle = '#94A3B8';
-          ctx.lineWidth = 2.4;
-          ctx.stroke();
-        }
-      };
-      // Ballast sombre
-      const b0L = cam.project(M7_OPPOSITE_TRACK_OFFSET_M - 1.5, 0.01, Math.max(nearS, cam.camS + 2));
-      const b0R = cam.project(1.5, 0.01, Math.max(nearS, cam.camS + 2));
-      const b1L = cam.project(M7_OPPOSITE_TRACK_OFFSET_M - 1.5, 0.01, farS);
-      const b1R = cam.project(1.5, 0.01, farS);
-      if (b0L && b0R && b1L && b1R) {
-        ctx.fillStyle = M7_COLORS.ballast;
-        ctx.beginPath();
-        ctx.moveTo(b0L.x, b0L.y);
-        ctx.lineTo(b1L.x, b1L.y);
-        ctx.lineTo(b1R.x, b1R.y);
-        ctx.lineTo(b0R.x, b0R.y);
-        ctx.closePath();
-        ctx.fill();
-      }
-      drawTrackPair(0);
-      drawTrackPair(M7_OPPOSITE_TRACK_OFFSET_M);
+      const hourDec = engine.getCurrentHourDecimal();
+      const clockLabel = `${String(Math.floor(hourDec) % 24).padStart(2, '0')}:${String(
+        Math.floor((hourDec % 1) * 60)
+      ).padStart(2, '0')}`;
+      const endOfSvc = hourDec >= 1.2 && hourDec < 5.0;
+      const destSouthLabel =
+        engine.direction === 'NORTHBOUND'
+          ? 'La Courneuve – 8 Mai'
+          : engine.m7Branch === 'VILLEJUIF'
+            ? 'Villejuif – L. Aragon'
+            : "Mairie d'Ivry";
+      const destNorthLabel =
+        engine.direction === 'NORTHBOUND'
+          ? engine.m7Branch === 'VILLEJUIF'
+            ? 'Villejuif – L. Aragon'
+            : "Mairie d'Ivry"
+          : 'La Courneuve – 8 Mai';
 
-      // Traverses régulières
-      ctx.strokeStyle = '#1E293B';
-      for (let sCur = Math.floor(nearS / 3) * 3; sCur <= farS; sCur += 3) {
-        const pL = cam.project(-1.05, 0.02, sCur);
-        const pR = cam.project(1.05, 0.02, sCur);
-        if (pL && pR && pL.rz > 2 && pL.rz < 110) {
-          ctx.lineWidth = Math.max(1, Math.min(4, pL.scale * 0.14));
-          ctx.beginPath();
-          ctx.moveTo(pL.x, pL.y);
-          ctx.lineTo(pR.x, pR.y);
-          ctx.stroke();
-        }
-      }
-
-      // Quais de station, signalétique bleue Sortie & écrans SIEL
+      // Mobilier des DEUX quais : plaques RATP + correspondances, Sortie bleue, bancs,
+      // SIEL, passagers en attente ET miroirs de quai aux extrémités
       for (const st of engine.stations) {
-        if (st.s < cam.camS - 75 || st.s > cam.camS + 205) continue;
-        const pMin = st.s - 45;
-        const pMax = st.s + 45;
-        const edgeX = st.platformSide === 'RIGHT' ? 1.38 : M7_OPPOSITE_TRACK_OFFSET_M - 1.38;
-        const backX = st.platformSide === 'RIGHT' ? 4.35 : M7_OPPOSITE_TRACK_OFFSET_M - 3.0;
-        const q0 = cam.project(edgeX, 1.02, Math.max(cam.camS + 1, pMin));
-        const q1 = cam.project(edgeX, 1.02, pMax);
-        const q2 = cam.project(backX, 1.02, pMax);
-        const q3 = cam.project(backX, 1.02, Math.max(cam.camS + 1, pMin));
-        if (q0 && q1 && q2 && q3) {
-          ctx.fillStyle = '#334155';
-          ctx.beginPath();
-          ctx.moveTo(q0.x, q0.y);
-          ctx.lineTo(q1.x, q1.y);
-          ctx.lineTo(q2.x, q2.y);
-          ctx.lineTo(q3.x, q3.y);
-          ctx.closePath();
-          ctx.fill();
-          // Bande blanche de sécurité en bordure de quai
-          ctx.strokeStyle = '#F8FAFC';
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.moveTo(q0.x, q0.y);
-          ctx.lineTo(q1.x, q1.y);
-          ctx.stroke();
-        }
-        drawM7StationSignage(ctx, cam, st, engine.m7Bifurcation);
-
-        // Écran SIEL métro de quai indiquant la branche exacte
-        const sielP = cam.project(st.platformSide === 'RIGHT' ? 2.5 : M7_OPPOSITE_TRACK_OFFSET_M - 2.2, 2.75, st.s + 10);
-        if (sielP && sielP.rz > 4 && sielP.rz < 120) {
-          const sw = Math.min(180, Math.max(40, sielP.scale * 3.1));
-          const sh = sw * 0.36;
-          const destStr =
-            engine.direction === 'NORTHBOUND'
-              ? 'La Courneuve – 8 Mai'
-              : engine.m7Branch === 'VILLEJUIF'
-                ? 'Villejuif – L. Aragon'
-                : "Mairie d'Ivry";
-          const hourDec = engine.getCurrentHourDecimal();
-          const clk = `${String(Math.floor(hourDec) % 24).padStart(2, '0')}:${String(Math.floor((hourDec % 1) * 60)).padStart(2, '0')}`;
-          const endOfSvc = hourDec >= 1.2 && hourDec < 5.0;
-          const interrupted =
-            engine.m7InterruptedBranch === 'TRUNK' ||
-            (engine.m7InterruptedBranch !== 'NONE' && st.m7Branch === engine.m7InterruptedBranch);
-          drawM7SielBoard(
-            ctx,
-            sielP.x - sw * 0.5,
-            sielP.y - sh * 0.5,
-            sw,
-            sh,
-            st.name,
-            destStr,
-            [
-              {
-                etaMinutes: Math.max(0, Math.round((st.s - tram.s) / 900)),
-                isPlayer: true,
-                atPlatform: Math.abs(st.s - tram.s) < 35,
-                approaching: st.s - tram.s >= 35 && st.s - tram.s < 240,
-                destinationLabel: destStr,
-              },
-              {
-                etaMinutes: engine.getHeadwayMinutes(),
-                isPlayer: false,
-                atPlatform: false,
-                destinationLabel:
-                  engine.direction === 'NORTHBOUND'
-                    ? 'La Courneuve – 8 Mai'
-                    : engine.m7Branch === 'VILLEJUIF'
-                      ? "Mairie d'Ivry"
-                      : 'Villejuif – L. Aragon',
-              },
-            ],
-            clk,
-            interrupted ? 'Régulation PCC en cours' : null,
-            timeMs,
-            interrupted,
-            endOfSvc
-          );
-        }
+        if (st.s < cam.camS - 75 || st.s > cam.camS + 215) continue;
+        const interrupted =
+          engine.m7InterruptedBranch === 'TRUNK' ||
+          (engine.m7InterruptedBranch !== 'NONE' && st.m7Branch === engine.m7InterruptedBranch);
+        const nextEtaMin = Math.max(0, Math.round((st.s - tram.s) / 900));
+        drawM7StationDetails(
+          ctx,
+          cam,
+          st,
+          engine.m7Bifurcation,
+          timeMs,
+          clockLabel,
+          destSouthLabel,
+          destNorthLabel,
+          nextEtaMin,
+          engine.getHeadwayMinutes(),
+          interrupted,
+          endOfSvc
+        );
       }
 
-      // Signaux lumineux métro (rouge, vert, blanc, violet)
+      // Signaux lumineux de cantonnement MÉTRO BAL (VERT / JAUNE / ROUGE — zéro signal tramway R17)
+      let balIdx = 1;
       for (const ix of engine.intersections) {
-        if (ix.s < cam.camS + 2 || ix.s > cam.camS + 200) continue;
-        const aspect: 'GREEN' | 'RED' | 'WHITE' | 'VIOLET' =
-          ix.r17 === 'VERTICAL' ? 'GREEN' : ix.r17 === 'DISC' ? 'WHITE' : 'RED';
-        drawM7MetroSignal3D(ctx, cam, ix.s, 1.95, aspect);
+        if (ix.s < cam.camS + 1 || ix.s > cam.camS + 215) continue;
+        const aspect: M7BlockAspect =
+          ix.r17 === 'VERTICAL' ? 'GREEN' : ix.r17 === 'DISC' ? 'YELLOW' : 'RED';
+        const sigCode = `C${String((Math.abs(Math.round(ix.s / 140)) % 99) || balIdx).padStart(2, '0')}`;
+        balIdx += 1;
+        drawM7BlockSignal3D(ctx, cam, ix.s, 1.98, aspect, sigCode);
       }
+
+      // Signaux de bifurcation sud (Maison Blanche) : Vert / Violet / Rouge
       if (engine.m7Bifurcation) {
         const bifS = engine.m7Bifurcation.bifurcationS;
-        if (bifS > cam.camS && bifS < cam.camS + 200) {
-          drawM7MetroSignal3D(
+        if (bifS > cam.camS - 30 && bifS < cam.camS + 220) {
+          const mapBifAspect = (a: string): M7BlockAspect =>
+            a === 'GREEN' ? 'GREEN' : a === 'VIOLET' ? 'VIOLET' : 'RED';
+          drawM7BlockSignal3D(
             ctx,
             cam,
             bifS - 28,
-            -1.35,
-            engine.m7Bifurcation.villejuifAspect
+            -1.42,
+            mapBifAspect(engine.m7Bifurcation.villejuifAspect),
+            'B-VJF'
           );
-          drawM7MetroSignal3D(
+          drawM7BlockSignal3D(
             ctx,
             cam,
             bifS - 28,
-            1.95,
-            engine.m7Bifurcation.ivryAspect
+            1.98,
+            mapBifAspect(engine.m7Bifurcation.ivryAspect),
+            'B-IVR'
           );
         }
       }
 
-      // Rames MF 77 circulant sur la voie opposée & devant nous
+      const getDoorOpenFrac = (doorState: DoorState): number =>
+        doorState === 'OPEN' ? 1 : doorState === 'OPENING' || doorState === 'CLOSING' ? 0.52 : 0;
+
+      // Rames complètes MF 77 (5 caisses 3D galbées, flancs, portes animées, intérieur, toit, bogies)
       for (const opp of engine.oppositeTrams) {
-        if (opp.s < cam.camS - 5 || opp.s > cam.camS + 205) continue;
-        drawMf77EndMask3D(
+        if (opp.s < cam.camS - 85 || opp.s > cam.camS + 215) continue;
+        drawMf77FullTrain3D(
           ctx,
           cam,
           opp.s,
           M7_OPPOSITE_TRACK_OFFSET_M,
+          false,
+          opp.destinationLabel || destNorthLabel.toUpperCase(),
           true,
-          opp.destinationLabel || 'LA COURNEUVE – 8 MAI',
-          true
+          getDoorOpenFrac(opp.doorState)
         );
       }
       for (const ahead of engine.aheadTrams) {
-        const rearS = ahead.s - 77.5;
-        if (rearS < cam.camS + 1 || rearS > cam.camS + 205) continue;
-        drawMf77EndMask3D(
+        if (ahead.s < cam.camS + 2 || ahead.s > cam.camS + 280) continue;
+        drawMf77FullTrain3D(
           ctx,
           cam,
-          rearS,
+          ahead.s,
           0,
+          true,
+          ahead.destinationLabel || destSouthLabel.toUpperCase(),
           false,
-          ahead.destinationLabel || 'VILLEJUIF – L. ARAGON',
-          false
+          getDoorOpenFrac(ahead.doorState)
         );
       }
 
-      // Intérieur MF 77 rénové (plafond résille métallique, LED T8 & bandeau ASVA rose)
+      // Intérieur MF 77 rénové (plafond résille métallique, LED T8, coins salons & bandeau ASVA rose)
       if (!isDriving && engine.walk.insideTram) {
         const nextSt = engine.stations[engine.nextStationIndex];
         drawMf77InteriorBanner(
@@ -1708,19 +1631,54 @@ export class CabViewRenderer {
         );
       }
 
-      // Montant cabine discret MF 77 en conduite
+      // Pare-brise & montants cabine authentiques MF 77 en mode conduite (avec léger tremblement bogie)
       if (isDriving && !isMirrorView) {
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.lineWidth = Math.max(8, width * 0.012);
-        ctx.strokeRect(0, 0, width, height);
-        // Bandeau haut discret indiquant l'identité MF 77
-        ctx.fillStyle = 'rgba(11, 17, 23, 0.55)';
+        const shakeX = Math.max(-4, Math.min(4, (engine.cabMotion?.cabSwayX ?? 0) * 0.16));
+        const shakeY = Math.max(-3, Math.min(3, (engine.cabMotion?.cabSwayY ?? 0) * 0.16));
+        const pillarW = Math.max(12, width * 0.022);
+        const topVisorH = Math.max(30, height * 0.055);
+        ctx.save();
+        ctx.translate(shakeX, shakeY);
+        // Montants latéraux inclinés vert très sombre / anthracite cabine MF 77
+        ctx.fillStyle = '#0A1118';
+        ctx.beginPath();
+        ctx.moveTo(-8, -8);
+        ctx.lineTo(pillarW + 10, -8);
+        ctx.lineTo(pillarW - 2, height + 8);
+        ctx.lineTo(-8, height + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(width + 8, -8);
+        ctx.lineTo(width - pillarW - 10, -8);
+        ctx.lineTo(width - pillarW + 2, height + 8);
+        ctx.lineTo(width + 8, height + 8);
+        ctx.closePath();
+        ctx.fill();
+        // Visière haute cabine
+        ctx.fillStyle = '#090F15';
+        ctx.fillRect(-8, -8, width + 16, topVisorH + 8);
+        // Joint caoutchouc intérieur
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(pillarW + 2, topVisorH, width - (pillarW + 2) * 2, height - topVisorH);
+        // Silhouette essuie-glace repos MF 77
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.24, height * 0.94);
+        ctx.lineTo(width * 0.36, height * 0.64);
+        ctx.stroke();
+        ctx.restore();
+
+        // Bandeau haut discret indiquant l'identité MF 77 & destination active
+        ctx.fillStyle = 'rgba(7, 11, 16, 0.72)';
         ctx.fillRect(0, 0, width, 24);
         ctx.fillStyle = M7_COLORS.linePink;
         ctx.font = '800 11px monospace';
         ctx.textAlign = 'center';
         ctx.fillText(
-          `MF 77 · 750 V CC · ${engine.m7PaEnabled ? 'PA ACTIF' : 'CONDUITE MANUELLE'} · ${engine.direction === 'NORTHBOUND' ? 'LA COURNEUVE – 8 MAI 1945' : engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF – LOUIS ARAGON' : "MAIRIE D'IVRY"}`,
+          `M7 · MF 77 · 750 V CC · ${engine.m7PaEnabled ? 'PA ACTIF' : 'CONDUITE MANUELLE'} · ${engine.direction === 'NORTHBOUND' ? 'LA COURNEUVE – 8 MAI 1945' : engine.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF – LOUIS ARAGON' : "MAIRIE D'IVRY"}`,
           width * 0.5,
           16
         );

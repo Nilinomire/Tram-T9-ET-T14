@@ -849,37 +849,100 @@ export function buildM7RouteData(
   const safeStartIdx = Math.max(0, Math.min(stations.length - 1, startStationOrder));
   const startS = stations[safeStartIdx]?.s ?? 0;
 
-  // Segments de voie souterraine avec courbes douces et déclivités (traversée Seine, Petite Ceinture)
+  // Segments de voie souterraine avec vraies lignes droites, courbes franches, S-bends et rampes
   const segments: TrackSegment[] = [];
   for (let i = 0; i < stations.length - 1; i++) {
     const a = stations[i];
     const b = stations[i + 1];
     const minS = Math.min(a.s, b.s);
     const maxS = Math.max(a.s, b.s);
+    const len = maxS - minS;
     const midWorldS =
       direction === 'SOUTHBOUND' ? (minS + maxS) * 0.5 : routeLengthM - (minS + maxS) * 0.5;
-    const isSeine = midWorldS > 12500 && midWorldS < 13200;
-    const isBifurc = Math.abs(midWorldS - M7_BIFURCATION_WORLD_S) < 350;
-    const isCurve = i % 3 === 1 || isBifurc;
-    const curveSign = i % 2 === 0 ? 1 : -1;
-    const curvature = isBifurc
-      ? (branch === 'VILLEJUIF' ? -0.0016 : 0.0016)
-      : isCurve
-        ? curveSign * 0.00075
-        : 0;
-    const gradePerMille = isSeine
-      ? -18
+    const isSeine = midWorldS > 12450 && midWorldS < 13250;
+    const isBifurc = Math.abs(midWorldS - M7_BIFURCATION_WORLD_S) < 380;
+
+    // 1. Alignement droit dans la zone de station + entrée/sortie de quai
+    const p1 = minS + Math.min(95, len * 0.18);
+    const p2 = minS + len * 0.5;
+    const p3 = maxS - Math.min(95, len * 0.18);
+
+    const pattern = i % 6;
+    let c1 = 0;
+    let c2 = 0;
+    if (isBifurc) {
+      c1 = branch === 'VILLEJUIF' ? -0.0031 : 0.0031;
+      c2 = branch === 'VILLEJUIF' ? -0.0022 : 0.0022;
+    } else if (isSeine) {
+      c1 = 0.0026;
+      c2 = -0.0024;
+    } else if (pattern === 0) {
+      // Grande ligne droite rapide
+      c1 = 0;
+      c2 = 0;
+    } else if (pattern === 1) {
+      // Virage ample à droite puis redressement
+      c1 = 0.0028;
+      c2 = 0.0014;
+    } else if (pattern === 2) {
+      // Courbe serrée à gauche (type Opéra / Pyramides)
+      c1 = -0.0034;
+      c2 = -0.0008;
+    } else if (pattern === 3) {
+      // S-bend réaliste
+      c1 = 0.0027;
+      c2 = -0.0027;
+    } else if (pattern === 4) {
+      // Ligne droite longue
+      c1 = 0;
+      c2 = 0;
+    } else {
+      // Courbe modérée à droite
+      c1 = -0.0021;
+      c2 = -0.0029;
+    }
+
+    const gradeDip = isSeine
+      ? -28
       : isBifurc
-        ? 12
-        : ((i % 5) - 2) * 3.5;
+        ? 18
+        : i % 4 === 1
+          ? -14
+          : i % 4 === 3
+            ? 14
+            : ((i % 3) - 1) * 6;
 
     segments.push({
       startS: minS,
-      endS: maxS,
-      curvature,
-      gradePerMille,
+      endS: p1,
+      curvature: 0,
+      gradePerMille: 0,
       grassTrack: false,
       scenery: a.scenery,
+    });
+    segments.push({
+      startS: p1,
+      endS: p2,
+      curvature: c1,
+      gradePerMille: gradeDip,
+      grassTrack: false,
+      scenery: a.scenery,
+    });
+    segments.push({
+      startS: p2,
+      endS: p3,
+      curvature: c2,
+      gradePerMille: isSeine ? 26 : -gradeDip * 0.65,
+      grassTrack: false,
+      scenery: b.scenery,
+    });
+    segments.push({
+      startS: p3,
+      endS: maxS,
+      curvature: 0,
+      gradePerMille: 0,
+      grassTrack: false,
+      scenery: b.scenery,
     });
   }
 
@@ -897,7 +960,6 @@ export function buildM7RouteData(
     limitKmh: 45,
     label: 'Bifurcation Maison Blanche · VL 45',
   });
-  // Zones approches terminus
   speedZones.push({
     startS: -600,
     endS: 120,
@@ -910,7 +972,6 @@ export function buildM7RouteData(
     limitKmh: 40,
     label: 'Approche terminus · VL 40',
   });
-  // Zone sous la Seine (Jussieu – Sully-Morland)
   const seineCenterS =
     direction === 'SOUTHBOUND' ? 12820 : routeLengthM - 12820;
   speedZones.push({
@@ -920,17 +981,18 @@ export function buildM7RouteData(
     label: 'Sous-fluvial Seine · VL 60',
   });
 
-  // Signaux de cantonnement souterrains (représentés via IntersectionState adaptés au métro : espacement)
+  // Signaux de cantonnement métro BAL (Vert / Jaune / Rouge) : sortie de quai + signal intermédiaire
   const intersections: IntersectionState[] = [];
-  for (let i = 1; i < stations.length; i++) {
-    const prev = stations[i - 1];
-    const curr = stations[i];
-    const sigS = prev.s + (curr.s - prev.s) * 0.14; // Signal de sortie de station
+  for (let i = 0; i < stations.length - 1; i++) {
+    const prev = stations[i];
+    const curr = stations[i + 1];
+    const span = curr.s - prev.s;
+    const exitS = prev.s + Math.min(54, span * 0.16);
     intersections.push({
-      id: `m7-sig-${prev.id}`,
-      name: `Signal canton ${prev.name}`,
+      id: `m7-bal-exit-${prev.id}`,
+      name: `C${String(i * 2 + 1).padStart(2, '0')} · Sortie ${prev.name}`,
       kind: 'STATION_EXIT',
-      s: sigS,
+      s: exitS,
       widthM: 2,
       loopRangeM: 90,
       minRoadGreenLeft: 0,
@@ -950,6 +1012,32 @@ export function buildM7RouteData(
       spawnCooldown: 999,
       violationLogged: false,
     });
+    if (span >= 460) {
+      intersections.push({
+        id: `m7-bal-mid-${prev.id}`,
+        name: `C${String(i * 2 + 2).padStart(2, '0')} · Tunnel ${prev.name}`,
+        kind: 'SPACING_SWITCH',
+        s: prev.s + span * 0.56,
+        widthM: 2,
+        loopRangeM: 90,
+        minRoadGreenLeft: 0,
+        stationId: curr.id,
+        phase: 'TRAM_ACTIVE',
+        phaseTimer: 0,
+        tramActiveElapsed: 0,
+        r17: 'VERTICAL',
+        sacDiamond: false,
+        sacExclamation: false,
+        sacBlinkPhase: 0,
+        r17Rev: 'VERTICAL',
+        loopTriggered: false,
+        clearanceTimeLeft: 0,
+        vehicles: [],
+        pedestriansOffset: 0,
+        spawnCooldown: 999,
+        violationLogged: false,
+      });
+    }
   }
 
   // Repères de tunnel & vitesse

@@ -1354,8 +1354,8 @@ class TramAudioEngine {
     // 1. Chaîne de traction : Onduleur IGBT Citadis (T9/T14) OU Hacheur MF 77 (300 Hz / série microprocesseur aiguë)
     const baseFreq = this.m7Mode
       ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
-        ? 580 + speedRatio * 1080 + powerRatio * 65
-        : 298 + speedRatio * 118 + (speedKmh > 1 && speedKmh < 18 ? Math.sin(speedKmh * 0.65) * 14 : 0) + powerRatio * 24
+        ? 590 + speedRatio * 1180 + powerRatio * 75
+        : 296 + speedRatio * 124 + (speedKmh > 1 && speedKmh < 20 ? Math.sin(speedKmh * 0.62) * 16 : 0) + powerRatio * 28
       : 142 +
         speedRatio * 615 +
         (speedKmh > 1 && speedKmh < 24 ? Math.sin(speedKmh * 0.42) * 22 : 0) +
@@ -1369,12 +1369,12 @@ class TramAudioEngine {
     setParam(this.inverterOsc2?.frequency, baseFreq * harmMult, 0.06);
     const invPowerLoad = this.m7Mode
       ? this.m7AudioVariant === 'MICROPROCESSOR_HIGH'
-        ? 0.026 + powerRatio * 0.072
-        : 0.032 + powerRatio * 0.085
+        ? 0.032 + powerRatio * 0.088
+        : 0.044 + powerRatio * 0.105
       : 0.022 + powerRatio * 0.075;
     const invVol =
       ext > 0.005 && powered && (speedKmh > 0.25 || powerRatio > 0.12)
-        ? invPowerLoad * Math.min(1, speedKmh / 10 + 0.3) * ext
+        ? invPowerLoad * Math.min(1, speedKmh / 10 + 0.34) * ext
         : 0;
     setParam(this.inverterGain?.gain, invVol, 0.06);
 
@@ -2436,6 +2436,11 @@ class TramAudioEngine {
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
 
+    if (this.m7Mode) {
+      this.playM7DoorSequence(closing, dest, now, inv);
+      return;
+    }
+
     if (!closing) {
       const latch = this.ctx.createOscillator();
       const latchG = this.ctx.createGain();
@@ -3313,6 +3318,319 @@ class TramAudioEngine {
     }
   }
 
+  /**
+   * Séquence sonore authentique portes MF 77 (Métro de Paris Ligne 7) :
+   * - Ouverture : déverrouillage pneumatique sec + souffle d'air + glissement lourd des vantaux
+   * - Fermeture : ronfleur strident continu RATP (~425 Hz multi-harmonique vibrant) + fermeture pneumatique + claquement verrou
+   */
+  private playM7DoorSequence(closing: boolean, dest: AudioNode, now: number, inv: number) {
+    if (!this.ctx) return;
+    const d = (sec: number) => Math.max(0.004, sec * inv);
+
+    if (!closing) {
+      // Déverrouillage électropneumatique net
+      const pop = this.ctx.createOscillator();
+      const popG = this.ctx.createGain();
+      pop.type = 'triangle';
+      pop.frequency.setValueAtTime(168, now);
+      pop.frequency.exponentialRampToValueAtTime(52, now + d(0.11));
+      popG.gain.setValueAtTime(0.28, now);
+      popG.gain.exponentialRampToValueAtTime(0.001, now + d(0.13));
+      pop.connect(popG);
+      popG.connect(dest);
+      pop.start(now);
+      pop.stop(now + d(0.14));
+
+      // Purge d'air comprimé (7,5 bars)
+      if (this.noiseBuf) {
+        const hiss = this.ctx.createBufferSource();
+        hiss.buffer = this.noiseBuf;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2800, now + d(0.02));
+        bp.frequency.exponentialRampToValueAtTime(1250, now + d(0.42));
+        bp.Q.value = 1.25;
+        const hg = this.ctx.createGain();
+        hg.gain.setValueAtTime(0.001, now + d(0.02));
+        hg.gain.linearRampToValueAtTime(0.19, now + d(0.06));
+        hg.gain.exponentialRampToValueAtTime(0.001, now + d(0.46));
+        hiss.connect(bp);
+        bp.connect(hg);
+        hg.connect(dest);
+        hiss.start(now + d(0.02));
+        hiss.stop(now + d(0.48));
+      }
+
+      // Glissement mécanique lourd dans les rails louvoyants-coulissants
+      if (this.noiseBuf) {
+        const roll = this.ctx.createBufferSource();
+        roll.buffer = this.noiseBuf;
+        const rf = this.ctx.createBiquadFilter();
+        rf.type = 'bandpass';
+        rf.frequency.setValueAtTime(520, now + d(0.09));
+        rf.frequency.linearRampToValueAtTime(860, now + d(0.55));
+        rf.frequency.linearRampToValueAtTime(420, now + d(1.35));
+        rf.Q.value = 1.7;
+        const rg = this.ctx.createGain();
+        rg.gain.setValueAtTime(0.001, now + d(0.09));
+        rg.gain.linearRampToValueAtTime(0.11, now + d(0.22));
+        rg.gain.exponentialRampToValueAtTime(0.001, now + d(1.42));
+        roll.connect(rf);
+        rf.connect(rg);
+        rg.connect(dest);
+        roll.start(now + d(0.09));
+        roll.stop(now + d(1.46));
+      }
+
+      // Butée de fin de course amortie
+      const thud = this.ctx.createOscillator();
+      const tg = this.ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(78, now + d(1.36));
+      thud.frequency.exponentialRampToValueAtTime(34, now + d(1.52));
+      tg.gain.setValueAtTime(0.18, now + d(1.36));
+      tg.gain.exponentialRampToValueAtTime(0.001, now + d(1.55));
+      thud.connect(tg);
+      tg.connect(dest);
+      thud.start(now + d(1.36));
+      thud.stop(now + d(1.58));
+      return;
+    }
+
+    // 1) L'emblématique RONFLEUR RATP continu (~2,15 s) du métro parisien MF 77
+    const buzzDur = 2.15;
+    const buzzBus = this.ctx.createGain();
+    const buzzShape = this.ctx.createBiquadFilter();
+    buzzShape.type = 'bandpass';
+    buzzShape.frequency.value = 880;
+    buzzShape.Q.value = 1.4;
+    const buzzWarm = this.ctx.createBiquadFilter();
+    buzzWarm.type = 'lowpass';
+    buzzWarm.frequency.value = 2300;
+    buzzBus.gain.setValueAtTime(0.001, now);
+    buzzBus.gain.linearRampToValueAtTime(0.22, now + d(0.035));
+    buzzBus.gain.setValueAtTime(0.2, now + d(buzzDur - 0.14));
+    buzzBus.gain.exponentialRampToValueAtTime(0.001, now + d(buzzDur));
+
+    buzzBus.connect(buzzShape);
+    buzzBus.connect(buzzWarm);
+    buzzShape.connect(dest);
+    buzzWarm.connect(dest);
+
+    const oscA = this.ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscA.frequency.setValueAtTime(422, now);
+    oscA.connect(buzzBus);
+
+    const oscB = this.ctx.createOscillator();
+    oscB.type = 'square';
+    oscB.frequency.setValueAtTime(438, now);
+    const oscBG = this.ctx.createGain();
+    oscBG.gain.value = 0.58;
+    oscB.connect(oscBG);
+    oscBG.connect(buzzBus);
+
+    const oscSub = this.ctx.createOscillator();
+    oscSub.type = 'sawtooth';
+    oscSub.frequency.setValueAtTime(211, now);
+    const oscSubG = this.ctx.createGain();
+    oscSubG.gain.value = 0.35;
+    oscSub.connect(oscSubG);
+    oscSubG.connect(buzzBus);
+
+    // Modulation rugueuse type membrane électromagnétique (~26 Hz)
+    const lfo = this.ctx.createOscillator();
+    const lfoG = this.ctx.createGain();
+    lfo.type = 'square';
+    lfo.frequency.value = 27;
+    lfoG.gain.value = 0.055;
+    lfo.connect(lfoG);
+    lfoG.connect(buzzBus.gain);
+
+    oscA.start(now);
+    oscB.start(now);
+    oscSub.start(now);
+    lfo.start(now);
+    oscA.stop(now + d(buzzDur + 0.02));
+    oscB.stop(now + d(buzzDur + 0.02));
+    oscSub.stop(now + d(buzzDur + 0.02));
+    lfo.stop(now + d(buzzDur + 0.02));
+
+    // 2) Fermeture pneumatique puissante (amorce dès 1,92 s)
+    const closeStart = now + d(1.92);
+    if (this.noiseBuf) {
+      const air = this.ctx.createBufferSource();
+      air.buffer = this.noiseBuf;
+      const af = this.ctx.createBiquadFilter();
+      af.type = 'bandpass';
+      af.frequency.setValueAtTime(2200, closeStart);
+      af.frequency.exponentialRampToValueAtTime(980, closeStart + d(0.36));
+      af.Q.value = 1.4;
+      const ag = this.ctx.createGain();
+      ag.gain.setValueAtTime(0.001, closeStart);
+      ag.gain.linearRampToValueAtTime(0.18, closeStart + d(0.04));
+      ag.gain.exponentialRampToValueAtTime(0.001, closeStart + d(0.42));
+      air.connect(af);
+      af.connect(ag);
+      ag.connect(dest);
+      air.start(closeStart);
+      air.stop(closeStart + d(0.44));
+
+      const slide = this.ctx.createBufferSource();
+      slide.buffer = this.noiseBuf;
+      const sf = this.ctx.createBiquadFilter();
+      sf.type = 'bandpass';
+      sf.frequency.setValueAtTime(480, closeStart + d(0.1));
+      sf.frequency.linearRampToValueAtTime(790, closeStart + d(0.75));
+      sf.frequency.linearRampToValueAtTime(360, closeStart + d(1.38));
+      sf.Q.value = 1.9;
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.001, closeStart + d(0.1));
+      sg.gain.linearRampToValueAtTime(0.12, closeStart + d(0.28));
+      sg.gain.exponentialRampToValueAtTime(0.001, closeStart + d(1.42));
+      slide.connect(sf);
+      sf.connect(sg);
+      sg.connect(dest);
+      slide.start(closeStart + d(0.1));
+      slide.stop(closeStart + d(1.45));
+    }
+
+    // 3) Claquement franc des joints caoutchouc & verrouillage métallique MF 77
+    const slamAt = closeStart + d(1.42);
+    const slam = this.ctx.createOscillator();
+    const slamG = this.ctx.createGain();
+    slam.type = 'sine';
+    slam.frequency.setValueAtTime(98, slamAt);
+    slam.frequency.exponentialRampToValueAtTime(28, slamAt + d(0.18));
+    slamG.gain.setValueAtTime(0.32, slamAt);
+    slamG.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.22));
+    slam.connect(slamG);
+    slamG.connect(dest);
+    slam.start(slamAt);
+    slam.stop(slamAt + d(0.24));
+
+    if (this.noiseBuf) {
+      const rub = this.ctx.createBufferSource();
+      rub.buffer = this.noiseBuf;
+      const rf = this.ctx.createBiquadFilter();
+      rf.type = 'lowpass';
+      rf.frequency.value = 540;
+      const rg = this.ctx.createGain();
+      rg.gain.setValueAtTime(0.19, slamAt);
+      rg.gain.exponentialRampToValueAtTime(0.001, slamAt + d(0.11));
+      rub.connect(rf);
+      rf.connect(rg);
+      rg.connect(dest);
+      rub.start(slamAt);
+      rub.stop(slamAt + d(0.13));
+    }
+
+    for (const [off, f, a] of [
+      [0.035, 1320, 0.11],
+      [0.105, 920, 0.12],
+    ] as const) {
+      const lock = this.ctx.createOscillator();
+      const lf = this.ctx.createBiquadFilter();
+      const lg = this.ctx.createGain();
+      lock.type = 'square';
+      lock.frequency.setValueAtTime(f, slamAt + d(off));
+      lock.frequency.exponentialRampToValueAtTime(f * 0.45, slamAt + d(off + 0.035));
+      lf.type = 'bandpass';
+      lf.frequency.value = f;
+      lf.Q.value = 2.6;
+      lg.gain.setValueAtTime(a, slamAt + d(off));
+      lg.gain.exponentialRampToValueAtTime(0.001, slamAt + d(off + 0.045));
+      lock.connect(lf);
+      lf.connect(lg);
+      lg.connect(dest);
+      lock.start(slamAt + d(off));
+      lock.stop(slamAt + d(off + 0.05));
+    }
+  }
+
+  /**
+   * Double choc authentique "clac-clac" d'essieux sur joints de rail 18 m (ou cœur d'aiguille).
+   */
+  public playM7RailJoint(speedRatio: number, isTurnout = false) {
+    if (!this.ctx || !this.exteriorBus || this.muted || this.ambientVolume <= 0) return;
+    try {
+      const sr = Math.max(0.15, Math.min(1.2, speedRatio));
+      const now = this.ctx.currentTime;
+      const spacing = Math.max(0.045, 0.16 - sr * 0.095);
+      const gainScale = (isTurnout ? 0.24 : 0.14) * (0.45 + sr * 0.65);
+
+      for (const dt of [0, spacing, ...(isTurnout ? [spacing * 2.15] : [])]) {
+        const t = now + dt;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(isTurnout ? 138 : 112, t);
+        osc.frequency.exponentialRampToValueAtTime(34, t + 0.068);
+        g.gain.setValueAtTime(gainScale, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+        osc.connect(g);
+        g.connect(this.exteriorBus);
+        osc.start(t);
+        osc.stop(t + 0.095);
+
+        if (this.noiseBuf) {
+          const cl = this.ctx.createBufferSource();
+          cl.buffer = this.noiseBuf;
+          const bp = this.ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = isTurnout ? 980 : 720;
+          bp.Q.value = 1.8;
+          const cg = this.ctx.createGain();
+          cg.gain.setValueAtTime(gainScale * 0.65, t);
+          cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+          cl.connect(bp);
+          bp.connect(cg);
+          cg.connect(this.exteriorBus);
+          cl.start(t);
+          cl.stop(t + 0.065);
+        }
+      }
+    } catch {
+      // ignore transient audio errors
+    }
+  }
+
+  private lastFlangeTime = 0;
+
+  /**
+   * Crissement métallique boudin de roue / rail dans les courbes serrées du tunnel.
+   */
+  public playM7FlangeSqueal(intensity: number) {
+    if (!this.ctx || !this.exteriorBus || this.muted || this.ambientVolume <= 0) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastFlangeTime < 0.72) return;
+    this.lastFlangeTime = now;
+    const lvl = Math.max(0.02, Math.min(0.11, intensity * 0.085));
+    try {
+      const osc = this.ctx.createOscillator();
+      const f = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      const base = 2480 + Math.random() * 420;
+      osc.frequency.setValueAtTime(base, now);
+      osc.frequency.linearRampToValueAtTime(base + 190, now + 0.25);
+      osc.frequency.linearRampToValueAtTime(base - 110, now + 0.62);
+      f.type = 'bandpass';
+      f.frequency.value = base;
+      f.Q.value = 9.0;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(lvl, now + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
+      osc.connect(f);
+      f.connect(g);
+      g.connect(this.exteriorBus);
+      osc.start(now);
+      osc.stop(now + 0.7);
+    } catch {
+      // ignore transient audio errors
+    }
+  }
+
   private playM7CompressorPulse() {
     if (!this.ctx || !this.exteriorBus) return;
     try {
@@ -3326,7 +3644,7 @@ class TramAudioEngine {
       filt.frequency.value = 180;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.055, now + 0.05);
+      g.gain.linearRampToValueAtTime(0.068, now + 0.05);
       g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
       osc.connect(filt);
       filt.connect(g);

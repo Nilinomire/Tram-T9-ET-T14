@@ -8665,6 +8665,19 @@ export class TramSimulationEngine {
         }
       }
 
+      // Signaux de cantonnement BAL authentiques (VERT / JAUNE / ROUGE) calculés sur l'occupation réelle des cantons
+      const m7Sigs = this.intersections
+        .filter((ix) => ix.id.startsWith('m7-bal-'))
+        .sort((a, b) => a.s - b.s);
+      for (let i = 0; i < m7Sigs.length; i++) {
+        const sig = m7Sigs[i];
+        const blockEnd = i + 1 < m7Sigs.length ? m7Sigs[i + 1].s : this.routeLengthM + 200;
+        const nextBlockEnd = i + 2 < m7Sigs.length ? m7Sigs[i + 2].s : this.routeLengthM + 500;
+        const occCurrent = this.aheadTrams.some((t) => t.s - 77.5 < blockEnd && t.s > sig.s);
+        const occNext = this.aheadTrams.some((t) => t.s - 77.5 < nextBlockEnd && t.s > blockEnd);
+        sig.r17 = occCurrent ? 'HORIZONTAL' : occNext ? 'DISC' : 'VERTICAL';
+      }
+
       // Distance PA / totale pour EPE
       this.epeTotalDistM += v * dt;
       if (this.m7PaEnabled) {
@@ -12140,35 +12153,59 @@ export class TramSimulationEngine {
     this.cabMotion.rollRad += this.rollVel * motionDt;
 
     // 4. Micro-rebond vertical des bogies (joints rail 18m + irrégularités voie + roulage rapide)
+    const isM7 = this.lineId === 'M7';
+    const m7NearTurnout =
+      isM7 &&
+      this.m7Bifurcation !== null &&
+      Math.abs(this.tram.s - this.m7Bifurcation.bifurcationS) < 95;
     if (nextSpeed > 2.2 && Math.abs(this.tram.s - this.lastCamJointS) >= 18) {
       this.lastCamJointS = this.tram.s;
-      this.bounceVel -= Math.min(0.145, 0.036 + speedRatio * 0.085);
+      const jointBoost = isM7 ? (m7NearTurnout ? 1.85 : 1.48) : 1.0;
+      this.bounceVel -= Math.min(0.19, (0.036 + speedRatio * 0.085) * jointBoost);
+      if (isM7) {
+        this.trackJoltTimer = 0.16;
+        this.trackJoltAmp = Math.min(1.65, (0.48 + speedRatio * 0.68) * (m7NearTurnout ? 1.55 : 1.0));
+        this.trackJoltDir = Math.sin(this.tram.s * 0.73) >= 0 ? 1 : -1;
+        audioEngine.playM7RailJoint(speedRatio, m7NearTurnout);
+      }
     }
     const trackIrregularityForce =
-      nextSpeed > 3 ? trackMicroWave * (0.032 + speedRatio * 0.065) : 0;
+      nextSpeed > 3
+        ? trackMicroWave * (isM7 ? 0.068 + speedRatio * 0.115 : 0.032 + speedRatio * 0.065)
+        : 0;
     const bounceSpring =
       -this.cabMotion.bounceY * 92 - this.bounceVel * 11.2 + trackIrregularityForce;
     this.bounceVel += bounceSpring * motionDt;
-    this.cabMotion.bounceY = Math.max(-0.105, Math.min(0.105, this.cabMotion.bounceY + this.bounceVel * motionDt));
+    this.cabMotion.bounceY = Math.max(-0.125, Math.min(0.125, this.cabMotion.bounceY + this.bounceVel * motionDt));
 
     // 5. Vibration cabine dynamique : roulage + légère vibration continue en virage + brefs à-coups secs sur aiguilles/croisements
     const slideTremor = this.tram.isSliding ? 2.8 : 0;
     const slipTremor = this.tram.isSlipping ? 2.1 : 0;
     const trackBrakeTremor = this.tram.trackBrakesActive && nextSpeed > 0.6 ? 2.4 : 0;
-    const turnoutTremor = Math.abs(turnoutSlope) > 0.015 && nextSpeed > 0.8 ? 1.65 : 0;
+    const turnoutTremor =
+      (Math.abs(turnoutSlope) > 0.015 || m7NearTurnout) && nextSpeed > 0.8
+        ? m7NearTurnout
+          ? 2.4
+          : 1.65
+        : 0;
     const passByTremor = this.oppPassShakeTimer > 0 ? this.oppPassShakeTimer * 4.5 : 0;
     const absCurv = Math.abs(seg.curvature) + Math.abs(turnoutCurvature) * 0.45;
     const curveVib =
       absCurv > 0.0005 && nextSpeed > 1.2
         ? Math.min(1, (absCurv - 0.0005) / 0.003) * Math.min(1, nextSpeed / 13.5)
         : 0;
+    if (isM7 && absCurv > 0.0021 && nextSpeed > 5.5) {
+      audioEngine.playM7FlangeSqueal(Math.min(1, (absCurv - 0.002) / 0.0018) * speedRatio);
+    }
     const roadHarmonic =
       speedRatio > 0.1
-        ? speedRatio * (1.1 + 0.3 * Math.sin(this.tram.s * 0.35) + 0.2 * Math.abs(trackMicroWave))
+        ? speedRatio *
+          (isM7 ? 1.55 : 1.1) *
+          (1 + 0.34 * Math.sin(this.tram.s * 0.35) + 0.28 * Math.abs(trackMicroWave))
         : 0;
     const shake =
       roadHarmonic +
-      curveVib * 1.35 +
+      curveVib * (isM7 ? 2.0 : 1.35) +
       slideTremor +
       slipTremor +
       trackBrakeTremor +

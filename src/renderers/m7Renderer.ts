@@ -18,30 +18,112 @@ import type { Camera3DLike } from './t14Renderer';
 
 export const M7_COLORS = {
   linePink: M7_LINE_COLOR_HEX, // #F3A4BA
-  linePinkDark: '#C05678',
+  linePinkDark: '#BE4D74',
   jadeGreen: '#009E73',
   jadeDark: '#006B4E',
   bodyWhite: '#F1F5F9',
-  bodyGrey: '#CBD5E1',
-  maskBlack: '#0F172A',
-  tunnelDark: '#090D12',
-  tunnelConcrete: '#1E2530',
-  tunnelBrick: '#262C36',
-  tileWhite: '#E2E8F0',
+  bodyCream: '#E2E8F0',
+  maskBlack: '#0B1120',
+  tunnelVoid: '#04060A',
+  tunnelDarkA: '#0E131B',
+  tunnelDarkB: '#141B26',
+  concreteBoxA: '#131922',
+  concreteBoxB: '#19222E',
+  tileWhite: '#E6EBF1',
   tileShade: '#CBD5E1',
-  ratpBlue: '#1E3A8A',
+  ratpBlue: '#1B3A7A',
   sortieBlue: '#0055A4',
-  thirdRailCover: '#A16207',
-  thirdRailSteel: '#94A3B8',
-  ballast: '#334155',
-  ledCool: '#F0F9FF',
+  thirdRailCover: '#B45309',
+  thirdRailSteel: '#CBD5E1',
+  ballastBase: '#1C222B',
+  platformDeck: '#2F3744',
+  platformEdge: '#F8FAFC',
+  tactileYellow: '#EAB308',
 };
+
+export type M7BlockAspect = 'GREEN' | 'YELLOW' | 'RED' | 'VIOLET';
 
 const m7SignCache = new Map<string, HTMLCanvasElement>();
 
+function hash01(seed: number): number {
+  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
 /**
- * Dessine un panneau SIEL Métro RATP Ligne 7 avec indication claire de la destination
- * (crucial pour distinguer Villejuif – Louis Aragon et Mairie d'Ivry après Maison Blanche).
+ * Plaque nominative émaillée bleue RATP de station avec bordure blanche et badge rose ligne 7.
+ */
+export function getM7StationSignTexture(
+  stationName: string,
+  subtitle?: string,
+  connections: string[] = []
+): HTMLCanvasElement {
+  const key = `m7v2|${stationName}|${subtitle ?? ''}|${connections.join(',')}`;
+  const cached = m7SignCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 560;
+  canvas.height = 148;
+  const c = canvas.getContext('2d')!;
+
+  c.fillStyle = '#FFFFFF';
+  c.fillRect(0, 0, 560, 148);
+  c.fillStyle = M7_COLORS.ratpBlue;
+  c.fillRect(8, 8, 544, 132);
+  c.strokeStyle = '#93C5FD';
+  c.lineWidth = 2;
+  c.strokeRect(12, 12, 536, 124);
+
+  // Pastille ligne 7
+  c.fillStyle = M7_COLORS.linePink;
+  c.beginPath();
+  c.arc(62, 68, 30, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#0F172A';
+  c.font = '900 38px sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('7', 62, 70);
+
+  // Nom de la station
+  c.fillStyle = '#FFFFFF';
+  const fontSize = stationName.length > 28 ? 25 : stationName.length > 20 ? 31 : 38;
+  c.font = `700 ${fontSize}px sans-serif`;
+  c.textAlign = 'center';
+  c.fillText(stationName, 315, subtitle || connections.length > 0 ? 54 : 74, 420);
+
+  // Badges de correspondance
+  if (connections.length > 0) {
+    let bx = 122;
+    for (const conn of connections.slice(0, 5)) {
+      const cw = Math.max(38, conn.length * 10 + 18);
+      c.fillStyle = conn.startsWith('RER')
+        ? '#1E293B'
+        : conn.startsWith('T')
+          ? '#0284C7'
+          : '#0EA5E9';
+      c.beginPath();
+      c.roundRect(bx, 86, cw, 28, 6);
+      c.fill();
+      c.fillStyle = '#FFFFFF';
+      c.font = '800 15px sans-serif';
+      c.textAlign = 'center';
+      c.fillText(conn, bx + cw * 0.5, 100);
+      bx += cw + 8;
+    }
+  } else if (subtitle) {
+    c.fillStyle = '#FBCFE8';
+    c.font = '600 18px sans-serif';
+    c.fillText(subtitle, 315, 102, 420);
+  }
+
+  m7SignCache.set(key, canvas);
+  return canvas;
+}
+
+/**
+ * Panneau SIEL Métro RATP Ligne 7 (fond noir, badge rond rose 7, destinations sud très lisibles).
  */
 export function drawM7SielBoard(
   ctx: CanvasRenderingContext2D,
@@ -61,55 +143,51 @@ export function drawM7SielBoard(
   ctx.save();
   const radius = Math.min(6, h * 0.09);
 
-  // Boîtier noir anthracite RATP SIEL
-  ctx.fillStyle = '#0B1220';
+  ctx.fillStyle = '#070B14';
   ctx.beginPath();
   ctx.roundRect(bx, by, w, h, radius);
   ctx.fill();
   ctx.strokeStyle = interruptedZone ? '#EF4444' : endOfService ? '#F59E0B' : M7_COLORS.linePink;
-  ctx.lineWidth = Math.max(1, h * 0.025);
+  ctx.lineWidth = Math.max(1, h * 0.028);
   ctx.stroke();
 
-  // En-tête blanc/bleu avec pastille ronde rose ligne 7
   const headerH = h * 0.28;
-  ctx.fillStyle = '#111C33';
+  ctx.fillStyle = '#101B31';
   ctx.fillRect(bx + 1, by + 1, w - 2, headerH);
 
-  const badgeR = Math.max(6, headerH * 0.36);
+  const badgeR = Math.max(5, headerH * 0.36);
   const badgeCx = bx + badgeR + w * 0.03;
   const badgeCy = by + headerH * 0.5;
   ctx.fillStyle = M7_COLORS.linePink;
   ctx.beginPath();
   ctx.arc(badgeCx, badgeCy, badgeR, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#111827';
-  ctx.font = `900 ${Math.max(8, Math.round(badgeR * 1.25))}px sans-serif`;
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `900 ${Math.max(7, Math.round(badgeR * 1.25))}px sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('7', badgeCx, badgeCy + 0.5);
 
   ctx.fillStyle = '#F8FAFC';
-  ctx.font = `700 ${Math.max(7, Math.round(headerH * 0.38))}px sans-serif`;
+  ctx.font = `700 ${Math.max(6, Math.round(headerH * 0.38))}px sans-serif`;
   ctx.textAlign = 'left';
-  const truncSt = stationName.length > 20 ? stationName.slice(0, 19) + '…' : stationName;
-  ctx.fillText(truncSt, badgeCx + badgeR + w * 0.03, badgeCy + 0.5);
+  ctx.fillText(stationName.slice(0, 18), badgeCx + badgeR + w * 0.025, badgeCy + 0.5);
 
   ctx.fillStyle = '#93C5FD';
-  ctx.font = `700 ${Math.max(7, Math.round(headerH * 0.34))}px monospace`;
+  ctx.font = `700 ${Math.max(6, Math.round(headerH * 0.34))}px monospace`;
   ctx.textAlign = 'right';
   ctx.fillText(clockLabel, bx + w - w * 0.03, badgeCy + 0.5);
 
-  // Corps : 2 prochains passages avec destination mise en avant
   const bodyTop = by + headerH + h * 0.05;
   const bodyH = h - headerH - h * 0.08;
 
   if (endOfService) {
     ctx.fillStyle = '#FBBF24';
-    ctx.font = `900 ${Math.max(9, Math.round(bodyH * 0.28))}px sans-serif`;
+    ctx.font = `900 ${Math.max(8, Math.round(bodyH * 0.28))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('FIN DE SERVICE', bx + w * 0.5, bodyTop + bodyH * 0.42);
     ctx.fillStyle = '#CBD5E1';
-    ctx.font = `600 ${Math.max(7, Math.round(bodyH * 0.18))}px sans-serif`;
+    ctx.font = `600 ${Math.max(6, Math.round(bodyH * 0.18))}px sans-serif`;
     ctx.fillText('Reprise à 05h30 · Ligne 7', bx + w * 0.5, bodyTop + bodyH * 0.72);
     ctx.restore();
     return;
@@ -117,16 +195,12 @@ export function drawM7SielBoard(
 
   if (interruptedZone) {
     ctx.fillStyle = '#F87171';
-    ctx.font = `900 ${Math.max(8, Math.round(bodyH * 0.26))}px sans-serif`;
+    ctx.font = `900 ${Math.max(7, Math.round(bodyH * 0.26))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('TRAFIC INTERROMPU', bx + w * 0.5, bodyTop + bodyH * 0.38);
     ctx.fillStyle = '#FECACA';
-    ctx.font = `600 ${Math.max(6, Math.round(bodyH * 0.17))}px sans-serif`;
-    ctx.fillText(
-      (lineDisruptionMessage ?? 'Incident exploitation').slice(0, 32),
-      bx + w * 0.5,
-      bodyTop + bodyH * 0.7
-    );
+    ctx.font = `600 ${Math.max(5, Math.round(bodyH * 0.17))}px sans-serif`;
+    ctx.fillText((lineDisruptionMessage ?? 'Incident exploitation').slice(0, 28), bx + w * 0.5, bodyTop + bodyH * 0.7);
     ctx.restore();
     return;
   }
@@ -134,29 +208,24 @@ export function drawM7SielBoard(
   const rows = arrivals.slice(0, 2);
   if (rows.length === 0) {
     ctx.fillStyle = '#FBBF24';
-    ctx.font = `700 ${Math.max(8, Math.round(bodyH * 0.23))}px sans-serif`;
+    ctx.font = `700 ${Math.max(7, Math.round(bodyH * 0.23))}px sans-serif`;
     ctx.textAlign = 'left';
-    ctx.fillText(fallbackDest.slice(0, 24), bx + w * 0.04, bodyTop + bodyH * 0.45);
+    ctx.fillText(fallbackDest.slice(0, 22), bx + w * 0.04, bodyTop + bodyH * 0.45);
     ctx.textAlign = 'right';
     ctx.fillText('— min', bx + w - w * 0.04, bodyTop + bodyH * 0.45);
   } else {
     rows.forEach((arr, idx) => {
       const ry = bodyTop + (idx + 0.5) * (bodyH * 0.48);
-      const isFlash = (Math.floor(timeMs / 500) % 2) === 0;
-      const destShort = arr.destinationLabel.length > 22
-        ? arr.destinationLabel.slice(0, 21) + '…'
-        : arr.destinationLabel;
-
-      // Petite pastille branche
+      const isFlash = Math.floor(timeMs / 500) % 2 === 0;
       const isVjf = arr.destinationLabel.toLowerCase().includes('villejuif');
       const isIvr = arr.destinationLabel.toLowerCase().includes('ivry');
-      ctx.fillStyle = isVjf ? '#F472B6' : isIvr ? '#38BDF8' : '#A7F3D0';
-      ctx.fillRect(bx + w * 0.03, ry - bodyH * 0.12, Math.max(3, w * 0.014), bodyH * 0.24);
+      ctx.fillStyle = isVjf ? '#F472B6' : isIvr ? '#38BDF8' : '#34D399';
+      ctx.fillRect(bx + w * 0.03, ry - bodyH * 0.13, Math.max(2.5, w * 0.015), bodyH * 0.26);
 
       ctx.fillStyle = '#F8FAFC';
-      ctx.font = `700 ${Math.max(7, Math.round(bodyH * 0.22))}px sans-serif`;
+      ctx.font = `700 ${Math.max(6, Math.round(bodyH * 0.22))}px sans-serif`;
       ctx.textAlign = 'left';
-      ctx.fillText(destShort, bx + w * 0.065, ry);
+      ctx.fillText(arr.destinationLabel.slice(0, 21), bx + w * 0.065, ry);
 
       const minText = arr.atPlatform
         ? isFlash ? 'À quai' : 'Départ'
@@ -164,258 +233,162 @@ export function drawM7SielBoard(
           ? 'Approche'
           : `${Math.max(0, Math.round(arr.etaMinutes))} min`;
       ctx.fillStyle = arr.atPlatform || arr.approaching ? '#FDE047' : '#FBBF24';
-      ctx.font = `800 ${Math.max(8, Math.round(bodyH * 0.24))}px monospace`;
+      ctx.font = `800 ${Math.max(7, Math.round(bodyH * 0.24))}px monospace`;
       ctx.textAlign = 'right';
       ctx.fillText(minText, bx + w - w * 0.035, ry);
     });
   }
-
   ctx.restore();
 }
 
 /**
- * Plaque nominative émaillée bleue RATP de station avec bordure blanche et badge rose ligne 7.
- */
-export function getM7StationSignTexture(stationName: string, subtitle?: string): HTMLCanvasElement {
-  const key = `m7|${stationName}|${subtitle ?? ''}`;
-  const cached = m7SignCache.get(key);
-  if (cached) return cached;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const c = canvas.getContext('2d')!;
-
-  c.fillStyle = '#FFFFFF';
-  c.fillRect(0, 0, 512, 128);
-  c.fillStyle = '#1E3A8A';
-  c.fillRect(8, 8, 496, 112);
-  c.strokeStyle = '#93C5FD';
-  c.lineWidth = 2;
-  c.strokeRect(12, 12, 488, 104);
-
-  // Pastille ligne 7
-  c.fillStyle = M7_COLORS.linePink;
-  c.beginPath();
-  c.arc(58, 64, 30, 0, Math.PI * 2);
-  c.fill();
-  c.fillStyle = '#0F172A';
-  c.font = '900 38px sans-serif';
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.fillText('7', 58, 66);
-
-  // Nom de la station
-  c.fillStyle = '#FFFFFF';
-  const fontSize = stationName.length > 26 ? 26 : stationName.length > 18 ? 32 : 38;
-  c.font = `700 ${fontSize}px sans-serif`;
-  c.textAlign = 'center';
-  c.fillText(stationName, 290, subtitle ? 52 : 66, 385);
-
-  if (subtitle) {
-    c.fillStyle = '#FBCFE8';
-    c.font = '600 18px sans-serif';
-    c.fillText(subtitle, 290, 88, 385);
-  }
-
-  m7SignCache.set(key, canvas);
-  return canvas;
-}
-
-/**
- * Fond tunnel souterrain (remplace intégralement le ciel en surface).
+ * Fond tunnel très sombre vs halo clair en station (contraste réaliste métro).
  */
 export function drawM7UndergroundBackdrop(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   horizonY: number,
-  inStation: boolean
+  inStation: boolean,
+  headlightsOn: boolean
 ) {
-  const grad = ctx.createLinearGradient(0, 0, 0, height);
-  if (inStation) {
-    grad.addColorStop(0, '#1B2432');
-    grad.addColorStop(0.5, '#111827');
-    grad.addColorStop(1, '#0B1018');
-  } else {
-    grad.addColorStop(0, '#05080D');
-    grad.addColorStop(0.45, '#0B1017');
-    grad.addColorStop(1, '#141B24');
-  }
-  ctx.fillStyle = grad;
+  ctx.fillStyle = inStation ? '#0D131D' : M7_COLORS.tunnelVoid;
   ctx.fillRect(0, 0, width, height);
 
-  // Halo lointain de profondeur tunnel
-  const glow = ctx.createRadialGradient(
-    width * 0.5,
-    horizonY,
-    8,
-    width * 0.5,
-    horizonY,
-    Math.max(width, height) * 0.35
-  );
-  glow.addColorStop(0, inStation ? 'rgba(226,232,240,0.22)' : 'rgba(148,163,184,0.10)');
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, width, height);
+  if (inStation) {
+    const stGlow = ctx.createRadialGradient(
+      width * 0.5,
+      horizonY - height * 0.06,
+      10,
+      width * 0.5,
+      horizonY,
+      Math.max(width, height) * 0.55
+    );
+    stGlow.addColorStop(0, 'rgba(226, 232, 240, 0.28)');
+    stGlow.addColorStop(0.55, 'rgba(148, 163, 184, 0.09)');
+    stGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = stGlow;
+    ctx.fillRect(0, 0, width, height);
+  } else if (headlightsOn) {
+    // Double cône de phares cabine éclairant le fond du tunnel sombre
+    const beam = ctx.createRadialGradient(
+      width * 0.5,
+      horizonY + height * 0.14,
+      10,
+      width * 0.5,
+      horizonY + height * 0.04,
+      Math.max(width, height) * 0.42
+    );
+    beam.addColorStop(0, 'rgba(254, 243, 199, 0.16)');
+    beam.addColorStop(0.45, 'rgba(226, 232, 240, 0.05)');
+    beam.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = beam;
+    ctx.fillRect(0, 0, width, height);
+  }
 }
 
-/**
- * Palette de décor thématique pour les stations emblématiques et courantes.
- */
-function getStationPalette(scenery: SceneryTheme): {
-  wall: string;
-  accent: string;
-  vault: string;
-  stripe: string;
-  tileLines: boolean;
-  labelTag?: string;
-} {
+export interface StationSliceInfo {
+  id: string;
+  name: string;
+  scenery: SceneryTheme;
+  startS: number;
+  endS: number;
+  style: 'VAULT' | 'BOX';
+}
+
+function getStationPalette(scenery: SceneryTheme) {
   switch (scenery) {
     case 'M7_THEMATIC_CHAUSSEE':
-      return {
-        wall: '#ECE7DC',
-        accent: '#B91C1C',
-        vault: '#D7E0EE',
-        stripe: '#1D4ED8',
-        tileLines: false,
-        labelTag: 'Fresque 1989',
-      };
+      return { wall: '#ECE6DA', accent: '#B91C1C', vault: '#CBD5E1', trim: '#1D4ED8', tiles: false };
     case 'M7_THEMATIC_LOUVRE':
-      return {
-        wall: '#F5EFE6',
-        accent: '#7F1D1D',
-        vault: '#E7DED1',
-        stripe: '#92400E',
-        tileLines: true,
-        labelTag: 'Musée du Louvre',
-      };
+      return { wall: '#F5EFE6', accent: '#7F1D1D', vault: '#E5DDD0', trim: '#92400E', tiles: true };
     case 'M7_THEMATIC_PONT_NEUF':
-      return {
-        wall: '#E2E8F0',
-        accent: '#CA8A04',
-        vault: '#CBD5E1',
-        stripe: '#854D0E',
-        tileLines: true,
-        labelTag: 'Hôtel de la Monnaie',
-      };
+      return { wall: '#E8EDF3', accent: '#CA8A04', vault: '#D5DCE6', trim: '#854D0E', tiles: true };
     case 'M7_THEMATIC_SULLY':
-      return {
-        wall: '#D8E3E7',
-        accent: '#0F766E',
-        vault: '#C8D6DC',
-        stripe: '#334155',
-        tileLines: false,
-        labelTag: 'Quais minéraux',
-      };
+      return { wall: '#DCE6EA', accent: '#0F766E', vault: '#C9D6DC', trim: '#334155', tiles: false };
     case 'M7_THEMATIC_PLACE_ITALIE':
-      return {
-        wall: '#EFEAE4',
-        accent: '#C2410C',
-        vault: '#E2E8F0',
-        stripe: '#0D9488',
-        tileLines: true,
-        labelTag: 'Céramiques',
-      };
+      return { wall: '#EFE9E2', accent: '#C2410C', vault: '#E2E8F0', trim: '#0D9488', tiles: true };
     case 'M7_HUB_GRAND':
-      return {
-        wall: '#EEF2F6',
-        accent: '#1E3A8A',
-        vault: '#DCE3EC',
-        stripe: M7_COLORS.linePink,
-        tileLines: true,
-      };
+      return { wall: '#F1F5F9', accent: M7_COLORS.ratpBlue, vault: '#DCE4EE', trim: M7_COLORS.linePink, tiles: true };
     case 'M7_BIFURCATION_MB':
-      return {
-        wall: '#E2E8F0',
-        accent: M7_COLORS.linePinkDark,
-        vault: '#CBD5E1',
-        stripe: '#1E3A8A',
-        tileLines: true,
-        labelTag: 'BIFURCATION VJF / IVR',
-      };
+      return { wall: '#E2E8F0', accent: M7_COLORS.linePinkDark, vault: '#CBD5E1', trim: M7_COLORS.ratpBlue, tiles: true };
     case 'M7_BOX_CONCRETE':
-      return {
-        wall: '#D1D5DB',
-        accent: '#374151',
-        vault: '#9CA3AF',
-        stripe: M7_COLORS.linePink,
-        tileLines: false,
-      };
+      return { wall: '#D1D5DB', accent: '#334155', vault: '#9CA3AF', trim: M7_COLORS.linePink, tiles: false };
     case 'M7_TERMINUS_MODERN':
-      return {
-        wall: '#E5E7EB',
-        accent: M7_COLORS.linePinkDark,
-        vault: '#CBD5E1',
-        stripe: M7_COLORS.jadeGreen,
-        tileLines: false,
-      };
-    case 'M7_DEPOT_YARD':
-      return {
-        wall: '#64748B',
-        accent: M7_COLORS.jadeGreen,
-        vault: '#475569',
-        stripe: '#F59E0B',
-        tileLines: false,
-      };
+      return { wall: '#E5E7EB', accent: M7_COLORS.jadeGreen, vault: '#CBD5E1', trim: M7_COLORS.linePinkDark, tiles: false };
     default:
-      return {
-        wall: M7_COLORS.tileWhite,
-        accent: '#1E3A8A',
-        vault: M7_COLORS.tileShade,
-        stripe: M7_COLORS.linePink,
-        tileLines: true,
-      };
+      return { wall: M7_COLORS.tileWhite, accent: M7_COLORS.ratpBlue, vault: '#D8E0EA', trim: M7_COLORS.linePink, tiles: true };
   }
 }
 
 /**
- * Dessine une tranche de tunnel souterrain (voûte en berceau ou cadre béton),
- * avec câbles latéraux, éclairage ponctuel, 3e rail 750 V et bifurcation Maison Blanche.
+ * Dessine une tranche de tunnel/station STRICTEMENT ancrée sur des multiples monde de s.
+ * Aucun scintillement ni glissement des parois, lumières, joints de carrelage ou cailloux.
  */
-export function drawM7TunnelSlice(
+export function drawM7WorldSlice(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   s0: number,
   s1: number,
-  inStation: StationSliceInfo | null,
-  style: 'VAULT' | 'BOX',
+  stHit: StationSliceInfo | null,
   direction: Direction,
   routeLengthM: number,
-  activeBranch: M7Branch
+  activeBranch: M7Branch,
+  headlightsOn: boolean
 ) {
-  const worldS = direction === 'SOUTHBOUND' ? (s0 + s1) * 0.5 : routeLengthM - (s0 + s1) * 0.5;
-  const isBifurcZone = Math.abs(worldS - M7_BIFURCATION_WORLD_S) < 220 && worldS > M7_BIFURCATION_WORLD_S - 120;
-  const nearChoisy = activeBranch === 'IVRY' && Math.abs(worldS - M7_CHOISY_DEPOT_WORLD_S) < 160;
+  const sMid = (s0 + s1) * 0.5;
+  const worldS = direction === 'SOUTHBOUND' ? sMid : routeLengthM - sMid;
+  const isBifurcZone =
+    worldS > M7_BIFURCATION_WORLD_S - 110 && worldS < M7_BIFURCATION_WORLD_S + 260;
+  const nearChoisy =
+    activeBranch === 'IVRY' && Math.abs(worldS - M7_CHOISY_DEPOT_WORLD_S) < 160;
+  const isSeineZone = worldS > 12450 && worldS < 13250;
 
-  const baseHalfLeft = inStation ? 7.4 : isBifurcZone ? 9.5 : M7_OPPOSITE_TRACK_OFFSET_M - 2.35;
-  const baseHalfRight = inStation ? 4.35 : isBifurcZone || nearChoisy ? 5.8 : 2.55;
-  const wallH = inStation ? 5.4 : isBifurcZone ? 5.0 : 4.25;
-  const archTopY = inStation ? 6.6 : isBifurcZone ? 5.8 : 4.95;
+  // Dimensions transversales (station ouverte pour les DEUX quais!)
+  const wallLeftX = stHit
+    ? M7_OPPOSITE_TRACK_OFFSET_M - 4.55
+    : isBifurcZone
+      ? M7_OPPOSITE_TRACK_OFFSET_M - 6.8
+      : M7_OPPOSITE_TRACK_OFFSET_M - 2.05;
+  const wallRightX = stHit
+    ? 4.55
+    : isBifurcZone || nearChoisy
+      ? 6.2
+      : 2.05;
+  const wallH = stHit ? 4.85 : isBifurcZone ? 4.85 : 3.95;
+  const archTopY = stHit ? 6.45 : isBifurcZone ? 5.75 : 4.7;
+  const midX = (wallLeftX + wallRightX) * 0.5;
+  const style: 'VAULT' | 'BOX' = stHit ? stHit.style : isBifurcZone ? 'BOX' : 'VAULT';
 
-  const p0BL = cam.project(baseHalfLeft, 0, s0);
-  const p1BL = cam.project(baseHalfLeft, 0, s1);
-  const p0BR = cam.project(baseHalfRight, 0, s0);
-  const p1BR = cam.project(baseHalfRight, 0, s1);
-  const p0TL = cam.project(baseHalfLeft, wallH, s0);
-  const p1TL = cam.project(baseHalfLeft, wallH, s1);
-  const p0TR = cam.project(baseHalfRight, wallH, s0);
-  const p1TR = cam.project(baseHalfRight, wallH, s1);
-  const p0C = cam.project((baseHalfLeft + baseHalfRight) * 0.5, archTopY, s0);
-  const p1C = cam.project((baseHalfLeft + baseHalfRight) * 0.5, archTopY, s1);
+  const p0BL = cam.project(wallLeftX, 0, s0);
+  const p1BL = cam.project(wallLeftX, 0, s1);
+  const p0BR = cam.project(wallRightX, 0, s0);
+  const p1BR = cam.project(wallRightX, 0, s1);
+  const p0TL = cam.project(wallLeftX, wallH, s0);
+  const p1TL = cam.project(wallLeftX, wallH, s1);
+  const p0TR = cam.project(wallRightX, wallH, s0);
+  const p1TR = cam.project(wallRightX, wallH, s1);
+  const p0C = cam.project(midX, archTopY, s0);
+  const p1C = cam.project(midX, archTopY, s1);
 
   if (!p0BL || !p1BL || !p0BR || !p1BR || !p0TL || !p1TL || !p0TR || !p1TR || !p0C || !p1C) {
     return;
   }
 
-  const distFade = Math.max(0.18, Math.min(1, 1 - p0BL.rz / 195));
-  const rib = Math.floor(s0 / 8) % 2 === 0;
+  const distM = Math.max(0, p0BL.rz);
+  // Facteur de luminosité : station lumineuse, tunnel très sombre (éclairé par les phares à courte portée!)
+  const headLit = !stHit && headlightsOn ? Math.max(0, 1 - distM / 78) * 0.42 : 0;
+  const sliceIdx = Math.floor(s0 / 6);
+  const rib = sliceIdx % 2 === 0;
 
-  if (inStation) {
-    const pal = getStationPalette(inStation.scenery);
-    // Murs latéraux station (carrelage blanc ou décor thématique)
-    ctx.fillStyle = pal.wall;
-    ctx.globalAlpha = distFade * 0.96;
+  // --- A. MURS & VOÛTE ---
+  if (stHit) {
+    const pal = getStationPalette(stHit.scenery);
+    const stFade = Math.max(0.45, Math.min(1, 1 - distM / 250));
+
+    // Parois blanches / thématiques
+    ctx.globalAlpha = stFade;
+    ctx.fillStyle = rib ? pal.wall : pal.vault;
     ctx.beginPath();
     ctx.moveTo(p0BL.x, p0BL.y);
     ctx.lineTo(p1BL.x, p1BL.y);
@@ -432,7 +405,7 @@ export function drawM7TunnelSlice(
     ctx.closePath();
     ctx.fill();
 
-    // Voûte / plafond lumineux station
+    // Voûte en berceau ou plafond cadre béton
     ctx.fillStyle = pal.vault;
     ctx.beginPath();
     if (style === 'VAULT') {
@@ -451,86 +424,133 @@ export function drawM7TunnelSlice(
     ctx.closePath();
     ctx.fill();
 
-    // Bandeau couleur ligne / décor thématique sur les murs
-    const p0SB1 = cam.project(baseHalfRight - 0.04, 2.3, s0);
-    const p1SB1 = cam.project(baseHalfRight - 0.04, 2.3, s1);
-    const p0SB2 = cam.project(baseHalfRight - 0.04, 2.85, s0);
-    const p1SB2 = cam.project(baseHalfRight - 0.04, 2.85, s1);
-    if (p0SB1 && p1SB1 && p0SB2 && p1SB2) {
-      ctx.fillStyle = pal.accent;
-      ctx.beginPath();
-      ctx.moveTo(p0SB1.x, p0SB1.y);
-      ctx.lineTo(p1SB1.x, p1SB1.y);
-      ctx.lineTo(p1SB2.x, p1SB2.y);
-      ctx.lineTo(p0SB2.x, p0SB2.y);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Détails thématiques emblématiques
-    if (inStation.scenery === 'M7_THEMATIC_PONT_NEUF' && Math.floor(s0 / 12) % 2 === 0) {
-      const coinP = cam.project(baseHalfRight - 0.06, 3.65, (s0 + s1) * 0.5);
-      if (coinP && coinP.scale > 4) {
-        const cr = Math.min(28, coinP.scale * 0.55);
-        ctx.fillStyle = '#EAB308';
-        ctx.strokeStyle = '#854D0E';
-        ctx.lineWidth = Math.max(1, cr * 0.14);
+    // Bandeau architectural continu SUR LES DEUX QUAI (gauche + droite!)
+    for (const wx of [wallLeftX + 0.04, wallRightX - 0.04]) {
+      const b0 = cam.project(wx, 2.25, s0);
+      const b1 = cam.project(wx, 2.25, s1);
+      const t0 = cam.project(wx, 2.75, s0);
+      const t1 = cam.project(wx, 2.75, s1);
+      if (b0 && b1 && t0 && t1) {
+        ctx.fillStyle = pal.accent;
         ctx.beginPath();
-        ctx.arc(coinP.x, coinP.y, cr, 0, Math.PI * 2);
+        ctx.moveTo(b0.x, b0.y);
+        ctx.lineTo(b1.x, b1.y);
+        ctx.lineTo(t1.x, t1.y);
+        ctx.lineTo(t0.x, t0.y);
+        ctx.closePath();
         ctx.fill();
-        ctx.stroke();
       }
-    } else if (inStation.scenery === 'M7_THEMATIC_CHAUSSEE') {
-      const f0 = cam.project((baseHalfLeft + baseHalfRight) * 0.5 - 2.2, archTopY - 0.3, s0);
-      const f1 = cam.project((baseHalfLeft + baseHalfRight) * 0.5 + 2.2, archTopY - 0.3, s1);
-      if (f0 && f1) {
-        ctx.fillStyle = rib ? 'rgba(29,78,216,0.35)' : 'rgba(185,28,28,0.32)';
-        ctx.fillRect(Math.min(f0.x, f1.x), Math.min(f0.y, f1.y), Math.abs(f1.x - f0.x) + 12, Math.max(4, Math.abs(f1.y - f0.y) + 8));
-      }
-    } else if (inStation.scenery === 'M7_THEMATIC_PLACE_ITALIE' && rib) {
-      const m0 = cam.project(baseHalfRight - 0.05, 1.8, s0);
-      const m1 = cam.project(baseHalfRight - 0.05, 1.8, s1);
-      if (m0 && m1) {
-        ctx.strokeStyle = '#0D9488';
-        ctx.lineWidth = Math.max(2, m0.scale * 0.18);
+      // Liseré rose ligne 7 au-dessus du bandeau
+      const l0 = cam.project(wx, 2.77, s0);
+      const l1 = cam.project(wx, 2.77, s1);
+      if (l0 && l1) {
+        ctx.strokeStyle = pal.trim;
+        ctx.lineWidth = Math.max(1.2, l0.scale * 0.09);
         ctx.beginPath();
-        ctx.moveTo(m0.x, m0.y);
-        ctx.lineTo(m1.x, m1.y);
+        ctx.moveTo(l0.x, l0.y);
+        ctx.lineTo(l1.x, l1.y);
+        ctx.stroke();
+      }
+
+      // Cadres publicitaires RATP encastrés tous les 18 m (ancrés monde!)
+      if (sliceIdx % 3 === 1 && distM < 130) {
+        const adX = wx + (wx > 0 ? -0.05 : 0.05);
+        const a0 = cam.project(adX, 1.55, s0 + 1.0);
+        const a1 = cam.project(adX, 1.55, s1 - 1.0);
+        const a2 = cam.project(adX, 2.95, s1 - 1.0);
+        const a3 = cam.project(adX, 2.95, s0 + 1.0);
+        if (a0 && a1 && a2 && a3) {
+          ctx.fillStyle = sliceIdx % 6 === 1 ? '#1E3A8A' : sliceIdx % 6 === 4 ? '#0F766E' : '#9A3412';
+          ctx.beginPath();
+          ctx.moveTo(a0.x, a0.y);
+          ctx.lineTo(a1.x, a1.y);
+          ctx.lineTo(a2.x, a2.y);
+          ctx.lineTo(a3.x, a3.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#F8FAFC';
+          ctx.lineWidth = Math.max(1, a0.scale * 0.05);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Décors thématiques emblématiques
+    if (stHit.scenery === 'M7_THEMATIC_PONT_NEUF' && sliceIdx % 2 === 0 && distM < 140) {
+      for (const wx of [wallLeftX + 0.08, wallRightX - 0.08]) {
+        const cp = cam.project(wx, 3.65, sMid);
+        if (cp && cp.scale > 3) {
+          const r = Math.min(26, cp.scale * 0.56);
+          ctx.fillStyle = '#EAB308';
+          ctx.strokeStyle = '#854D0E';
+          ctx.lineWidth = Math.max(1, r * 0.14);
+          ctx.beginPath();
+          ctx.arc(cp.x, cp.y, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    } else if (stHit.scenery === 'M7_THEMATIC_CHAUSSEE') {
+      const f0 = cam.project(midX - 2.6, archTopY - 0.25, s0);
+      const f1 = cam.project(midX + 2.6, archTopY - 0.25, s1);
+      if (f0 && f1) {
+        ctx.fillStyle = rib ? 'rgba(29,78,216,0.42)' : 'rgba(185,28,28,0.36)';
+        ctx.fillRect(
+          Math.min(f0.x, f1.x),
+          Math.min(f0.y, f1.y),
+          Math.max(10, Math.abs(f1.x - f0.x)),
+          Math.max(6, Math.abs(f1.y - f0.y) + 8)
+        );
+      }
+    } else if (stHit.scenery === 'M7_THEMATIC_PLACE_ITALIE' && rib) {
+      for (const wx of [wallLeftX + 0.06, wallRightX - 0.06]) {
+        const m0 = cam.project(wx, 1.85, s0);
+        const m1 = cam.project(wx, 1.85, s1);
+        if (m0 && m1) {
+          ctx.strokeStyle = sliceIdx % 4 === 0 ? '#0D9488' : '#EA580C';
+          ctx.lineWidth = Math.max(2, m0.scale * 0.2);
+          ctx.beginPath();
+          ctx.moveTo(m0.x, m0.y);
+          ctx.lineTo(m1.x, m1.y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Doubles rampes lumineuses LED T8 de plafond (éclairent vivement les deux quais!)
+    for (const lx of [M7_OPPOSITE_TRACK_OFFSET_M - 1.8, 1.8]) {
+      const l0 = cam.project(lx, archTopY - 0.28, s0);
+      const l1 = cam.project(lx, archTopY - 0.28, s1);
+      if (l0 && l1) {
+        ctx.strokeStyle = 'rgba(240, 249, 255, 0.96)';
+        ctx.lineWidth = Math.max(2, l0.scale * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(l0.x, l0.y);
+        ctx.lineTo(l1.x, l1.y);
         ctx.stroke();
       }
     }
 
-    // Rampe lumineuse LED continue au plafond de la station
-    const l0 = cam.project((baseHalfLeft + baseHalfRight) * 0.5, archTopY - 0.25, s0);
-    const l1 = cam.project((baseHalfLeft + baseHalfRight) * 0.5, archTopY - 0.25, s1);
-    if (l0 && l1) {
-      ctx.strokeStyle = '#F0F9FF';
-      ctx.lineWidth = Math.max(1.5, l0.scale * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(l0.x, l0.y);
-      ctx.lineTo(l1.x, l1.y);
-      ctx.stroke();
-    }
-
-    // Joints de carrelage discrets
-    if (pal.tileLines && rib) {
-      ctx.strokeStyle = 'rgba(100,116,139,0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(p0BR.x, p0BR.y);
-      ctx.lineTo(p0TR.x, p0TR.y);
-      ctx.moveTo(p0BL.x, p0BL.y);
-      ctx.lineTo(p0TL.x, p0TL.y);
-      ctx.stroke();
-    }
-
+    // Joints de voûte / nervures fixes monde
+    ctx.strokeStyle = 'rgba(71, 85, 105, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(p0BL.x, p0BL.y);
+    ctx.lineTo(p0TL.x, p0TL.y);
+    ctx.lineTo(p0C.x, p0C.y);
+    ctx.lineTo(p0TR.x, p0TR.y);
+    ctx.lineTo(p0BR.x, p0BR.y);
+    ctx.stroke();
     ctx.globalAlpha = 1;
   } else {
-    // Tunnel courant (béton / maçonnerie sombre avec néons périodiques)
-    ctx.fillStyle = rib ? M7_COLORS.tunnelBrick : M7_COLORS.tunnelConcrete;
-    ctx.globalAlpha = Math.max(0.28, distFade);
+    // --- TUNNEL SOMBRE (contrasté par rapport à la station lumineuse!) ---
+    const tunnelDark = Math.max(0.18, Math.min(0.95, 1 - distM / 130 + headLit));
+    const wallCol = isSeineZone
+      ? rib ? '#0F151D' : '#141B25'
+      : rib ? M7_COLORS.tunnelDarkA : M7_COLORS.tunnelDarkB;
 
-    // Mur gauche
+    ctx.globalAlpha = tunnelDark;
+    ctx.fillStyle = wallCol;
     ctx.beginPath();
     ctx.moveTo(p0BL.x, p0BL.y);
     ctx.lineTo(p1BL.x, p1BL.y);
@@ -539,7 +559,6 @@ export function drawM7TunnelSlice(
     ctx.closePath();
     ctx.fill();
 
-    // Mur droit
     ctx.beginPath();
     ctx.moveTo(p0BR.x, p0BR.y);
     ctx.lineTo(p1BR.x, p1BR.y);
@@ -548,115 +567,283 @@ export function drawM7TunnelSlice(
     ctx.closePath();
     ctx.fill();
 
-    // Voûte / plafond
-    ctx.fillStyle = rib ? '#131922' : '#18202B';
+    // Voûte tunnel très sombre
+    ctx.fillStyle = rib ? '#080B10' : '#0B0F16';
     ctx.beginPath();
-    if (style === 'VAULT') {
-      ctx.moveTo(p0TL.x, p0TL.y);
-      ctx.lineTo(p1TL.x, p1TL.y);
-      ctx.lineTo(p1C.x, p1C.y);
-      ctx.lineTo(p1TR.x, p1TR.y);
-      ctx.lineTo(p0TR.x, p0TR.y);
-      ctx.lineTo(p0C.x, p0C.y);
-    } else {
-      ctx.moveTo(p0TL.x, p0TL.y);
-      ctx.lineTo(p1TL.x, p1TL.y);
-      ctx.lineTo(p1TR.x, p1TR.y);
-      ctx.lineTo(p0TR.x, p0TR.y);
-    }
+    ctx.moveTo(p0TL.x, p0TL.y);
+    ctx.lineTo(p1TL.x, p1TL.y);
+    ctx.lineTo(p1C.x, p1C.y);
+    ctx.lineTo(p1TR.x, p1TR.y);
+    ctx.lineTo(p0TR.x, p0TR.y);
+    ctx.lineTo(p0C.x, p0C.y);
     ctx.closePath();
     ctx.fill();
 
-    // Chemins de câbles latéraux
-    const cR0 = cam.project(baseHalfRight - 0.08, 1.85, s0);
-    const cR1 = cam.project(baseHalfRight - 0.08, 1.85, s1);
-    if (cR0 && cR1) {
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = Math.max(1, cR0.scale * 0.14);
+    // Chemins de câbles latéraux continus (ancrés monde!)
+    for (const cxOff of [wallLeftX + 0.08, wallRightX - 0.08]) {
+      for (const cy of [1.4, 1.85, 2.25]) {
+        const c0 = cam.project(cxOff, cy, s0);
+        const c1 = cam.project(cxOff, cy, s1);
+        if (c0 && c1 && distM < 95) {
+          ctx.strokeStyle = '#252F3F';
+          ctx.lineWidth = Math.max(0.8, c0.scale * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(c0.x, c0.y);
+          ctx.lineTo(c1.x, c1.y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Nervures structurelles en acier/fonte sous la Seine ou béton tous les 12 m
+    if (sliceIdx % 2 === 0 && distM < 115) {
+      ctx.strokeStyle = isSeineZone ? 'rgba(71, 85, 105, 0.55)' : 'rgba(30, 41, 59, 0.55)';
+      ctx.lineWidth = Math.max(1, p0TR.scale * 0.12);
       ctx.beginPath();
-      ctx.moveTo(cR0.x, cR0.y);
-      ctx.lineTo(cR1.x, cR1.y);
+      ctx.moveTo(p0BL.x, p0BL.y);
+      ctx.lineTo(p0TL.x, p0TL.y);
+      ctx.lineTo(p0C.x, p0C.y);
+      ctx.lineTo(p0TR.x, p0TR.y);
+      ctx.lineTo(p0BR.x, p0BR.y);
       ctx.stroke();
     }
 
-    // Éclairages muraux périodiques (repère fort de vitesse en tunnel)
-    if (Math.floor(s0 / 24) !== Math.floor(s1 / 24)) {
-      const lmR = cam.project(baseHalfRight - 0.12, 3.05, s0);
-      const lmL = cam.project(baseHalfLeft + 0.12, 3.05, s0);
-      if (lmR && lmR.scale > 2) {
-        const lr = Math.min(11, lmR.scale * 0.22);
-        ctx.fillStyle = 'rgba(254, 243, 199, 0.92)';
+    // Éclairages tunnel discrets tous les 24 m (ancrés sur s0 exactement!)
+    if (sliceIdx % 4 === 0 && distM < 145) {
+      const lmR = cam.project(wallRightX - 0.14, 3.05, s0);
+      const lmL = cam.project(wallLeftX + 0.14, 3.05, s0);
+      for (const lp of [lmR, lmL]) {
+        if (!lp || lp.scale < 1.5) continue;
+        const lr = Math.min(8, Math.max(1.5, lp.scale * 0.15));
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.85)';
+        ctx.shadowColor = 'rgba(251, 191, 36, 0.65)';
+        ctx.shadowBlur = lr * 2.2;
         ctx.beginPath();
-        ctx.arc(lmR.x, lmR.y, lr, 0, Math.PI * 2);
+        ctx.arc(lp.x, lp.y, lr, 0, Math.PI * 2);
         ctx.fill();
+        ctx.shadowBlur = 0;
       }
-      if (lmL && lmL.scale > 2) {
-        const lr = Math.min(9, lmL.scale * 0.18);
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.7)';
-        ctx.beginPath();
-        ctx.arc(lmL.x, lmL.y, lr, 0, Math.PI * 2);
-        ctx.fill();
+    }
+
+    // Plaque danger 750 V jaune occasionnelle
+    if (sliceIdx % 11 === 0 && distM < 65) {
+      const pWarn = cam.project(wallRightX - 0.08, 1.15, s0);
+      if (pWarn && pWarn.scale > 4) {
+        const ws = Math.min(18, pWarn.scale * 0.34);
+        ctx.fillStyle = '#FACC15';
+        ctx.fillRect(pWarn.x - ws * 0.5, pWarn.y - ws * 0.35, ws, ws * 0.7);
       }
     }
     ctx.globalAlpha = 1;
   }
 
-  // Ballast sombre & 3e rail 750 V CC continu (des deux côtés)
-  const tr0 = cam.project(1.06, 0.2, s0);
-  const tr1 = cam.project(1.06, 0.2, s1);
-  if (tr0 && tr1) {
+  // --- B. PLATEFORME DE BALLAST + CAILLOUX CONCASSÉS (strictement fixés au monde!) ---
+  const bL = cam.project(M7_OPPOSITE_TRACK_OFFSET_M - 1.55, 0.0, s0);
+  const bR = cam.project(1.55, 0.0, s0);
+  const b1L = cam.project(M7_OPPOSITE_TRACK_OFFSET_M - 1.55, 0.0, s1);
+  const b1R = cam.project(1.55, 0.0, s1);
+  if (bL && bR && b1L && b1R) {
+    ctx.fillStyle = stHit
+      ? '#262D38'
+      : headLit > 0.08
+        ? '#222833'
+        : M7_COLORS.ballastBase;
+    ctx.beginPath();
+    ctx.moveTo(bL.x, bL.y);
+    ctx.lineTo(b1L.x, b1L.y);
+    ctx.lineTo(b1R.x, b1R.y);
+    ctx.lineTo(bR.x, bR.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Cailloux / ballast concassé (déterministes en coordonnées monde -> zéro glissement!)
+  if (distM < 72) {
+    const stoneCount = distM < 28 ? 16 : 8;
+    for (let k = 0; k < stoneCount; k++) {
+      const seed = sliceIdx * 97 + k * 31;
+      const sx = M7_OPPOSITE_TRACK_OFFSET_M - 1.35 + hash01(seed + 1) * (1.35 - M7_OPPOSITE_TRACK_OFFSET_M + 1.35);
+      const ss = s0 + hash01(seed + 2) * (s1 - s0);
+      const sp = cam.project(sx, 0.015, ss);
+      if (!sp || sp.scale < 4) continue;
+      const sr = Math.max(1.2, Math.min(4.8, sp.scale * (0.045 + hash01(seed + 3) * 0.035)));
+      const shade = hash01(seed + 4);
+      ctx.fillStyle = shade > 0.65 ? '#525E70' : shade > 0.35 ? '#394352' : '#252C37';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, sr * 1.25, sr * 0.72, hash01(seed + 5) * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Caniveau central entre les deux voies
+  const midTrackX = M7_OPPOSITE_TRACK_OFFSET_M * 0.5;
+  const dr0 = cam.project(midTrackX, 0.01, s0);
+  const dr1 = cam.project(midTrackX, 0.01, s1);
+  if (dr0 && dr1 && distM < 90) {
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = Math.max(1.2, dr0.scale * 0.24);
+    ctx.beginPath();
+    ctx.moveTo(dr0.x, dr0.y);
+    ctx.lineTo(dr1.x, dr1.y);
+    ctx.stroke();
+  }
+
+  // --- C. TRAVERSES (tous les 1,5 m fixes dans le monde!) + FIXATIONS + RAILS VIGNOLE ---
+  for (let ts = s0; ts < s1; ts += 1.5) {
+    if (ts - cam.camS < 1.2 || ts - cam.camS > 105) continue;
+    for (const trackX of [0, M7_OPPOSITE_TRACK_OFFSET_M]) {
+      const pTL = cam.project(trackX - 1.12, 0.025, ts);
+      const pTR = cam.project(trackX + 1.12, 0.025, ts);
+      if (!pTL || !pTR) continue;
+      const thick = Math.max(1.2, Math.min(6.5, pTL.scale * 0.17));
+      ctx.strokeStyle = stHit ? '#3F3A36' : '#2A2522';
+      ctx.lineWidth = thick;
+      ctx.beginPath();
+      ctx.moveTo(pTL.x, pTL.y);
+      ctx.lineTo(pTR.x, pTR.y);
+      ctx.stroke();
+
+      // Sellettes métalliques de fixation aux deux rails
+      if (pTL.rz < 34) {
+        for (const rOff of [-0.7175, 0.7175]) {
+          const pp = cam.project(trackX + rOff, 0.032, ts);
+          if (pp) {
+            ctx.fillStyle = '#475569';
+            const pw = Math.max(1.5, pp.scale * 0.09);
+            ctx.fillRect(pp.x - pw * 0.5, pp.y - pw * 0.35, pw, pw * 0.7);
+          }
+        }
+      }
+    }
+  }
+
+  // Twin rails Vignole brillants + âme sombre (Voie 1 & Voie 2)
+  for (const trackX of [0, M7_OPPOSITE_TRACK_OFFSET_M]) {
+    for (const rOff of [-0.7175, 0.7175]) {
+      const r0 = cam.project(trackX + rOff, 0.07, s0);
+      const r1 = cam.project(trackX + rOff, 0.07, s1);
+      if (!r0 || !r1) continue;
+      // Âme sombre du rail
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = Math.max(1.8, r0.scale * 0.095);
+      ctx.beginPath();
+      ctx.moveTo(r0.x, r0.y + 1);
+      ctx.lineTo(r1.x, r1.y + 1);
+      ctx.stroke();
+      // Champignon acier brillant (capte les phares en tunnel!)
+      ctx.strokeStyle = stHit ? '#E2E8F0' : headLit > 0.05 ? '#FEF9C3' : '#94A3B8';
+      ctx.lineWidth = Math.max(0.9, r0.scale * 0.048);
+      ctx.beginPath();
+      ctx.moveTo(r0.x, r0.y);
+      ctx.lineTo(r1.x, r1.y);
+      ctx.stroke();
+    }
+  }
+
+  // 3e rail 750 V CC latéral (protection bois/jaune + contact acier + isolateurs fixes!)
+  for (const trX of [1.08, M7_OPPOSITE_TRACK_OFFSET_M - 1.08]) {
+    const tr0 = cam.project(trX, 0.22, s0);
+    const tr1 = cam.project(trX, 0.22, s1);
+    if (!tr0 || !tr1) continue;
     ctx.strokeStyle = M7_COLORS.thirdRailCover;
-    ctx.lineWidth = Math.max(1.2, tr0.scale * 0.16);
+    ctx.lineWidth = Math.max(1.4, tr0.scale * 0.14);
     ctx.beginPath();
     ctx.moveTo(tr0.x, tr0.y);
     ctx.lineTo(tr1.x, tr1.y);
     ctx.stroke();
     ctx.strokeStyle = M7_COLORS.thirdRailSteel;
-    ctx.lineWidth = Math.max(0.8, tr0.scale * 0.05);
+    ctx.lineWidth = Math.max(0.7, tr0.scale * 0.042);
     ctx.beginPath();
-    ctx.moveTo(tr0.x, tr0.y + 1);
-    ctx.lineTo(tr1.x, tr1.y + 1);
+    ctx.moveTo(tr0.x, tr0.y + 1.5);
+    ctx.lineTo(tr1.x, tr1.y + 1.5);
     ctx.stroke();
   }
 
-  const oppTrX = M7_OPPOSITE_TRACK_OFFSET_M - 1.06;
-  const otr0 = cam.project(oppTrX, 0.2, s0);
-  const otr1 = cam.project(oppTrX, 0.2, s1);
-  if (otr0 && otr1) {
-    ctx.strokeStyle = M7_COLORS.thirdRailCover;
-    ctx.lineWidth = Math.max(1, otr0.scale * 0.14);
-    ctx.beginPath();
-    ctx.moveTo(otr0.x, otr0.y);
-    ctx.lineTo(otr1.x, otr1.y);
-    ctx.stroke();
+  // --- D. DEUX QUAIS COMPLETS (droite Voie 1 + gauche Voie 2) ---
+  if (stHit) {
+    const drawPlatformDeck = (edgeX: number, backX: number) => {
+      const q0 = cam.project(edgeX, 1.02, s0);
+      const q1 = cam.project(edgeX, 1.02, s1);
+      const q2 = cam.project(backX, 1.02, s1);
+      const q3 = cam.project(backX, 1.02, s0);
+      const f0 = cam.project(edgeX, 0.0, s0);
+      const f1 = cam.project(edgeX, 0.0, s1);
+      if (!q0 || !q1 || !q2 || !q3 || !f0 || !f1) return;
+
+      // Face verticale sombre sous le nez de quai (encastrement)
+      ctx.fillStyle = '#181E27';
+      ctx.beginPath();
+      ctx.moveTo(f0.x, f0.y);
+      ctx.lineTo(f1.x, f1.y);
+      ctx.lineTo(q1.x, q1.y);
+      ctx.lineTo(q0.x, q0.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Surface du quai (asphalte/granit métro)
+      ctx.fillStyle = rib ? M7_COLORS.platformDeck : '#343D4B';
+      ctx.beginPath();
+      ctx.moveTo(q0.x, q0.y);
+      ctx.lineTo(q1.x, q1.y);
+      ctx.lineTo(q2.x, q2.y);
+      ctx.lineTo(q3.x, q3.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bande de sécurité blanche + bande podotactile en relief
+      const tacSign = backX > edgeX ? 1 : -1;
+      const t0 = cam.project(edgeX + tacSign * 0.42, 1.025, s0);
+      const t1 = cam.project(edgeX + tacSign * 0.42, 1.025, s1);
+      ctx.strokeStyle = M7_COLORS.platformEdge;
+      ctx.lineWidth = Math.max(1.6, q0.scale * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(q0.x, q0.y);
+      ctx.lineTo(q1.x, q1.y);
+      ctx.stroke();
+
+      if (t0 && t1 && distM < 110) {
+        ctx.strokeStyle = M7_COLORS.tactileYellow;
+        ctx.lineWidth = Math.max(1, t0.scale * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(t0.x, t0.y);
+        ctx.lineTo(t1.x, t1.y);
+        ctx.stroke();
+      }
+    };
+
+    // Quai DROIT (Voie 1) ET Quai GAUCHE (Voie 2) TOUJOURS modélisés !
+    drawPlatformDeck(1.36, wallRightX);
+    drawPlatformDeck(M7_OPPOSITE_TRACK_OFFSET_M - 1.36, wallLeftX);
   }
 
-  // Rails secondaires visibles à la bifurcation Maison Blanche
+  // Bifurcation Maison Blanche : branche voisine visible en courbe
   if (isBifurcZone) {
     const otherBranch: M7Branch = activeBranch === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
     const ox0 = evaluateM7BifurcationBranchOffsetX(s0, direction, routeLengthM, otherBranch);
     const ox1 = evaluateM7BifurcationBranchOffsetX(s1, direction, routeLengthM, otherBranch);
-    const r0 = cam.project(ox0, 0.05, s0);
-    const r1 = cam.project(ox1, 0.05, s1);
-    if (r0 && r1) {
-      ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = Math.max(1.4, r0.scale * 0.14);
-      ctx.beginPath();
-      ctx.moveTo(r0.x, r0.y);
-      ctx.lineTo(r1.x, r1.y);
-      ctx.stroke();
+    for (const rOff of [-0.7175, 0.7175]) {
+      const r0 = cam.project(ox0 + rOff, 0.06, s0);
+      const r1 = cam.project(ox1 + rOff, 0.06, s1);
+      if (r0 && r1) {
+        ctx.strokeStyle = '#94A3B8';
+        ctx.lineWidth = Math.max(1.2, r0.scale * 0.07);
+        ctx.beginPath();
+        ctx.moveTo(r0.x, r0.y);
+        ctx.lineTo(r1.x, r1.y);
+        ctx.stroke();
+      }
     }
   }
 
-  // Embranchement visuel vers les Ateliers de Choisy
+  // Embranchement Ateliers de Choisy
   if (nearChoisy) {
     const cx0 = evaluateM7ChoisyDepotX(s0, direction, routeLengthM);
     const cx1 = evaluateM7ChoisyDepotX(s1, direction, routeLengthM);
-    const r0 = cam.project(cx0, 0.05, s0);
-    const r1 = cam.project(cx1, 0.05, s1);
+    const r0 = cam.project(cx0, 0.06, s0);
+    const r1 = cam.project(cx1, 0.06, s1);
     if (r0 && r1) {
       ctx.strokeStyle = M7_COLORS.jadeGreen;
-      ctx.lineWidth = Math.max(1.6, r0.scale * 0.18);
+      ctx.lineWidth = Math.max(1.5, r0.scale * 0.14);
       ctx.beginPath();
       ctx.moveTo(r0.x, r0.y);
       ctx.lineTo(r1.x, r1.y);
@@ -665,75 +852,277 @@ export function drawM7TunnelSlice(
   }
 }
 
-export interface StationSliceInfo {
-  id: string;
-  name: string;
-  scenery: SceneryTheme;
-  startS: number;
-  endS: number;
-}
-
 /**
- * Signalétique bleue « Sortie » suspendue + portique bifurcation Maison Blanche.
+ * Mobilier de station sur LES DEUX QUAIS : plaques émaillées, panneaux Sortie, bancs,
+ * passagers en attente ET le boîtier miroir de quai (rétroviseur de départ) au bout du quai!
  */
-export function drawM7StationSignage(
+export function drawM7StationDetails(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   st: RouteStation,
-  bifurcation: M7BifurcationState | null
+  bifurcation: M7BifurcationState | null,
+  timeMs: number,
+  clockLabel: string,
+  destSouthLabel: string,
+  destNorthLabel: string,
+  nextEtaMin: number,
+  headwayMin: number,
+  interrupted: boolean,
+  endOfService: boolean
 ) {
-  const sideX = st.platformSide === 'RIGHT' ? 2.8 : -6.2;
-  const pSign = cam.project(sideX, 3.15, st.s);
-  if (pSign && pSign.rz > 3 && pSign.rz < 120) {
-    const sw = Math.min(180, Math.max(36, pSign.scale * 3.1));
-    const sh = sw * 0.25;
-    const tex = getM7StationSignTexture(
-      st.name,
-      st.m7Branch === 'VILLEJUIF'
-        ? 'Branche Villejuif'
-        : st.m7Branch === 'IVRY'
-          ? "Branche Mairie d'Ivry"
-          : st.id === 'm7-maison-blanche'
-            ? 'Bifurcation · Villejuif / Mairie d’Ivry'
-            : undefined
-    );
-    ctx.drawImage(tex, pSign.x - sw * 0.5, pSign.y - sh * 0.5, sw, sh);
+  const rightWallX = 4.48;
+  const leftWallX = M7_OPPOSITE_TRACK_OFFSET_M - 4.48;
+
+  // 1. Plaques nominatives RATP bleues sur LES DEUX MURS
+  const signTex = getM7StationSignTexture(
+    st.name,
+    st.m7Branch === 'VILLEJUIF'
+      ? 'Branche Villejuif'
+      : st.m7Branch === 'IVRY'
+        ? "Branche Mairie d'Ivry"
+        : st.id === 'm7-maison-blanche'
+          ? 'Bifurcation sud'
+          : undefined,
+    st.connections
+  );
+  for (const sOff of [-22, 16]) {
+    for (const wx of [rightWallX - 0.08, leftWallX + 0.08]) {
+      const pSign = cam.project(wx, 2.52, st.s + sOff);
+      if (pSign && pSign.rz > 3 && pSign.rz < 145) {
+        const sw = Math.min(200, Math.max(28, pSign.scale * 3.05));
+        const sh = sw * 0.264;
+        ctx.drawImage(signTex, pSign.x - sw * 0.5, pSign.y - sh * 0.5, sw, sh);
+      }
+    }
   }
 
-  // Panneau bleu « Sortie » typique du métro de Paris
-  const pSortie = cam.project(sideX, 3.85, st.s + 18);
-  if (pSortie && pSortie.rz > 4 && pSortie.rz < 110) {
-    const w = Math.min(82, Math.max(20, pSortie.scale * 1.4));
-    const h = w * 0.34;
+  // 2. Bancs métro RATP sur les deux quais
+  for (const bOff of [-14, 4, 24]) {
+    for (const bx of [3.55, M7_OPPOSITE_TRACK_OFFSET_M - 3.55]) {
+      const pL = cam.project(bx - 0.3, 1.48, st.s + bOff - 1.5);
+      const pR = cam.project(bx + 0.3, 1.48, st.s + bOff + 1.5);
+      const pB = cam.project(bx, 1.02, st.s + bOff);
+      if (pL && pR && pB && pB.rz > 2 && pB.rz < 110) {
+        const bw = Math.max(8, Math.abs(pR.x - pL.x) + pB.scale * 0.55);
+        const bh = Math.max(4, pB.scale * 0.48);
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(pB.x - bw * 0.45, pB.y - bh * 0.9, bw * 0.9, bh * 0.3);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(pB.x - bw * 0.45, pB.y - bh * 0.55, bw * 0.9, bh * 0.14);
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(pB.x - bw * 0.35, pB.y - bh * 0.42, bw * 0.08, bh * 0.42);
+        ctx.fillRect(pB.x + bw * 0.27, pB.y - bh * 0.42, bw * 0.08, bh * 0.42);
+      }
+    }
+  }
+
+  // 3. Panneaux bleus « Sortie » suspendus des deux côtés
+  for (const sx of [2.85, M7_OPPOSITE_TRACK_OFFSET_M - 2.85]) {
+    const pSortie = cam.project(sx, 3.75, st.s + 22);
+    if (pSortie && pSortie.rz > 4 && pSortie.rz < 130) {
+      const w = Math.min(82, Math.max(20, pSortie.scale * 1.45));
+      const h = w * 0.34;
+      ctx.fillStyle = M7_COLORS.sortieBlue;
+      ctx.fillRect(pSortie.x - w * 0.5, pSortie.y - h * 0.5, w, h);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(0.8, h * 0.08);
+      ctx.strokeRect(pSortie.x - w * 0.5, pSortie.y - h * 0.5, w, h);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${Math.max(7, Math.round(h * 0.5))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Sortie →', pSortie.x, pSortie.y + 0.5);
+    }
+  }
+
+  // 4. Écrans SIEL métro de quai (avec destination de branche sur LES DEUX QUAIS!)
+  const sielSpecs = [
+    { x: 2.35, s: st.s + 12, dest: destSouthLabel },
+    { x: M7_OPPOSITE_TRACK_OFFSET_M - 2.35, s: st.s - 12, dest: destNorthLabel },
+  ];
+  for (const spec of sielSpecs) {
+    const pSiel = cam.project(spec.x, 2.95, spec.s);
+    if (pSiel && pSiel.rz > 4 && pSiel.rz < 130) {
+      const sw = Math.min(185, Math.max(36, pSiel.scale * 3.0));
+      const sh = sw * 0.36;
+      drawM7SielBoard(
+        ctx,
+        pSiel.x - sw * 0.5,
+        pSiel.y - sh * 0.5,
+        sw,
+        sh,
+        st.name,
+        spec.dest,
+        [
+          {
+            etaMinutes: nextEtaMin,
+            isPlayer: spec.x > 0,
+            atPlatform: nextEtaMin === 0,
+            approaching: nextEtaMin === 1,
+            destinationLabel: spec.dest,
+          },
+          {
+            etaMinutes: nextEtaMin + headwayMin,
+            isPlayer: false,
+            atPlatform: false,
+            destinationLabel:
+              spec.dest.includes('Villejuif')
+                ? "Mairie d'Ivry"
+                : spec.dest.includes('Ivry')
+                  ? 'Villejuif – L. Aragon'
+                  : destNorthLabel,
+          },
+        ],
+        clockLabel,
+        interrupted ? 'Régulation PCC' : null,
+        timeMs,
+        interrupted,
+        endOfService
+      );
+    }
+  }
+
+  // 5. Passagers en attente sur LES DEUX QUAIS (position monde déterministe & immobile!)
+  const coatPalette = ['#1E293B', '#334155', '#7C2D12', '#1E3A8A', '#065F46', '#6B21A8', '#9F1239', '#475569'];
+  const skinPalette = ['#F1C27D', '#E0AC69', '#C68642', '#8D5524', '#F5D0A9'];
+  const paxCount = Math.min(18, Math.max(4, Math.round(st.platformPassengers * 1.15)));
+  const stationSeed = st.order * 131 + st.name.length * 17;
+
+  for (let i = 0; i < paxCount; i++) {
+    const sideRight = i % 2 === 0;
+    const ps = st.s - 34 + hash01(stationSeed + i * 19) * 68;
+    const px = sideRight
+      ? 2.1 + hash01(stationSeed + i * 23) * 1.7
+      : M7_OPPOSITE_TRACK_OFFSET_M - 2.1 - hash01(stationSeed + i * 29) * 1.7;
+    const pFoot = cam.project(px, 1.02, ps);
+    if (!pFoot || pFoot.rz < 2.2 || pFoot.rz > 115) continue;
+
+    const hScale = 1.62 + hash01(stationSeed + i * 31) * 0.22;
+    const pHead = cam.project(px, 1.02 + hScale, ps);
+    if (!pHead) continue;
+
+    const ph = Math.max(8, pFoot.y - pHead.y);
+    const pw = ph * 0.28;
+    const sway = Math.sin(timeMs * 0.0018 + i * 1.7) * (ph * 0.015);
+    const coat = coatPalette[(stationSeed + i) % coatPalette.length];
+    const skin = skinPalette[(stationSeed + i * 3) % skinPalette.length];
+
+    // Ombre portée sur le quai
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.beginPath();
+    ctx.ellipse(pFoot.x, pFoot.y, pw * 0.72, Math.max(1.5, ph * 0.045), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Jambes
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(pFoot.x - pw * 0.36, pFoot.y - ph * 0.42, pw * 0.28, ph * 0.42);
+    ctx.fillRect(pFoot.x + pw * 0.08, pFoot.y - ph * 0.42, pw * 0.28, ph * 0.42);
+
+    // Manteau / buste
+    ctx.fillStyle = coat;
+    ctx.beginPath();
+    ctx.roundRect(pFoot.x - pw * 0.5 + sway, pFoot.y - ph * 0.78, pw, ph * 0.4, pw * 0.2);
+    ctx.fill();
+
+    // Tête
+    ctx.fillStyle = skin;
+    ctx.beginPath();
+    ctx.arc(pFoot.x + sway, pFoot.y - ph * 0.89, Math.max(1.8, pw * 0.36), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 6. BOÎTIER MIROIR DE QUAI (rétroviseur de contrôle de départ RATP au bout du quai!)
+  const drawPlatformMirrorBox = (mx: number, ms: number) => {
+    const pBase = cam.project(mx, 1.02, ms);
+    const pPostTop = cam.project(mx, 3.05, ms);
+    if (!pBase || !pPostTop || pBase.rz < 2.2 || pBase.rz > 140) return;
+
+    const bw = Math.min(72, Math.max(14, pPostTop.scale * 1.18));
+    const bh = bw * 0.72;
+
+    // Poteau de fixation acier
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = Math.max(2, bw * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(pBase.x, pBase.y);
+    ctx.lineTo(pPostTop.x, pPostTop.y);
+    ctx.stroke();
+
+    // Boîtier noir incliné
     ctx.save();
-    ctx.fillStyle = M7_COLORS.sortieBlue;
-    ctx.fillRect(pSortie.x - w * 0.5, pSortie.y - h * 0.5, w, h);
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(0.8, h * 0.08);
-    ctx.strokeRect(pSortie.x - w * 0.5, pSortie.y - h * 0.5, w, h);
+    ctx.translate(pPostTop.x, pPostTop.y);
+    ctx.fillStyle = '#090D12';
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = Math.max(1, bw * 0.045);
+    ctx.beginPath();
+    ctx.roundRect(-bw * 0.5, -bh * 0.5, bw, bh, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glace du miroir avec REFLET DU QUAI (voûte, néons, ligne de sécurité, silhouettes)
+    const mx0 = -bw * 0.42;
+    const my0 = -bh * 0.4;
+    const mw = bw * 0.84;
+    const mh = bh * 0.8;
+    const reflGrad = ctx.createLinearGradient(mx0, my0, mx0, my0 + mh);
+    reflGrad.addColorStop(0, '#94A3B8'); // Voûte éclairée reflétée
+    reflGrad.addColorStop(0.45, '#475569');
+    reflGrad.addColorStop(0.6, '#1E293B'); // Quai sombre
+    reflGrad.addColorStop(1, '#0F172A');
+    ctx.fillStyle = reflGrad;
+    ctx.fillRect(mx0, my0, mw, mh);
+
+    // Reflet des rampes lumineuses LED T8
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+    ctx.fillRect(mx0 + mw * 0.14, my0 + mh * 0.14, mw * 0.72, Math.max(1.5, mh * 0.09));
+    // Reflet de la bande blanche du quai en perspective
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+    ctx.lineWidth = Math.max(1, mw * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(mx0 + mw * 0.15, my0 + mh);
+    ctx.lineTo(mx0 + mw * 0.55, my0 + mh * 0.52);
+    ctx.stroke();
+    // Petit reflet diagonal vitre
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = Math.max(1, mw * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(mx0 + mw * 0.1, my0);
+    ctx.lineTo(mx0 + mw * 0.45, my0 + mh);
+    ctx.stroke();
+    // Petits points voyageurs reflétés
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.65)';
+    ctx.beginPath();
+    ctx.arc(mx0 + mw * 0.34, my0 + mh * 0.64, Math.max(1, mw * 0.045), 0, Math.PI * 2);
+    ctx.arc(mx0 + mw * 0.44, my0 + mh * 0.6, Math.max(1, mw * 0.04), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Repère « T » (arrêt tête de train) fixé sur la potence
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.max(7, Math.round(h * 0.52))}px sans-serif`;
+    ctx.fillRect(bw * 0.56, -bh * 0.25, Math.max(8, bw * 0.24), Math.max(10, bh * 0.45));
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `900 ${Math.max(6, Math.round(bh * 0.3))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Sortie', pSortie.x, pSortie.y + 0.5);
+    ctx.fillText('T', bw * 0.68, -bh * 0.02);
     ctx.restore();
-  }
+  };
 
-  // Signalétique spéciale à Maison Blanche
+  drawPlatformMirrorBox(1.88, st.s + 42.5);
+  drawPlatformMirrorBox(M7_OPPOSITE_TRACK_OFFSET_M - 1.88, st.s - 42.5);
+
+  // 7. Portique bifurcation Maison Blanche
   if (st.id === 'm7-maison-blanche' && bifurcation) {
-    const pBif = cam.project(-1.5, 4.1, st.s + 42);
-    if (pBif && pBif.rz > 5 && pBif.rz < 140) {
-      const w = Math.min(240, Math.max(60, pBif.scale * 4.4));
+    const pBif = cam.project(-1.6, 4.15, st.s + 44);
+    if (pBif && pBif.rz > 4 && pBif.rz < 150) {
+      const w = Math.min(260, Math.max(68, pBif.scale * 4.5));
       const h = w * 0.22;
-      ctx.save();
       ctx.fillStyle = '#0F172A';
       ctx.beginPath();
       ctx.roundRect(pBif.x - w * 0.5, pBif.y - h * 0.5, w, h, 4);
       ctx.fill();
       ctx.strokeStyle = M7_COLORS.linePink;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-
       ctx.font = `800 ${Math.max(6, Math.round(h * 0.32))}px sans-serif`;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
@@ -742,66 +1131,290 @@ export function drawM7StationSignage(
       ctx.textAlign = 'right';
       ctx.fillStyle = bifurcation.activeBranchSouth === 'IVRY' ? '#4ADE80' : '#94A3B8';
       ctx.fillText("MAIRIE D'IVRY →", pBif.x + w * 0.44, pBif.y);
-      ctx.restore();
     }
   }
 }
 
 /**
- * Signal lumineux métro RATP (Rouge, Vert, Blanc, Violet de manœuvre).
+ * Signal de cantonnement MÉTRO RATP authentique (VERT / JAUNE / ROUGE / VIOLET)
+ * — strictement aucun symbole tramway R17.
  */
-export function drawM7MetroSignal3D(
+export function drawM7BlockSignal3D(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   sPos: number,
   lateralX: number,
-  aspect: 'GREEN' | 'RED' | 'WHITE' | 'VIOLET'
+  aspect: M7BlockAspect,
+  labelCode?: string
 ) {
   const pBase = cam.project(lateralX, 0, sPos);
-  const pHead = cam.project(lateralX, 2.55, sPos);
-  if (!pBase || !pHead || pBase.rz < 2 || pBase.rz > 210) return;
+  const pHead = cam.project(lateralX, 2.48, sPos);
+  if (!pBase || !pHead || pBase.rz < 2 || pBase.rz > 215) return;
 
-  const r = Math.min(13, Math.max(2.5, pHead.scale * 0.24));
+  const r = Math.min(12, Math.max(2.2, pHead.scale * 0.21));
   ctx.save();
-  // Mât
+  // Mât acier
   ctx.strokeStyle = '#334155';
-  ctx.lineWidth = Math.max(1.5, r * 0.4);
+  ctx.lineWidth = Math.max(1.5, r * 0.42);
   ctx.beginPath();
   ctx.moveTo(pBase.x, pBase.y);
   ctx.lineTo(pHead.x, pHead.y);
   ctx.stroke();
 
-  // Boîtier cible noire
-  ctx.fillStyle = '#090D12';
+  // Boîtier vertical arrondi noir BAL 3 feux (Vert en haut, Jaune milieu, Rouge bas)
+  const boxW = r * 2.45;
+  const boxH = r * 6.4;
+  ctx.fillStyle = '#070A0F';
   ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = Math.max(0.8, r * 0.14);
   ctx.beginPath();
-  ctx.roundRect(pHead.x - r * 1.15, pHead.y - r * 2.2, r * 2.3, r * 4.4, r * 0.8);
+  ctx.roundRect(pHead.x - boxW * 0.5, pHead.y - boxH * 0.5, boxW, boxH, boxW * 0.45);
   ctx.fill();
   ctx.stroke();
 
-  const colorMap: Record<typeof aspect, string> = {
-    GREEN: '#22C55E',
-    RED: '#EF4444',
-    WHITE: '#F8FAFC',
-    VIOLET: '#A855F7',
-  };
-  const lit = colorMap[aspect];
-  const ly = aspect === 'GREEN' ? pHead.y - r * 1.1 : aspect === 'WHITE' ? pHead.y : pHead.y + r * 1.1;
+  const lenses: { y: number; off: string; on: string; lit: boolean }[] = [
+    { y: pHead.y - r * 1.9, off: '#0D2618', on: '#22C55E', lit: aspect === 'GREEN' },
+    { y: pHead.y, off: '#2D2108', on: '#FACC15', lit: aspect === 'YELLOW' },
+    {
+      y: pHead.y + r * 1.9,
+      off: '#2B0D0F',
+      on: aspect === 'VIOLET' ? '#A855F7' : '#EF4444',
+      lit: aspect === 'RED' || aspect === 'VIOLET',
+    },
+  ];
+  for (const l of lenses) {
+    if (l.lit) {
+      ctx.shadowColor = l.on;
+      ctx.shadowBlur = r * 2.8;
+    } else {
+      ctx.shadowBlur = 0;
+    }
+    ctx.fillStyle = l.lit ? l.on : l.off;
+    ctx.beginPath();
+    ctx.arc(pHead.x, l.y, r * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
 
-  ctx.shadowColor = lit;
-  ctx.shadowBlur = r * 2.2;
-  ctx.fillStyle = lit;
-  ctx.beginPath();
-  ctx.arc(pHead.x, ly, r * 0.72, 0, Math.PI * 2);
-  ctx.fill();
+  if (labelCode && r >= 4.2) {
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = `700 ${Math.max(6, Math.round(r * 0.95))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText(labelCode, pHead.x, pHead.y + boxH * 0.5 + r * 1.2);
+  }
   ctx.restore();
 }
 
 /**
- * Face avant / arrière réaliste du matériel fer MF 77 rénové (blanc & vert jade IDFM,
- * profil galbé, masque frontal noir, girouette LED ambre, phares/feux rouges).
+ * Rame complète MF 77 3D (5 caisses · 77,5 m · profil galbé blanc & vert jade IDFM) :
+ * - Face avant/arrière galbée + masque noir + girouette LED ambre + phares/feux rouges
+ * - DEUX flancs complets avec 3 paires de portes louvoyantes-coulissantes par caisse + boutons verts
+ * - Fenêtres teintées laissant voir l'intérieur éclairé LED T8 + sièges + barres
+ * - Toit arrondi + blocs ventilation + intercirculations + bogies à suspension pneumatique
  */
+export function drawMf77FullTrain3D(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera3DLike,
+  frontS: number,
+  centerX: number,
+  movingPositiveS: boolean,
+  destinationLabel: string,
+  headlightsOn: boolean,
+  doorOpenFrac = 0
+) {
+  const carCount = 5;
+  const carLen = 15.1;
+  const gapLen = 0.4;
+  const halfWWaist = 1.23; // 2,46 m profil galbé
+  const halfWBase = 1.15;
+  const halfWTop = 1.09;
+  const yBot = 0.42;
+  const yJade = 1.28;
+  const yWinBot = 1.48;
+  const yWinTop = 2.66;
+  const yRoofSide = 3.18;
+  const yRoofTop = 3.46;
+
+  // Trier les voitures de la plus éloignée à la plus proche pour un Z-order parfait
+  const carIndices = [0, 1, 2, 3, 4].map((idx) => {
+    const sA = movingPositiveS ? frontS - idx * (carLen + gapLen) : frontS + idx * (carLen + gapLen);
+    const sB = movingPositiveS ? sA - carLen : sA + carLen;
+    const midS = (sA + sB) * 0.5;
+    return { idx, sMin: Math.min(sA, sB), sMax: Math.max(sA, sB), dist: Math.abs(midS - cam.camS) };
+  });
+  carIndices.sort((a, b) => b.dist - a.dist);
+
+  for (const car of carIndices) {
+    if (car.sMax < cam.camS + 0.5 || car.sMin > cam.camS + 230) continue;
+    const sNear = Math.max(cam.camS + 0.9, car.sMin);
+    const sFar = car.sMax;
+
+    // 1. Bogies à suspension pneumatique & roues sous caisse
+    for (const bPos of [sNear + 2.4, sFar - 2.4]) {
+      const b0 = cam.project(centerX - 0.95, 0.25, bPos);
+      const b1 = cam.project(centerX + 0.95, 0.25, bPos);
+      if (b0 && b1 && b0.rz > 1 && b0.rz < 120) {
+        const bh = Math.max(3, b0.scale * 0.32);
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(Math.min(b0.x, b1.x), b0.y - bh * 0.5, Math.abs(b1.x - b0.x), bh);
+      }
+    }
+
+    // 2. Flanc visible (gauche si la rame est à droite de la caméra, droit sinon)
+    const drawSide = (sideSign: -1 | 1) => {
+      const wx = centerX + sideSign * halfWWaist;
+      const p0B = cam.project(centerX + sideSign * halfWBase, yBot, sNear);
+      const p1B = cam.project(centerX + sideSign * halfWBase, yBot, sFar);
+      const p0J = cam.project(wx, yJade, sNear);
+      const p1J = cam.project(wx, yJade, sFar);
+      const p0T = cam.project(centerX + sideSign * halfWTop, yRoofSide, sNear);
+      const p1T = cam.project(centerX + sideSign * halfWTop, yRoofSide, sFar);
+      if (!p0B || !p1B || !p0J || !p1J || !p0T || !p1T) return;
+
+      // Bas de caisse vert jade
+      ctx.fillStyle = M7_COLORS.jadeGreen;
+      ctx.beginPath();
+      ctx.moveTo(p0B.x, p0B.y);
+      ctx.lineTo(p1B.x, p1B.y);
+      ctx.lineTo(p1J.x, p1J.y);
+      ctx.lineTo(p0J.x, p0J.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Haut de caisse blanc MF 77 galbé
+      ctx.fillStyle = M7_COLORS.bodyWhite;
+      ctx.beginPath();
+      ctx.moveTo(p0J.x, p0J.y);
+      ctx.lineTo(p1J.x, p1J.y);
+      ctx.lineTo(p1T.x, p1T.y);
+      ctx.lineTo(p0T.x, p0T.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bande noire vitrée & intérieur éclairé visible par les fenêtres!
+      const w0B = cam.project(wx, yWinBot, sNear);
+      const w1B = cam.project(wx, yWinBot, sFar);
+      const w0T = cam.project(wx, yWinTop, sNear);
+      const w1T = cam.project(wx, yWinTop, sFar);
+      if (w0B && w1B && w0T && w1T) {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.34)'; // Lumière LED T8 intérieure
+        ctx.beginPath();
+        ctx.moveTo(w0B.x, w0B.y);
+        ctx.lineTo(w1B.x, w1B.y);
+        ctx.lineTo(w1T.x, w1T.y);
+        ctx.lineTo(w0T.x, w0T.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = Math.max(1, w0B.scale * 0.05);
+        ctx.stroke();
+      }
+
+      // 3 paires de portes louvoyantes-coulissantes par caisse + bouton voyageur vert
+      for (let d = 0; d < 3; d++) {
+        const dsMid = car.sMin + (d + 0.5) * (carLen / 3);
+        if (dsMid < sNear + 0.6 || dsMid > sFar - 0.6) continue;
+        const dHalf = 0.78;
+        const slideGap = doorOpenFrac * 0.55;
+        const dL = cam.project(wx, yBot + 0.08, dsMid - dHalf);
+        const dR = cam.project(wx, yBot + 0.08, dsMid + dHalf);
+        const dLT = cam.project(wx, yWinTop + 0.08, dsMid - dHalf);
+        const dRT = cam.project(wx, yWinTop + 0.08, dsMid + dHalf);
+        if (!dL || !dR || !dLT || !dRT) continue;
+        // Encadrement porte sombre
+        ctx.fillStyle = doorOpenFrac > 0.08 ? '#0F172A' : '#334155';
+        ctx.beginPath();
+        ctx.moveTo(dL.x, dL.y);
+        ctx.lineTo(dR.x, dR.y);
+        ctx.lineTo(dRT.x, dRT.y);
+        ctx.lineTo(dLT.x, dLT.y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Intérieur chaud lumineux visible quand la porte est ouverte
+        if (doorOpenFrac > 0.08) {
+          ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+          ctx.beginPath();
+          ctx.moveTo(dL.x + (dR.x - dL.x) * (0.5 - slideGap * 0.6), dL.y);
+          ctx.lineTo(dL.x + (dR.x - dL.x) * (0.5 + slideGap * 0.6), dL.y);
+          ctx.lineTo(dLT.x + (dRT.x - dLT.x) * (0.5 + slideGap * 0.6), dLT.y);
+          ctx.lineTo(dLT.x + (dRT.x - dLT.x) * (0.5 - slideGap * 0.6), dLT.y);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          // Bouton lumineux vert d'ouverture porte par les voyageurs
+          const btn = cam.project(wx + sideSign * 0.02, 1.32, dsMid);
+          if (btn && btn.scale > 6) {
+            ctx.fillStyle = '#22C55E';
+            ctx.beginPath();
+            ctx.arc(btn.x, btn.y, Math.min(4, btn.scale * 0.05), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    };
+
+    if (centerX < cam.camX) {
+      drawSide(1);
+    } else {
+      drawSide(-1);
+    }
+
+    // 3. Toit arrondi + coffres ventilation forcée
+    const r0L = cam.project(centerX - halfWTop, yRoofSide, sNear);
+    const r1L = cam.project(centerX - halfWTop, yRoofSide, sFar);
+    const r0R = cam.project(centerX + halfWTop, yRoofSide, sNear);
+    const r1R = cam.project(centerX + halfWTop, yRoofSide, sFar);
+    const r0C = cam.project(centerX, yRoofTop, sNear);
+    const r1C = cam.project(centerX, yRoofTop, sFar);
+    if (r0L && r1L && r0R && r1R && r0C && r1C) {
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.moveTo(r0L.x, r0L.y);
+      ctx.lineTo(r1L.x, r1L.y);
+      ctx.lineTo(r1C.x, r1C.y);
+      ctx.lineTo(r1R.x, r1R.y);
+      ctx.lineTo(r0R.x, r0R.y);
+      ctx.lineTo(r0C.x, r0C.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 4. Soufflet d'intercirculation sombre entre voitures
+    if (car.idx < carCount - 1) {
+      const gapS = movingPositiveS ? car.sMin : car.sMax;
+      const gBL = cam.project(centerX - 0.96, yBot + 0.12, gapS);
+      const gBR = cam.project(centerX + 0.96, yBot + 0.12, gapS);
+      const gTL = cam.project(centerX - 0.96, yRoofSide - 0.1, gapS);
+      const gTR = cam.project(centerX + 0.96, yRoofSide - 0.1, gapS);
+      if (gBL && gBR && gTL && gTR) {
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.moveTo(gBL.x, gBL.y);
+        ctx.lineTo(gBR.x, gBR.y);
+        ctx.lineTo(gTR.x, gTR.y);
+        ctx.lineTo(gTL.x, gTL.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
+  // 5. Face avant / arrière la plus proche de la caméra (masque noir galbé + girouette + feux)
+  const faceS = movingPositiveS ? frontS - (carCount * carLen + (carCount - 1) * gapLen) : frontS;
+  if (faceS > cam.camS + 1 && faceS < cam.camS + 225) {
+    drawMf77EndMask3D(
+      ctx,
+      cam,
+      faceS,
+      centerX,
+      !movingPositiveS,
+      destinationLabel,
+      headlightsOn
+    );
+  }
+}
+
 export function drawMf77EndMask3D(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
@@ -811,9 +1424,9 @@ export function drawMf77EndMask3D(
   destinationLabel: string,
   headlightsOn: boolean
 ) {
-  const halfWBot = 1.16;
-  const halfWWaist = 1.24; // profil galbé caractéristique MF 77 (2,46 m)
-  const halfWTop = 1.11;
+  const halfWBot = 1.15;
+  const halfWWaist = 1.24;
+  const halfWTop = 1.1;
 
   const pBL = cam.project(centerX - halfWBot, 0.42, noseS);
   const pBR = cam.project(centerX + halfWBot, 0.42, noseS);
@@ -825,7 +1438,7 @@ export function drawMf77EndMask3D(
   if (!pBL || !pBR || !pML || !pMR || !pTL || !pTR || !pRoof) return;
 
   ctx.save();
-  // Carrosserie blanche galbée
+  // Carrosserie blanche profil galbé
   ctx.fillStyle = M7_COLORS.bodyWhite;
   ctx.beginPath();
   ctx.moveTo(pBL.x, pBL.y);
@@ -841,7 +1454,7 @@ export function drawMf77EndMask3D(
   ctx.lineWidth = Math.max(0.8, pML.scale * 0.03);
   ctx.stroke();
 
-  // Bande vert jade IDFM / RATP caractéristique en bas de caisse
+  // Bande vert jade
   const pJL = cam.project(centerX - halfWBot - 0.02, 1.28, noseS);
   const pJR = cam.project(centerX + halfWBot + 0.02, 1.28, noseS);
   if (pJL && pJR) {
@@ -855,11 +1468,19 @@ export function drawMf77EndMask3D(
     ctx.fill();
   }
 
-  // Masque frontal noir MF 77
+  // Attelage Scharfenberg sombre sous le tablier
+  const coup = cam.project(centerX, 0.56, noseS);
+  if (coup && coup.scale > 5) {
+    const cw = Math.min(20, coup.scale * 0.34);
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(coup.x - cw * 0.5, coup.y - cw * 0.32, cw, cw * 0.64);
+  }
+
+  // Masque frontal noir & pare-brise MF 77
   const wL = cam.project(centerX - 0.96, 2.75, noseS);
   const wR = cam.project(centerX + 0.96, 2.75, noseS);
-  const wBL = cam.project(centerX - 0.96, 1.55, noseS);
-  const wBR = cam.project(centerX + 0.96, 1.55, noseS);
+  const wBL = cam.project(centerX - 0.96, 1.54, noseS);
+  const wBR = cam.project(centerX + 0.96, 1.54, noseS);
   if (wL && wR && wBL && wBR) {
     ctx.fillStyle = M7_COLORS.maskBlack;
     ctx.beginPath();
@@ -870,36 +1491,36 @@ export function drawMf77EndMask3D(
     ctx.closePath();
     ctx.fill();
 
-    // Pare-brise vitré légèrement bleuté
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
     const glassW = (wR.x - wL.x) * 0.86;
     const glassH = (wBL.y - wL.y) * 0.62;
-    ctx.fillRect(wL.x + (wR.x - wL.x) * 0.07, wL.y + (wBL.y - wL.y) * 0.25, glassW, glassH);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+    ctx.fillRect(wL.x + (wR.x - wL.x) * 0.07, wL.y + (wBL.y - wL.y) * 0.26, glassW, glassH);
 
-    // Girouette LED destination ambre en haut du masque
-    const gText = destinationLabel.toUpperCase().slice(0, 18);
-    if (glassW > 26) {
+    // Girouette LED destination ambre
+    if (glassW > 24) {
       ctx.fillStyle = '#020617';
-      ctx.fillRect(wL.x + glassW * 0.08, wL.y + 2, glassW * 0.84, Math.max(8, glassH * 0.28));
+      ctx.fillRect(wL.x + glassW * 0.08, wL.y + 2, glassW * 0.84, Math.max(8, glassH * 0.3));
       ctx.fillStyle = '#FBBF24';
-      ctx.font = `800 ${Math.max(6, Math.round(glassH * 0.22))}px monospace`;
+      ctx.font = `800 ${Math.max(5.5, Math.round(glassH * 0.22))}px monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(gText, (wL.x + wR.x) * 0.5, wL.y + 2 + Math.max(8, glassH * 0.28) * 0.52);
+      ctx.fillText(
+        destinationLabel.toUpperCase().slice(0, 18),
+        (wL.x + wR.x) * 0.5,
+        wL.y + 2 + Math.max(8, glassH * 0.3) * 0.52
+      );
     }
   }
 
   // Phares avant / feux rouges arrière
   const hlL = cam.project(centerX - 0.78, 0.96, noseS);
   const hlR = cam.project(centerX + 0.78, 0.96, noseS);
-  const lightCol = facingCamera
-    ? (headlightsOn ? '#FEF9C3' : '#CBD5E1')
-    : '#EF4444';
+  const lightCol = facingCamera ? (headlightsOn ? '#FEF9C3' : '#CBD5E1') : '#EF4444';
   for (const hp of [hlL, hlR]) {
     if (!hp) continue;
-    const lr = Math.max(2, Math.min(10, hp.scale * 0.16));
+    const lr = Math.max(2, Math.min(11, hp.scale * 0.17));
     ctx.shadowColor = lightCol;
-    ctx.shadowBlur = headlightsOn || !facingCamera ? lr * 2.1 : 0;
+    ctx.shadowBlur = lr * 2.4;
     ctx.fillStyle = lightCol;
     ctx.beginPath();
     ctx.arc(hp.x, hp.y, lr, 0, Math.PI * 2);
@@ -907,16 +1528,16 @@ export function drawMf77EndMask3D(
   }
   ctx.shadowBlur = 0;
 
-  // Cartouche rose « 7 » discret en façade
+  // Cartouche rond rose « 7 »
   const pBadge = cam.project(centerX, 1.38, noseS);
-  if (pBadge && pBadge.scale > 6) {
-    const br = Math.min(11, Math.max(4, pBadge.scale * 0.16));
+  if (pBadge && pBadge.scale > 5) {
+    const br = Math.min(12, Math.max(3.5, pBadge.scale * 0.16));
     ctx.fillStyle = M7_COLORS.linePink;
     ctx.beginPath();
     ctx.arc(pBadge.x, pBadge.y, br, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#0F172A';
-    ctx.font = `900 ${Math.max(7, Math.round(br * 1.25))}px sans-serif`;
+    ctx.font = `900 ${Math.max(6, Math.round(br * 1.25))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('7', pBadge.x, pBadge.y + 0.5);
@@ -925,7 +1546,8 @@ export function drawMf77EndMask3D(
 }
 
 /**
- * Texture du bandeau intérieur SIVE / ASVA rénové de la ligne 7 (plafond résille + LED T8).
+ * Vue intérieure complète MF 77 rénové (plafond en résille métallique, tubes LED T8,
+ * coins salons d'extrémité, barres inox, boutons de porte verts et afficheur ASVA rose).
  */
 export function drawMf77InteriorBanner(
   ctx: CanvasRenderingContext2D,
@@ -935,55 +1557,82 @@ export function drawMf77InteriorBanner(
   destinationLabel: string
 ) {
   ctx.save();
-  // Plafond en résille métallique subtile en haut de vue intérieure
-  const ceilH = Math.round(height * 0.11);
-  ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
-  ctx.fillRect(0, 0, width, ceilH);
+  const ceilH = Math.round(height * 0.14);
 
-  // Motifs résille métallique
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  // Plafond courbe résille métallique
+  ctx.fillStyle = 'rgba(26, 35, 48, 0.88)';
+  ctx.fillRect(0, 0, width, ceilH);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
   ctx.lineWidth = 1;
-  for (let x = 0; x < width; x += 22) {
+  for (let x = -ceilH; x < width + ceilH; x += 18) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x + 12, ceilH);
+    ctx.lineTo(x + ceilH * 0.85, ceilH);
+    ctx.moveTo(x + ceilH * 0.85, 0);
+    ctx.lineTo(x, ceilH);
     ctx.stroke();
   }
 
   // Tubes LED T8 lumineux
-  ctx.fillStyle = 'rgba(240, 249, 255, 0.88)';
-  ctx.fillRect(width * 0.12, ceilH * 0.36, width * 0.24, 5);
-  ctx.fillRect(width * 0.64, ceilH * 0.36, width * 0.24, 5);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.shadowColor = '#E0F2FE';
+  ctx.shadowBlur = 12;
+  ctx.fillRect(width * 0.08, ceilH * 0.34, width * 0.25, 6);
+  ctx.fillRect(width * 0.67, ceilH * 0.34, width * 0.25, 6);
+  ctx.shadowBlur = 0;
 
-  // Afficheur central ASVA ligne 7
-  const bw = Math.min(360, width * 0.44);
-  const bh = Math.max(30, ceilH * 0.58);
+  // Coins salons d'extrémité + sièges bleus/vert jade
+  const seatY = height * 0.84;
+  for (const sx of [0.02, 0.81]) {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(width * sx, seatY, width * 0.17, height * 0.16);
+    ctx.fillStyle = '#1D4ED8';
+    ctx.beginPath();
+    ctx.roundRect(width * (sx + 0.015), seatY + 8, width * 0.14, height * 0.06, 8);
+    ctx.fill();
+    ctx.fillStyle = M7_COLORS.jadeGreen;
+    ctx.fillRect(width * (sx + 0.015), seatY + height * 0.075, width * 0.14, 6);
+  }
+
+  // Barres verticales inox de maintien
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+  ctx.lineWidth = 4;
+  for (const px of [0.22, 0.78]) {
+    ctx.beginPath();
+    ctx.moveTo(width * px, ceilH);
+    ctx.lineTo(width * px, height);
+    ctx.stroke();
+  }
+
+  // Afficheur ASVA central ligne 7
+  const bw = Math.min(390, width * 0.44);
+  const bh = Math.max(36, ceilH * 0.56);
   const bx = (width - bw) * 0.5;
   const by = (ceilH - bh) * 0.5;
-  ctx.fillStyle = '#0B1220';
+  ctx.fillStyle = '#090D16';
   ctx.beginPath();
-  ctx.roundRect(bx, by, bw, bh, 6);
+  ctx.roundRect(bx, by, bw, bh, 7);
   ctx.fill();
   ctx.strokeStyle = M7_COLORS.linePink;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
   ctx.fillStyle = M7_COLORS.linePink;
   ctx.beginPath();
-  ctx.arc(bx + bh * 0.5, by + bh * 0.5, bh * 0.32, 0, Math.PI * 2);
+  ctx.arc(bx + bh * 0.52, by + bh * 0.5, bh * 0.32, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#0F172A';
   ctx.font = `900 ${Math.round(bh * 0.4)}px sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('7', bx + bh * 0.5, by + bh * 0.52);
+  ctx.fillText('7', bx + bh * 0.52, by + bh * 0.52);
 
   ctx.fillStyle = '#F8FAFC';
-  ctx.font = `700 ${Math.round(bh * 0.32)}px sans-serif`;
+  ctx.font = `700 ${Math.round(bh * 0.3)}px sans-serif`;
   ctx.textAlign = 'left';
-  ctx.fillText(`→ ${destinationLabel.slice(0, 22)}`, bx + bh * 0.95, by + bh * 0.36);
+  ctx.fillText(`→ ${destinationLabel.slice(0, 24)}`, bx + bh * 0.98, by + bh * 0.34);
   ctx.fillStyle = '#FBCFE8';
-  ctx.font = `600 ${Math.round(bh * 0.25)}px sans-serif`;
-  ctx.fillText(`Prochain : ${nextStationName.slice(0, 24)}`, bx + bh * 0.95, by + bh * 0.7);
+  ctx.font = `600 ${Math.round(bh * 0.24)}px sans-serif`;
+  ctx.fillText(`Prochain arrêt : ${nextStationName.slice(0, 24)}`, bx + bh * 0.98, by + bh * 0.7);
   ctx.restore();
 }
