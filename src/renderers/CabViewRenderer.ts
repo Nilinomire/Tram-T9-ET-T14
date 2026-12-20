@@ -1177,7 +1177,7 @@ export class CabViewRenderer {
       ? camOverride.camY
       : isWalking
         ? walk.y + Math.sin(walk.bobPhase) * 0.032
-        : 2.45 + cabMotion.bounceY;
+        : 2.24 + cabMotion.bounceY;
     const yawBase = isWalking ? walk.yaw : tram.activeCab === 'A' ? 0 : Math.PI;
     const yaw = camOverride
       ? camOverride.yaw
@@ -5703,10 +5703,10 @@ export class CabViewRenderer {
         this.drawWorldBox(
           ctx,
           cam,
-          shelterOuterX - 0.035,
-          shelterOuterX + 0.035,
+          shelterOuterX - 0.04,
+          shelterOuterX + 0.04,
           0.46,
-          2.68,
+          2.98,
           shelterStart,
           shelterEnd,
           'rgba(148, 197, 233, 0.36)',
@@ -5721,28 +5721,28 @@ export class CabViewRenderer {
             this.drawWorldBox(
               ctx,
               cam,
-              px - 0.06,
-              px + 0.06,
+              px - 0.07,
+              px + 0.07,
               0.38,
-              2.74,
-              supportS - 0.06,
-              supportS + 0.06,
+              3.04,
+              supportS - 0.07,
+              supportS + 0.07,
               '#475569',
               '#334155',
               '#64748B'
             );
           }
         }
-        // Dalle de toiture 3D épaisse (0.14 m)
+        // Dalle de toiture 3D épaisse (0.16 m)
         this.drawWorldBox(
           ctx,
           cam,
-          Math.min(shelterInnerX - dirSign * 0.28, shelterOuterX + dirSign * 0.22),
-          Math.max(shelterInnerX - dirSign * 0.28, shelterOuterX + dirSign * 0.22),
-          2.72,
-          2.86,
-          shelterStart - 0.25,
-          shelterEnd + 0.25,
+          Math.min(shelterInnerX - dirSign * 0.3, shelterOuterX + dirSign * 0.24),
+          Math.max(shelterInnerX - dirSign * 0.3, shelterOuterX + dirSign * 0.24),
+          3.02,
+          3.18,
+          shelterStart - 0.28,
+          shelterEnd + 0.28,
           '#475569',
           '#334155',
           '#647C7C',
@@ -5754,64 +5754,65 @@ export class CabViewRenderer {
     );
 
     // 3. Banc bois 3D avec piètement et dossier + Poubelle 3D sous/près de l'abri
-    const benchS = (shelterStart + shelterEnd) * 0.5;
-    const benchX = shelterOuterX - dirSign * 0.46;
-    addItem(benchS, benchX, 0.65, () => {
-      for (const legS of [benchS - 1.05, benchS + 1.05]) {
+    for (const benchS of [shelterStart + (shelterEnd - shelterStart) * 0.28, shelterStart + (shelterEnd - shelterStart) * 0.72]) {
+      const benchX = shelterOuterX - dirSign * 0.48;
+      addItem(benchS, benchX, 0.72, () => {
+        for (const legS of [benchS - 1.1, benchS + 1.1]) {
+          this.drawWorldBox(
+            ctx,
+            cam,
+            benchX - 0.18,
+            benchX + 0.18,
+            0.38,
+            0.84,
+            legS - 0.065,
+            legS + 0.065,
+            '#334155',
+            '#1E293B',
+            '#475569'
+          );
+        }
         this.drawWorldBox(
           ctx,
           cam,
-          benchX - 0.16,
-          benchX + 0.16,
-          0.38,
-          0.78,
-          legS - 0.06,
-          legS + 0.06,
-          '#334155',
-          '#1E293B',
-          '#475569'
+          benchX - 0.28,
+          benchX + 0.28,
+          0.84,
+          0.93,
+          benchS - 1.55,
+          benchS + 1.55,
+          '#755A42',
+          '#5C432F',
+          '#8F7054'
         );
-      }
-      this.drawWorldBox(
-        ctx,
-        cam,
-        benchX - 0.24,
-        benchX + 0.24,
-        0.78,
-        0.86,
-        benchS - 1.45,
-        benchS + 1.45,
-        '#755A42',
-        '#5C432F',
-        '#8F7054'
-      );
-      this.drawWorldBox(
-        ctx,
-        cam,
-        benchX + dirSign * 0.17 - 0.04,
-        benchX + dirSign * 0.17 + 0.04,
-        0.9,
-        1.22,
-        benchS - 1.45,
-        benchS + 1.45,
-        '#755A42',
-        '#5C432F',
-        '#8F7054'
-      );
-    });
+        this.drawWorldBox(
+          ctx,
+          cam,
+          benchX + dirSign * 0.19 - 0.045,
+          benchX + dirSign * 0.19 + 0.045,
+          0.96,
+          1.34,
+          benchS - 1.55,
+          benchS + 1.55,
+          '#755A42',
+          '#5C432F',
+          '#8F7054'
+        );
+      });
+    }
 
     const binS = shelterEnd + 1.25;
     const binX = shelterOuterX - dirSign * 0.52;
-    addItem(binS, binX, 0.85, () => {
+    addItem(binS, binX, 0.92, () => {
       this.drawWorldBox(
         ctx,
         cam,
-        binX - 0.21,
-        binX + 0.21,
+        binX - 0.24,
+        binX + 0.24,
         0.38,
-        1.22,
-        binS - 0.21,
-        binS + 0.21,
+        1.32,
+        binS - 0.24,
+        binS + 0.24,
         '#1E293B',
         '#0F172A',
         '#334155'
@@ -5819,16 +5820,144 @@ export class CabViewRenderer {
       this.drawWorldBox(
         ctx,
         cam,
-        binX - 0.22,
-        binX + 0.22,
-        1.22,
+        binX - 0.25,
+        binX + 0.25,
         1.32,
-        binS - 0.22,
-        binS + 0.22,
+        1.44,
+        binS - 0.25,
+        binS + 0.25,
         '#00A88F',
         '#0F766E',
         '#2DD4BF'
       );
+    });
+
+    // Valideurs Navigo IDFM sur pied (T14) + Automate de vente DAT
+    const t14ValTex = this.getWorldSignTexture('PLAT_NAVIGO:T14', 128, 192, (c, cw, ch) => {
+      c.fillStyle = '#008C7E';
+      c.fillRect(0, 0, cw, ch);
+      c.fillStyle = '#0B172A';
+      c.beginPath();
+      c.roundRect(10, 10, cw - 20, 48, 8);
+      c.fill();
+      c.fillStyle = '#22C55E';
+      c.beginPath();
+      c.roundRect(18, 20, cw - 36, 12, 6);
+      c.fill();
+      c.fillStyle = '#F8FAFC';
+      c.font = '800 15px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.fillText('NAVIGO', cw * 0.5, 50);
+      c.fillStyle = '#14B8A6';
+      c.beginPath();
+      c.roundRect(12, 70, cw - 24, 98, 16);
+      c.fill();
+      c.fillStyle = '#FFFFFF';
+      c.beginPath();
+      c.arc(cw * 0.5, 119, 30, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#008C7E';
+      c.lineWidth = 4;
+      for (const rad of [10, 17, 24]) {
+        c.beginPath();
+        c.arc(cw * 0.5, 121, rad, -Math.PI * 0.78, -Math.PI * 0.22);
+        c.stroke();
+      }
+    });
+    for (const valS of [sStart + 5.8, shelterEnd + 3.2]) {
+      const valX = xOuterEdge - dirSign * 0.95;
+      addItem(valS, valX, 1.0, () => {
+        this.drawWorldBox(
+          ctx,
+          cam,
+          valX - 0.14,
+          valX + 0.14,
+          0.38,
+          1.12,
+          valS - 0.11,
+          valS + 0.11,
+          '#0F766E',
+          '#115E59',
+          '#14B8A6'
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          valX - 0.19,
+          valX + 0.19,
+          1.12,
+          1.64,
+          valS - 0.13,
+          valS + 0.13,
+          '#008C7E',
+          '#0F172A',
+          '#2DD4BF',
+          '#14B8A6',
+          0.8
+        );
+        const fS = cam.camS < valS ? valS - 0.136 : valS + 0.136;
+        this.drawTexturedQuadCross(ctx, cam, t14ValTex, fS, valX - 0.18, valX + 0.18, 1.14, 1.62, 1);
+      });
+    }
+
+    const t14DatS = shelterStart - 2.6;
+    const t14DatX = xOuterEdge - dirSign * 0.68;
+    addItem(t14DatS, t14DatX, 1.35, () => {
+      const dProj = cam.project(t14DatX, 1.35, t14DatS);
+      if (!dProj || dProj.scale * 0.5 < 1.3) return;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        t14DatX - 0.44,
+        t14DatX + 0.44,
+        0.38,
+        2.16,
+        t14DatS - 0.34,
+        t14DatS + 0.34,
+        '#1E293B',
+        '#0F172A',
+        '#334155',
+        '#475569',
+        0.9
+      );
+      this.drawWorldBox(
+        ctx,
+        cam,
+        t14DatX - 0.48,
+        t14DatX + 0.48,
+        2.16,
+        2.34,
+        t14DatS - 0.44,
+        t14DatS + 0.44,
+        '#008C7E',
+        '#0F766E',
+        '#2DD4BF'
+      );
+      const t14DatTex = this.getWorldSignTexture('IDFM_DAT:T14', 160, 224, (c, cw, ch) => {
+        c.fillStyle = '#0F172A';
+        c.fillRect(0, 0, cw, ch);
+        c.fillStyle = '#008C7E';
+        c.fillRect(0, 0, cw, 38);
+        c.fillStyle = '#FFFFFF';
+        c.font = '800 18px "Outfit", sans-serif';
+        c.textAlign = 'center';
+        c.fillText('BILLETS · NAVIGO', cw * 0.5, 25);
+        c.fillStyle = '#38BDF8';
+        c.beginPath();
+        c.roundRect(18, 56, cw - 36, 78, 8);
+        c.fill();
+        c.fillStyle = '#0C4A6E';
+        c.font = '700 14px "Outfit", sans-serif';
+        c.fillText('ACHAT / RECHARGE', cw * 0.5, 98);
+        c.fillStyle = '#334155';
+        c.fillRect(24, 152, 52, 22);
+        c.fillStyle = '#22C55E';
+        c.fillRect(92, 152, 42, 12);
+        c.fillStyle = '#020617';
+        c.fillRect(24, 190, cw - 48, 22);
+      });
+      const dfS = cam.camS < t14DatS ? t14DatS - 0.346 : t14DatS + 0.346;
+      this.drawTexturedQuadCross(ctx, cam, t14DatTex, dfS, t14DatX - 0.42, t14DatX + 0.42, 0.72, 2.12, 1);
     });
 
     // 4. Écran SNCF INFOGARE 3D bien centré dans le quai (boardX = 4.20m) sur double piètement acier
@@ -6593,19 +6722,19 @@ export class CabViewRenderer {
       );
     }
 
-    // (c) Bancs en pierre claire 3D avec socle intégrés le long de l'abri (symétriques dans l'abri)
+    // (c) Bancs en pierre claire 3D avec socle intégrés le long de l'abri (symétriques et rehaussés)
     for (const benchS of [shStart + 4.5, shStart + 11.5, shStart + 18.5]) {
-      const benchX = shBackX - dirSign * 0.48;
-      addItem(benchS, benchX, 0.65, () => {
+      const benchX = shBackX - dirSign * 0.5;
+      addItem(benchS, benchX, 0.72, () => {
         this.drawWorldBox(
           ctx,
           cam,
-          benchX - 0.19,
-          benchX + 0.19,
+          benchX - 0.22,
+          benchX + 0.22,
           0.38,
-          0.7,
-          benchS - 1.38,
-          benchS + 1.38,
+          0.76,
+          benchS - 1.45,
+          benchS + 1.45,
           this.shadeHex('#94A3B8', dayFactor),
           this.shadeHex('#64748B', dayFactor),
           this.shadeHex('#94A3B8', dayFactor)
@@ -6613,12 +6742,12 @@ export class CabViewRenderer {
         this.drawWorldBox(
           ctx,
           cam,
-          benchX - 0.28,
-          benchX + 0.28,
-          0.7,
-          0.83,
-          benchS - 1.6,
-          benchS + 1.6,
+          benchX - 0.32,
+          benchX + 0.32,
+          0.76,
+          0.91,
+          benchS - 1.7,
+          benchS + 1.7,
           this.shadeHex('#BFB8AD', dayFactor),
           this.shadeHex('#A8A29E', dayFactor),
           this.shadeHex('#CFC8BE', dayFactor),
@@ -6628,36 +6757,226 @@ export class CabViewRenderer {
       });
     }
 
-    // (d) Poubelle cylindrique sombre Vigipirate 3D à l'extrémité extérieure de l'abri (symétrie centrale)
-    const binS = isRightPlat ? shEnd + 1.1 : shStart - 1.1;
-    const binX = shBackX - dirSign * 0.95;
-    addItem(binS, binX, 0.85, () => {
+    // (d) Poubelles cylindriques sombres Vigipirate 3D aux extrémités de l'abri
+    for (const binS of [shStart - 1.2, shEnd + 1.2]) {
+      const binX = shBackX - dirSign * 0.92;
+      addItem(binS, binX, 0.92, () => {
+        this.drawWorldBox(
+          ctx,
+          cam,
+          binX - 0.25,
+          binX + 0.25,
+          0.38,
+          1.3,
+          binS - 0.25,
+          binS + 0.25,
+          this.shadeHex('#262B31', dayFactor),
+          this.shadeHex('#1A1E24', dayFactor),
+          '#334155'
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          binX - 0.26,
+          binX + 0.26,
+          1.3,
+          1.44,
+          binS - 0.26,
+          binS + 0.26,
+          '#94A3B8',
+          '#64748B',
+          '#CBD5E1'
+        );
+      });
+    }
+
+    // (d2) Valideurs Navigo IDFM sur pied bien visibles sur le quai T9 (entrées & abri)
+    const platNavigoTex = this.getWorldSignTexture('PLAT_NAVIGO:T9', 128, 192, (c, cw, ch) => {
+      c.fillStyle = '#0055A4';
+      c.fillRect(0, 0, cw, ch);
+      c.fillStyle = '#0B172A';
+      c.beginPath();
+      c.roundRect(10, 10, cw - 20, 48, 8);
+      c.fill();
+      c.fillStyle = '#22C55E';
+      c.beginPath();
+      c.roundRect(18, 20, cw - 36, 12, 6);
+      c.fill();
+      c.fillStyle = '#F8FAFC';
+      c.font = '800 15px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.fillText('NAVIGO', cw * 0.5, 50);
+      c.fillStyle = '#00A9E0';
+      c.beginPath();
+      c.roundRect(12, 70, cw - 24, 98, 16);
+      c.fill();
+      c.fillStyle = '#FFFFFF';
+      c.beginPath();
+      c.arc(cw * 0.5, 119, 30, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#0055A4';
+      c.lineWidth = 4;
+      for (const rad of [10, 17, 24]) {
+        c.beginPath();
+        c.arc(cw * 0.5, 121, rad, -Math.PI * 0.78, -Math.PI * 0.22);
+        c.stroke();
+      }
+    });
+    for (const valS of [sStart + 5.2, sEnd - 12.2]) {
+      const valX = xOuterEdge - dirSign * 1.1;
+      addItem(valS, valX, 1.0, () => {
+        const vp = cam.project(valX, 1.25, valS);
+        if (!vp || vp.scale * 0.35 < 1.1) return;
+        this.drawWorldBox(
+          ctx,
+          cam,
+          valX - 0.14,
+          valX + 0.14,
+          0.38,
+          1.12,
+          valS - 0.12,
+          valS + 0.12,
+          '#004282',
+          '#0B2545',
+          '#0077CC'
+        );
+        this.drawWorldBox(
+          ctx,
+          cam,
+          valX - 0.21,
+          valX + 0.21,
+          1.12,
+          1.66,
+          valS - 0.14,
+          valS + 0.14,
+          '#0055A4',
+          '#0B172A',
+          '#38BDF8',
+          '#00A9E0',
+          0.8
+        );
+        const fS = cam.camS < valS ? valS - 0.146 : valS + 0.146;
+        this.drawTexturedQuadCross(ctx, cam, platNavigoTex, fS, valX - 0.2, valX + 0.2, 1.14, 1.64, 1);
+      });
+    }
+
+    // (d3) Automate de vente IDFM (DAT) + Panneau plan/horaires rétroéclairé (MUPI)
+    const datS = isRightPlat ? shStart - 4.2 : shEnd + 4.2;
+    const datX = shBackX - dirSign * 0.65;
+    addItem(datS, datX, 1.4, () => {
+      const dp = cam.project(datX, 1.4, datS);
+      if (!dp || dp.scale * 0.55 < 1.3) return;
       this.drawWorldBox(
         ctx,
         cam,
-        binX - 0.22,
-        binX + 0.22,
+        datX - 0.48,
+        datX + 0.48,
         0.38,
-        1.19,
-        binS - 0.22,
-        binS + 0.22,
-        this.shadeHex('#262B31', dayFactor),
-        this.shadeHex('#1A1E24', dayFactor),
-        '#334155'
+        2.22,
+        datS - 0.36,
+        datS + 0.36,
+        '#1E293B',
+        '#0F172A',
+        '#334155',
+        '#475569',
+        0.9
       );
       this.drawWorldBox(
         ctx,
         cam,
-        binX - 0.23,
-        binX + 0.23,
-        1.19,
-        1.32,
-        binS - 0.23,
-        binS + 0.23,
-        '#94A3B8',
-        '#64748B',
-        '#CBD5E1'
+        datX - 0.52,
+        datX + 0.52,
+        2.22,
+        2.4,
+        datS - 0.46,
+        datS + 0.46,
+        '#0055A4',
+        '#003B73',
+        '#38BDF8'
       );
+      const datTex = this.getWorldSignTexture('IDFM_DAT:T9', 160, 224, (c, cw, ch) => {
+        c.fillStyle = '#0F172A';
+        c.fillRect(0, 0, cw, ch);
+        c.fillStyle = '#0055A4';
+        c.fillRect(0, 0, cw, 38);
+        c.fillStyle = '#FFFFFF';
+        c.font = '800 18px "Outfit", sans-serif';
+        c.textAlign = 'center';
+        c.fillText('BILLETS · NAVIGO', cw * 0.5, 25);
+        c.fillStyle = '#38BDF8';
+        c.beginPath();
+        c.roundRect(18, 56, cw - 36, 78, 8);
+        c.fill();
+        c.fillStyle = '#0C4A6E';
+        c.font = '700 14px "Outfit", sans-serif';
+        c.fillText('ACHAT / RECHARGE', cw * 0.5, 98);
+        c.fillStyle = '#334155';
+        c.fillRect(24, 152, 52, 22);
+        c.fillStyle = '#22C55E';
+        c.fillRect(92, 152, 42, 12);
+        c.fillStyle = '#020617';
+        c.fillRect(24, 190, cw - 48, 22);
+      });
+      const dfS = cam.camS < datS ? datS - 0.366 : datS + 0.366;
+      this.drawTexturedQuadCross(ctx, cam, datTex, dfS, datX - 0.46, datX + 0.46, 0.72, 2.18, 1);
+    });
+
+    const mupiS = isRightPlat ? shEnd + 4.4 : shStart - 4.4;
+    const mupiX = shBackX - dirSign * 0.62;
+    addItem(mupiS, mupiX, 1.5, () => {
+      const mp = cam.project(mupiX, 1.5, mupiS);
+      if (!mp || mp.scale * 0.6 < 1.2) return;
+      this.drawWorldBox(
+        ctx,
+        cam,
+        mupiX - 0.62,
+        mupiX + 0.62,
+        0.38,
+        2.56,
+        mupiS - 0.14,
+        mupiS + 0.14,
+        '#1E293B',
+        '#0F172A',
+        '#475569',
+        '#64748B',
+        0.9
+      );
+      const mupiTex = this.getWorldSignTexture('IDFM_MUPI:T9', 192, 256, (c, cw, ch) => {
+        c.fillStyle = '#F8FAFC';
+        c.fillRect(0, 0, cw, ch);
+        c.fillStyle = '#0055A4';
+        c.fillRect(0, 0, cw, 44);
+        c.fillStyle = '#FFFFFF';
+        c.font = '800 20px "Outfit", sans-serif';
+        c.textAlign = 'center';
+        c.fillText('PLAN T9 · QUARTIER', cw * 0.5, 29);
+        // Ligne T9 stylisée
+        c.strokeStyle = '#0099D5';
+        c.lineWidth = 8;
+        c.beginPath();
+        c.moveTo(32, 72);
+        c.lineTo(156, 178);
+        c.stroke();
+        c.fillStyle = '#FFFFFF';
+        c.strokeStyle = '#0055A4';
+        c.lineWidth = 3;
+        for (let i = 0; i < 6; i++) {
+          const t = i / 5;
+          const sx = 32 + t * 124;
+          const sy = 72 + t * 106;
+          c.beginPath();
+          c.arc(sx, sy, 6.5, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+        }
+        c.fillStyle = '#0F172A';
+        c.fillRect(18, 200, cw - 36, 36);
+        c.fillStyle = '#38BDF8';
+        c.font = '700 13px "JetBrains Mono", monospace';
+        c.fillText('1er 05:30 · Der 00:30', cw * 0.5, 223);
+      });
+      const mfS = cam.camS < mupiS ? mupiS - 0.146 : mupiS + 0.146;
+      this.drawTexturedQuadCross(ctx, cam, mupiTex, mfS, mupiX - 0.56, mupiX + 0.56, 0.72, 2.48, 1);
     });
 
     // (e) Afficheur dynamique SIEL 3D suspendu au centre de chaque abri (double face & caisson épais)
@@ -10862,10 +11181,389 @@ export class CabViewRenderer {
                 ],
                 isOpen ? '#22C55E' : '#EF4444'
               );
+
+              // Seuil de porte antidérapant IDFM (bande jaune + liseré bleu)
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(wX - side * 0.02, 0.368, dS + 0.62),
+                  cam.projectRaw(wX - side * 0.24, 0.368, dS + 0.62),
+                  cam.projectRaw(wX - side * 0.24, 0.368, dS - 0.62),
+                  cam.projectRaw(wX - side * 0.02, 0.368, dS - 0.62),
+                ],
+                '#FACC15',
+                '#0055A4',
+                0.7
+              );
             }
           },
         });
       }
+    }
+
+    // Mobilier & équipements Île-de-France Mobilités (valideurs Navigo, cloisons pare-vent, appuis ischiatiques, espace PMR, corbeilles, plans de ligne)
+    const isT14Interior = this.lastEngine?.lineId === 'T14';
+    const idfmPrimary = isT14Interior ? '#008C7E' : '#0055A4';
+    const idfmAccent = isT14Interior ? '#14B8A6' : '#00A9E0';
+    const idfmRibbon = isT14Interior ? '#00A896' : '#0099D5';
+
+    const navigoFaceTex = this.getWorldSignTexture(
+      `IDFM_VALIDATOR:${isT14Interior ? 'T14' : 'T9'}:${powered ? 1 : 0}`,
+      128,
+      192,
+      (c, cw, ch) => {
+        // Corps principal bleu IDFM / turquoise Navigo
+        c.fillStyle = idfmPrimary;
+        c.fillRect(0, 0, cw, ch);
+        c.fillStyle = '#0B172A';
+        c.beginPath();
+        c.roundRect(10, 10, cw - 20, 48, 8);
+        c.fill();
+        // Bande LED d'état (vert = actif)
+        c.fillStyle = powered ? '#22C55E' : '#334155';
+        c.beginPath();
+        c.roundRect(18, 22, cw - 36, 10, 5);
+        c.fill();
+        c.fillStyle = powered ? '#E2E8F0' : '#475569';
+        c.font = '700 13px "Outfit", sans-serif';
+        c.textAlign = 'center';
+        c.fillText('NAVIGO', cw * 0.5, 50);
+
+        // Cible NFC sans contact
+        c.fillStyle = idfmAccent;
+        c.beginPath();
+        c.roundRect(12, 72, cw - 24, 92, 16);
+        c.fill();
+        c.fillStyle = 'rgba(255,255,255,0.92)';
+        c.beginPath();
+        c.arc(cw * 0.5, 118, 28, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = idfmPrimary;
+        c.lineWidth = 4;
+        for (const rad of [10, 17, 24]) {
+          c.beginPath();
+          c.arc(cw * 0.5, 120, rad, -Math.PI * 0.78, -Math.PI * 0.22);
+          c.stroke();
+        }
+        c.fillStyle = '#0F172A';
+        c.fillRect(16, 172, cw - 32, 10);
+      }
+    );
+
+    const pmrFloorTex = this.getWorldSignTexture('IDFM_PMR_FLOOR', 128, 128, (c, cw, ch) => {
+      c.fillStyle = '#0284C7';
+      c.beginPath();
+      c.roundRect(4, 4, cw - 8, ch - 8, 14);
+      c.fill();
+      c.strokeStyle = '#FFFFFF';
+      c.lineWidth = 6;
+      c.beginPath();
+      c.roundRect(12, 12, cw - 24, ch - 24, 10);
+      c.stroke();
+      // Pictogramme fauteuil roulant stylisé
+      c.fillStyle = '#FFFFFF';
+      c.beginPath();
+      c.arc(54, 34, 9, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#FFFFFF';
+      c.lineWidth = 8;
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(52, 46);
+      c.lineTo(52, 74);
+      c.lineTo(76, 74);
+      c.lineTo(86, 94);
+      c.stroke();
+      c.lineWidth = 7;
+      c.beginPath();
+      c.arc(56, 78, 20, Math.PI * 0.25, Math.PI * 1.15);
+      c.stroke();
+    });
+
+    for (let dIdx = 0; dIdx < doorCentersFromCabB.length; dIdx++) {
+      const dS = rearS + doorCentersFromCabB[dIdx];
+      const cxD = getCenterX(dS);
+      const pVest = cam.projectRaw(cxD, 1.15, dS);
+      if (pVest.rz <= 0.2 || pVest.rz > 44) continue;
+
+      const isPmrDoor = dIdx === Math.floor(doorCentersFromCabB.length / 2) - 1 || dIdx === Math.floor(doorCentersFromCabB.length / 2);
+
+      saloonDecorItems.push({
+        dist: pVest.rz + 0.05,
+        draw: () => {
+          for (const side of [-1, 1] as const) {
+            // Cloisons pare-vent vitrées encadrant le vestibule de porte
+            for (const endSign of [-1, 1] as const) {
+              const partS = dS + endSign * 0.72;
+              const pCx = getCenterX(partS);
+              const xOuter = pCx + side * 1.22;
+              const xInner = pCx + side * 0.86;
+              // Montant vertical anthracite
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(xInner, 0.36, partS),
+                cam.projectRaw(xInner, 2.08, partS),
+                '#334155',
+                2.0
+              );
+              // Vitre feuilletée translucide
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(xOuter, 0.76, partS),
+                  cam.projectRaw(xInner, 0.76, partS),
+                  cam.projectRaw(xInner, 1.98, partS),
+                  cam.projectRaw(xOuter, 1.98, partS),
+                ],
+                'rgba(186, 230, 253, 0.16)',
+                '#475569',
+                0.85
+              );
+              // Bande signalétique IDFM sur la cloison vitrée
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(xOuter, 1.22, partS),
+                  cam.projectRaw(xInner, 1.22, partS),
+                  cam.projectRaw(xInner, 1.32, partS),
+                  cam.projectRaw(xOuter, 1.32, partS),
+                ],
+                idfmRibbon,
+                '#FFFFFF',
+                0.55
+              );
+              // Cadre bas plein
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(xOuter, 0.36, partS),
+                  cam.projectRaw(xInner, 0.36, partS),
+                  cam.projectRaw(xInner, 0.76, partS),
+                  cam.projectRaw(xOuter, 0.76, partS),
+                ],
+                '#1E293B'
+              );
+            }
+
+            // Valideur Navigo / IDFM monté sur poteau vertical près de chaque porte
+            const valS = dS + (dIdx % 2 === 0 ? -0.92 : 0.92);
+            const vCx = getCenterX(valS);
+            const poleX = vCx + side * 0.94;
+            // Poteau inox/jaune supportant le valideur
+            this.drawClippedLine(
+              ctx,
+              cam,
+              cam.projectRaw(poleX, 0.36, valS),
+              cam.projectRaw(poleX, 2.66, valS),
+              '#FACC15',
+              2.6
+            );
+            // Bouton d'ouverture / arrêt demandé sur le poteau
+            const btnP = cam.project(poleX - side * 0.03, 1.18, valS - 0.02);
+            if (btnP && btnP.rz > 0.3 && btnP.rz < 26) {
+              const bSc = Math.max(1.8, btnP.scale * 0.055);
+              ctx.fillStyle = idfmPrimary;
+              ctx.fillRect(btnP.x - bSc * 0.75, btnP.y - bSc * 1.1, bSc * 1.5, bSc * 2.2);
+              ctx.fillStyle = powered ? '#22C55E' : '#475569';
+              ctx.beginPath();
+              ctx.arc(btnP.x, btnP.y, bSc * 0.48, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            // Boîtier 3D agrandi & bien visible du valideur Navigo (fix xMin/xMax inversé pour side < 0)
+            const vBoxX = vCx + side * 0.94;
+            const vHalfW = 0.14;
+            const vFaceS0 = valS - 0.13;
+            const vFaceS1 = valS + 0.13;
+            const vBot = 0.86;
+            const vTop = 1.40;
+            const vx0 = vBoxX - vHalfW;
+            const vx1 = vBoxX + vHalfW;
+            this.drawWorldBox(
+              ctx,
+              cam,
+              vx0,
+              vx1,
+              vBot,
+              vTop,
+              vFaceS0,
+              vFaceS1,
+              idfmPrimary,
+              '#0B2545',
+              idfmAccent,
+              '#0F172A',
+              0.9
+            );
+            // Face texturée Navigo orientée dans l'axe du couloir (visible de loin & en entrant)
+            const pValFace = cam.project(vBoxX, (vBot + vTop) * 0.5, valS);
+            if (pValFace && pValFace.rz > 0.25 && pValFace.rz < 34) {
+              const fS = cam.camS < valS ? vFaceS0 - 0.008 : vFaceS1 + 0.008;
+              this.drawTexturedQuadCross(
+                ctx,
+                cam,
+                navigoFaceTex,
+                fS,
+                Math.min(vx0 + 0.01, vx1 - 0.01),
+                Math.max(vx0 + 0.01, vx1 - 0.01),
+                vBot + 0.02,
+                vTop - 0.02,
+                1
+              );
+              // Bandeau LED vert + pastille NFC également visibles sur la face latérale (face aux portes)
+              const sideFaceX = side > 0 ? vx0 - 0.005 : vx1 + 0.005;
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(sideFaceX, vTop - 0.12, vFaceS1 - 0.03),
+                  cam.projectRaw(sideFaceX, vTop - 0.05, vFaceS1 - 0.03),
+                  cam.projectRaw(sideFaceX, vTop - 0.05, vFaceS0 + 0.03),
+                  cam.projectRaw(sideFaceX, vTop - 0.12, vFaceS0 + 0.03),
+                ],
+                powered ? '#22C55E' : '#475569'
+              );
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(sideFaceX, vBot + 0.1, vFaceS1 - 0.035),
+                  cam.projectRaw(sideFaceX, vTop - 0.17, vFaceS1 - 0.035),
+                  cam.projectRaw(sideFaceX, vTop - 0.17, vFaceS0 + 0.035),
+                  cam.projectRaw(sideFaceX, vBot + 0.1, vFaceS0 + 0.035),
+                ],
+                idfmAccent,
+                '#FFFFFF',
+                0.7
+              );
+            }
+
+            // Corbeille de propreté IDFM compacte près des portes paires
+            if (dIdx % 2 === 1) {
+              const binS = dS + 1.08;
+              const bCx = getCenterX(binS);
+              const bx0 = bCx + side * 1.19;
+              const bx1 = bCx + side * 1.02;
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(bx0, 0.36, binS + 0.11),
+                  cam.projectRaw(bx1, 0.36, binS + 0.11),
+                  cam.projectRaw(bx1, 0.84, binS + 0.11),
+                  cam.projectRaw(bx0, 0.84, binS + 0.11),
+                ],
+                '#334155',
+                '#1E293B',
+                0.7
+              );
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(bx0, 0.84, binS + 0.12),
+                  cam.projectRaw(bx1, 0.84, binS + 0.12),
+                  cam.projectRaw(bx1, 0.84, binS - 0.12),
+                  cam.projectRaw(bx0, 0.84, binS - 0.12),
+                ],
+                idfmPrimary,
+                '#0F172A',
+                0.6
+              );
+            }
+
+            // Bandeau plan de ligne IDFM au-dessus des vitres latérales
+            const mapS0 = dS - 1.55;
+            const mapS1 = dS - 0.88;
+            if (mapS0 > rearS + 1.4 && mapS1 < frontS - 1.4) {
+              const mc0 = getCenterX(mapS0);
+              const mc1 = getCenterX(mapS1);
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(mc1 + side * 1.245, 2.42, mapS1),
+                  cam.projectRaw(mc1 + side * 1.245, 2.53, mapS1),
+                  cam.projectRaw(mc0 + side * 1.245, 2.53, mapS0),
+                  cam.projectRaw(mc0 + side * 1.245, 2.42, mapS0),
+                ],
+                '#F8FAFC',
+                '#94A3B8',
+                0.55
+              );
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(mc0 + side * 1.24, 2.475, mapS0 + 0.06),
+                cam.projectRaw(mc1 + side * 1.24, 2.475, mapS1 - 0.06),
+                idfmRibbon,
+                2.2
+              );
+            }
+
+            // Appuis ischiatiques & marquage espace PMR dans les modules centraux
+            if (isPmrDoor && side < 0) {
+              const leanS0 = dS - 1.85;
+              const leanS1 = dS - 0.92;
+              const lc0 = getCenterX(leanS0);
+              const lc1 = getCenterX(leanS1);
+              // Barre inox horizontale
+              this.drawClippedLine(
+                ctx,
+                cam,
+                cam.projectRaw(lc0 + side * 1.06, 0.94, leanS0),
+                cam.projectRaw(lc1 + side * 1.06, 0.94, leanS1),
+                '#CBD5E1',
+                2.4
+              );
+              // Coussin rembourré bleu IDFM
+              this.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(lc1 + side * 1.14, 0.86, leanS1),
+                  cam.projectRaw(lc1 + side * 1.14, 1.04, leanS1),
+                  cam.projectRaw(lc0 + side * 1.14, 1.04, leanS0),
+                  cam.projectRaw(lc0 + side * 1.14, 0.86, leanS0),
+                ],
+                idfmPrimary,
+                idfmAccent,
+                0.7
+              );
+              // Marquage au sol bleu PMR
+              const pmrS = (leanS0 + leanS1) * 0.5;
+              const pmrCx = getCenterX(pmrS);
+              const pPmr = cam.project(pmrCx - 0.62, 0.37, pmrS);
+              if (pPmr && pPmr.rz > 0.3 && pPmr.rz < 26) {
+                this.drawClippedQuad(
+                  ctx,
+                  cam,
+                  [
+                    cam.projectRaw(pmrCx - 0.92, 0.37, pmrS + 0.34),
+                    cam.projectRaw(pmrCx - 0.32, 0.37, pmrS + 0.34),
+                    cam.projectRaw(pmrCx - 0.32, 0.37, pmrS - 0.34),
+                    cam.projectRaw(pmrCx - 0.92, 0.37, pmrS - 0.34),
+                  ],
+                  '#0284C7',
+                  '#FFFFFF',
+                  0.85
+                );
+                // Pictogramme fauteuil roulant sur le marquage
+                const pTex = cam.project(pmrCx - 0.62, 0.372, pmrS);
+                if (pTex && pTex.scale > 6) {
+                  const sz = Math.min(34, pTex.scale * 0.42);
+                  ctx.drawImage(pmrFloorTex, pTex.x - sz * 0.5, pTex.y - sz * 0.5, sz, sz);
+                }
+              }
+            }
+          }
+        },
+      });
     }
 
     const visPaxInside =

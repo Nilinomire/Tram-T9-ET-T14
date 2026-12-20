@@ -147,9 +147,9 @@ export function getAutoCloseStage(
 
 /**
  * Durée d'attente fixe avant ouverture d'un signal de sortie de station (STATION_EXIT).
- * Pas de cycle feu voiture : 1 s de losange (◇) seul puis 3 s de ◇ + ! avant passage au VERTICAL.
+ * Pas de cycle feu voiture : 5 s de losange (◇) seul puis 3 s de ◇ + ! avant passage au VERTICAL.
  */
-export const STATION_EXIT_WAIT_SEC = 4.0;
+export const STATION_EXIT_WAIT_SEC = 8.0;
 
 export function computeStationExitWaitTimeSec(): number {
   return STATION_EXIT_WAIT_SEC;
@@ -173,6 +173,9 @@ export interface DisruptionEvaluationInput {
   hasAccidentOrCollision: boolean;
 }
 
+export const DISRUPTION_DELAY_THRESHOLD_SEC = 300; // 5 min
+export const VERY_DISRUPTED_DELAY_THRESHOLD_SEC = 600; // 10 min
+
 export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
   level: DisruptionLevel;
   label: string;
@@ -183,7 +186,7 @@ export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
     input.pccMode === 'TRAFFIC_INTERRUPTED' ||
     input.hasAccidentOrCollision ||
     input.delayedCount >= 3 ||
-    input.maxTramDelaySec >= Math.max(300, hw * 2.0) ||
+    input.maxTramDelaySec > VERY_DISRUPTED_DELAY_THRESHOLD_SEC ||
     input.maxGapSec >= Math.max(hw * 2.2, hw + 240);
 
   if (isVeryDisrupted) {
@@ -198,7 +201,7 @@ export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
     input.pccMode === 'PROVISIONAL_TERMINUS' ||
     input.hasHoldIncident ||
     input.delayedCount >= 1 ||
-    input.maxTramDelaySec >= Math.max(150, hw) ||
+    input.maxTramDelaySec > DISRUPTION_DELAY_THRESHOLD_SEC ||
     input.maxGapSec >= Math.max(hw * 1.6, hw + 120);
 
   if (isDisrupted) {

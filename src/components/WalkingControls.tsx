@@ -235,19 +235,6 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             <button
               type="button"
               onClick={() => {
-                triggerHaptic('INTERFACE');
-                onOpenSandbox();
-              }}
-              onContextMenu={(e) => e.preventDefault()}
-              className={`flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0 ${isT14 ? 'border-teal-400/50 text-teal-200' : 'border-sky-400/50 text-sky-200'}`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-              <span>Bac à Sable</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
                 triggerHaptic('VALIDATION');
                 onReturnToDrive();
               }}

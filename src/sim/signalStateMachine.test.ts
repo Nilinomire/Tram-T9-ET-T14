@@ -88,14 +88,15 @@ test('fermeture auto entre 10 et 12 s incluant 3 s de ! et 3 s de disque', () =>
   assert.deepEqual(getAutoCloseStage(12.0, 12), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
 });
 
-test('temporisation dédiée signal de sortie de station', () => {
+test('temporisation dédiée signal de sortie de station (8 s dont 3 s avec !)', () => {
   const wait = computeStationExitWaitTimeSec();
-  assert.equal(wait, 4);
+  assert.equal(wait, 8);
   assert.equal(isPreOpenExclamationActive(wait), false);
+  assert.equal(isPreOpenExclamationActive(3.1), false);
   assert.equal(isPreOpenExclamationActive(3), true);
 });
 
-test('échelons de perturbation : nominal, Trafic perturbé, Trafic très perturbé', () => {
+test('échelons de perturbation : nominal, Trafic perturbé (> 5 min), Trafic très perturbé (> 10 min)', () => {
   const base = {
     hwSec: 240,
     maxGapSec: 250,
@@ -106,14 +107,17 @@ test('échelons de perturbation : nominal, Trafic perturbé, Trafic très pertur
     hasAccidentOrCollision: false,
   };
   assert.equal(evaluateDisruptionLevel(base).level, 'NONE');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 300 }).level, 'NONE');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 301 }).level, 'DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 1 }).level, 'DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 390 }).level, 'DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, pccMode: 'PROVISIONAL_TERMINUS' }).level, 'DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, hasHoldIncident: true }).level, 'DISRUPTED');
 
+  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 600 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 601 }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 3 }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 540 }).level, 'VERY_DISRUPTED');
-  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 500 }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, pccMode: 'TRAFFIC_INTERRUPTED' }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, hasAccidentOrCollision: true }).level, 'VERY_DISRUPTED');
 });
