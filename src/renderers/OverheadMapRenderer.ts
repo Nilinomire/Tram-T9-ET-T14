@@ -302,7 +302,7 @@ export class OverheadMapRenderer {
             ctx.strokeRect(vx - vw * 0.5 - 2, vy - vh * 0.5 - 2, vw + 4, vh + 4);
           }
         }
-      } else if (ix.kind === 'PEDESTRIAN') {
+      } else if (ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25') {
         // Passage piéton zébré
         ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
         for (let xOff = -7; xOff <= 3; xOff += 1.6) {

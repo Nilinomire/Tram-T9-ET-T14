@@ -526,54 +526,54 @@ export function evaluateRoundaboutRampPoint(
 
 const RAW_INTERSECTIONS: RawSignalDef[] = [
   // Prolongement Paris 13e (Place d'Italie -> Porte de Choisy)
-  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 48, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 42.0 },
-  { id: 'ix-p2', name: 'Bd Vincent-Auriol · Nationale', kind: 'INTERSECTION', distanceM: 710, widthM: 15, loopRangeM: 145 },
-  { id: 'ix-p3', name: 'Carrefour Tolbiac · Ivry', kind: 'INTERSECTION', distanceM: 1210, widthM: 16, loopRangeM: 130 },
-  { id: 'ix-p4', name: 'Av. de Choisy · Tolbiac', kind: 'INTERSECTION', distanceM: 1670, widthM: 14, loopRangeM: 140 },
-  { id: 'ix-t3a', name: 'Croisement Tramway T3a · Bd Masséna', kind: 'INTERSECTION', distanceM: 2235, widthM: 16, loopRangeM: 145, isT3aCrossing: true },
+  { id: 'ix-p1', name: "Rond-Point Place d'Italie", kind: 'INTERSECTION', distanceM: 225, widthM: 48, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 42.0 },
+  { id: 'ix-p2', name: 'Bd Vincent-Auriol · Nationale', kind: 'INTERSECTION', distanceM: 710, widthM: 15, loopRangeM: 160 },
+  { id: 'ix-p3', name: 'Carrefour Tolbiac · Ivry', kind: 'INTERSECTION', distanceM: 1210, widthM: 16, loopRangeM: 160 },
+  { id: 'ix-p4', name: 'Av. de Choisy · Tolbiac', kind: 'INTERSECTION', distanceM: 1670, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-t3a', name: 'Croisement Tramway T3a · Bd Masséna', kind: 'INTERSECTION', distanceM: 2235, widthM: 16, loopRangeM: 160, isT3aCrossing: true },
 
   // Ligne historique T9 + Orly (décalée de +NORTH_EXTENSION_M)
-  { id: 'ix-1', name: 'Carrefour Bd Masséna Sud', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 220, widthM: 16, loopRangeM: 135 },
-  { id: 'ix-2', name: 'Av. Maurice Thorez', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 710, widthM: 14, loopRangeM: 155 },
-  { id: 'ix-3', name: 'Rue Paul Vaillant-Couturier', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1190, widthM: 12, loopRangeM: 110 },
-  { id: 'ix-4', name: 'Carrefour La Briqueterie', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1660, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-5', name: 'Av. Eugène Pelletan', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2180, widthM: 13, loopRangeM: 95 },
-  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 44, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 38.0 },
-  { id: 'ix-7', name: 'Carrefour MAC VAL', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3190, widthM: 14, loopRangeM: 85 },
-  { id: 'ix-8', name: 'Av. Youri Gagarine', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3710, widthM: 14, loopRangeM: 150 },
-  { id: 'ix-9', name: 'Rue Camille Groult', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4180, widthM: 11, loopRangeM: 120 },
-  { id: 'ix-10', name: 'Carrefour RD5 / Balzac', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4680, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-11', name: 'Av. de la République', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5280, widthM: 15, loopRangeM: 100 },
-  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 46, loopRangeM: 195, isRoundabout: true, roundaboutRadiusM: 40.0 },
-  { id: 'ix-13', name: 'Av. Victor Hugo', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 6460, widthM: 13, loopRangeM: 130 },
-  { id: 'ix-14', name: 'Carrefour Rouget de Lisle', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7020, widthM: 18, loopRangeM: 90 },
-  { id: 'ix-15', name: 'Rue du Docteur Roux', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7690, widthM: 12, loopRangeM: 140 },
+  { id: 'ix-1', name: 'Carrefour Bd Masséna Sud', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 220, widthM: 16, loopRangeM: 160 },
+  { id: 'ix-2', name: 'Av. Maurice Thorez', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 710, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-3', name: 'Rue Paul Vaillant-Couturier', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1190, widthM: 12, loopRangeM: 160 },
+  { id: 'ix-4', name: 'Carrefour La Briqueterie', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 1660, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-5', name: 'Av. Eugène Pelletan', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2180, widthM: 13, loopRangeM: 160 },
+  { id: 'ix-6', name: 'Rond-Point de la Libération', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 2740, widthM: 44, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 38.0 },
+  { id: 'ix-7', name: 'Carrefour MAC VAL', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3190, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-8', name: 'Av. Youri Gagarine', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 3710, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-9', name: 'Rue Camille Groult', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4180, widthM: 11, loopRangeM: 160 },
+  { id: 'ix-10', name: 'Carrefour RD5 / Balzac', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 4680, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-11', name: 'Av. de la République', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5280, widthM: 15, loopRangeM: 160 },
+  { id: 'ix-12', name: 'Rond-Point Trois Communes', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 5900, widthM: 46, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 40.0 },
+  { id: 'ix-13', name: 'Av. Victor Hugo', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 6460, widthM: 13, loopRangeM: 160 },
+  { id: 'ix-14', name: 'Carrefour Rouget de Lisle', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7020, widthM: 18, loopRangeM: 160 },
+  { id: 'ix-15', name: 'Rue du Docteur Roux', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 7690, widthM: 12, loopRangeM: 160 },
   { id: 'ix-16', name: 'Carrefour Av. de Versailles', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 8350, widthM: 15, loopRangeM: 160 },
-  { id: 'ix-17', name: 'Voie des Saules', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9040, widthM: 13, loopRangeM: 115 },
-  { id: 'ix-18', name: 'Rue du Maréchal de Lattre', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9840, widthM: 14, loopRangeM: 150 },
-  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 47, loopRangeM: 185, isRoundabout: true, roundaboutRadiusM: 41.5 },
-  { id: 'ix-20', name: 'Av. de l’Aérodrome', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 11490, widthM: 14, loopRangeM: 165 },
-  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 50, loopRangeM: 195, isRoundabout: true, roundaboutRadiusM: 44.0 },
+  { id: 'ix-17', name: 'Voie des Saules', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9040, widthM: 13, loopRangeM: 160 },
+  { id: 'ix-18', name: 'Rue du Maréchal de Lattre', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 9840, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-19', name: 'Rond-Point du Fer à Cheval', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 10660, widthM: 47, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 41.5 },
+  { id: 'ix-20', name: 'Av. de l’Aérodrome', kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 11490, widthM: 14, loopRangeM: 160 },
+  { id: 'ix-21', name: "Giratoire Cœur d'Orly", kind: 'INTERSECTION', distanceM: NORTH_EXTENSION_M + 12360, widthM: 50, loopRangeM: 160, isRoundabout: true, roundaboutRadiusM: 44.0 },
 ];
 
-// Traversées piétonnes protégées par R17 + SAC (même hors carrefour routier)
+// Traversées piétonnes isolées protégées par R17 + SAC + Signal Piéton R25
 const RAW_PEDESTRIAN_SIGNALS: RawSignalDef[] = [
-  { id: 'ped-p1', name: "Parvis Place d'Italie", kind: 'PEDESTRIAN', distanceM: 365, widthM: 4.5, loopRangeM: 90 },
-  { id: 'ped-p2', name: 'Esplanade Dalle Olympiades', kind: 'PEDESTRIAN', distanceM: 865, widthM: 5.0, loopRangeM: 95 },
-  { id: 'ped-p3', name: 'Accès Parc de Choisy', kind: 'PEDESTRIAN', distanceM: 1790, widthM: 4.5, loopRangeM: 90 },
-  { id: 'ped-1', name: 'Passage piéton Masséna', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 380, widthM: 4.5, loopRangeM: 95 },
-  { id: 'ped-2', name: 'Traversée Square Barbès', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 860, widthM: 4.5, loopRangeM: 80 },
-  { id: 'ped-3', name: 'Accès Cimetière Ivry', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 1320, widthM: 4.5, loopRangeM: 115 },
-  { id: 'ped-4', name: 'Traversée Groupe Scolaire', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 2380, widthM: 4.5, loopRangeM: 70 },
-  { id: 'ped-5', name: 'Esplanade MAC VAL', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 2880, widthM: 5.0, loopRangeM: 90 },
-  { id: 'ped-6', name: 'Parvis Mairie de Vitry', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 3360, widthM: 5.0, loopRangeM: 105 },
-  { id: 'ped-7', name: 'Passage Jean-Jaurès', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 4840, widthM: 4.5, loopRangeM: 85 },
-  { id: 'ped-8', name: 'Traversée Parc Watteau', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 5520, widthM: 4.5, loopRangeM: 125 },
-  { id: 'ped-9', name: 'Passage Piéton Choisy', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 6660, widthM: 4.5, loopRangeM: 75 },
-  { id: 'ped-10', name: 'Traversée Parc Interdépartemental', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 7920, widthM: 4.5, loopRangeM: 135 },
-  { id: 'ped-11', name: 'Accès Gare Les Saules', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 9320, widthM: 5.0, loopRangeM: 100 },
-  { id: 'ped-12', name: 'Traversée Parc Méliès', kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 10980, widthM: 4.5, loopRangeM: 110 },
-  { id: 'ped-13', name: "Parvis Cœur d'Orly", kind: 'PEDESTRIAN', distanceM: NORTH_EXTENSION_M + 11820, widthM: 5.0, loopRangeM: 90 },
+  { id: 'ped-p1', name: "Parvis Place d'Italie", kind: 'PEDESTRIAN_R25', distanceM: 365, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-p2', name: 'Esplanade Dalle Olympiades', kind: 'PEDESTRIAN_R25', distanceM: 865, widthM: 5.0, loopRangeM: 150 },
+  { id: 'ped-p3', name: 'Accès Parc de Choisy', kind: 'PEDESTRIAN_R25', distanceM: 1790, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-1', name: 'Passage piéton Masséna', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 380, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-2', name: 'Traversée Square Barbès', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 860, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-3', name: 'Accès Cimetière Ivry', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 1320, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-4', name: 'Traversée Groupe Scolaire', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 2380, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-5', name: 'Esplanade MAC VAL', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 2880, widthM: 5.0, loopRangeM: 150 },
+  { id: 'ped-6', name: 'Parvis Mairie de Vitry', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 3360, widthM: 5.0, loopRangeM: 150 },
+  { id: 'ped-7', name: 'Passage Jean-Jaurès', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 4840, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-8', name: 'Traversée Parc Watteau', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 5520, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-9', name: 'Passage Piéton Choisy', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 6660, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-10', name: 'Traversée Parc Interdépartemental', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 7920, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-11', name: 'Accès Gare Les Saules', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 9320, widthM: 5.0, loopRangeM: 150 },
+  { id: 'ped-12', name: 'Traversée Parc Méliès', kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 10980, widthM: 4.5, loopRangeM: 150 },
+  { id: 'ped-13', name: "Parvis Cœur d'Orly", kind: 'PEDESTRIAN_R25', distanceM: NORTH_EXTENSION_M + 11820, widthM: 5.0, loopRangeM: 150 },
 ];
 
 // Signaux d'espacement de canton / sortie de station / protection d'aiguillage (typiques T9)
@@ -861,6 +861,8 @@ export function buildRouteData(
       pedestriansOffset: 0,
       spawnCooldown: 1.5 + (idx % 3),
       violationLogged: false,
+      carGreenElapsed: (idx % 6) * 1.5,
+      r25Active: false,
     };
   });
 
@@ -1024,7 +1026,7 @@ export function buildRouteData(
     return true;
   };
   intersections.forEach((sig) => {
-    if (sig.kind === 'PEDESTRIAN' && sig.s > 40) {
+    if ((sig.kind === 'PEDESTRIAN' || sig.kind === 'PEDESTRIAN_R25') && sig.s > 40) {
       const sCand = sig.s - 32;
       if (isTrackSignClear(sCand)) {
         signs.push({

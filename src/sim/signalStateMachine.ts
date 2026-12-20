@@ -1,0 +1,146 @@
+/**
+ * Machine à états pure et calculs de temporisation pour la signalisation tramway (R17 / SAC / R25).
+ * Conforme aux spécifications exactes :
+ *  - Détection aléatoire entre 70 m et 100 m inclus à chaque début de partie (sauf STATION_EXIT).
+ *  - Intersections avec voitures : MIN_CAR_GREEN = 7 s, jaune = 3 s, rouge intégral = 2 s, +10 s si avance > 2 min.
+ *  - Point d'exclamation (!) actif pendant les 3 dernières secondes d'attente avant ouverture.
+ *  - Traversées piétonnes R25 : 85 % (losange -> 2,5 s -> ! pendant 3 s -> ouverture, STOP clignotant dès détection),
+ *    15 % (attente 10 à 12 s avant STOP piéton et ouverture).
+ *  - Fermeture auto : 10 à 12 s (! pendant 3 s + disque pendant 3 s inclus) si aucun tram ne passe.
+ *  - Dégagement arrière : retour direct à HORIZONTAL sans ! ni disque.
+ */
+
+export const MIN_CAR_GREEN_SEC = 7;
+export const CAR_AMBER_SEC = 3;
+export const CAR_ALL_RED_SEC = 2;
+export const EARLY_REGULATION_PENALTY_SEC = 10;
+export const EARLY_REGULATION_THRESHOLD_SEC = 120;
+export const PRE_OPEN_EXCLAMATION_SEC = 3;
+
+export const R25_PRE_EXCL_DELAY_SEC = 2.5;
+export const R25_EXCL_DURATION_SEC = 3.0;
+export const R25_SYNC_PROBABILITY = 0.15;
+export const R25_SYNC_MIN_SEC = 10;
+export const R25_SYNC_MAX_SEC = 12;
+
+export const SIGNAL_OPEN_MIN_SEC = 10;
+export const SIGNAL_OPEN_MAX_SEC = 12;
+export const SIGNAL_CLOSE_EXCL_SEC = 3;
+export const SIGNAL_CLOSE_DISC_SEC = 3;
+
+/**
+ * Tire une distance de détection entière aléatoire entre 70 m et 100 m inclus.
+ */
+export function rollSignalDetectionRangeM(rng: () => number = Math.random): number {
+  const clamped = Math.max(0, Math.min(0.999999, rng()));
+  return 70 + Math.floor(clamped * 31); // 70..100 inclus
+}
+
+/**
+ * Calcule la durée totale du losange (waitTime) pour une intersection avec voitures.
+ * Formule exacte :
+ *   waitTime = Math.max(0, 7 - carGreenTimer) + 3 + 2 (+ 10 si avance SAEIV > 120 s)
+ */
+export function computeIntersectionWaitTimeSec(
+  carGreenTimerSec: number,
+  tramAdvanceSec: number
+): number {
+  const safeGreen = Math.max(0, carGreenTimerSec);
+  const baseWait =
+    Math.max(0, MIN_CAR_GREEN_SEC - safeGreen) + CAR_AMBER_SEC + CAR_ALL_RED_SEC;
+  const penalty =
+    tramAdvanceSec > EARLY_REGULATION_THRESHOLD_SEC ? EARLY_REGULATION_PENALTY_SEC : 0;
+  return baseWait + penalty;
+}
+
+/**
+ * Détermine la phase du feu voiture à partir du temps d'attente restant avant ouverture tram.
+ */
+export function getCarPhaseFromRemainingWait(
+  remainingWaitSec: number
+): 'ROAD_GREEN' | 'ROAD_AMBER' | 'ALL_RED_CLEARANCE' {
+  if (remainingWaitSec <= CAR_ALL_RED_SEC) {
+    return 'ALL_RED_CLEARANCE';
+  }
+  if (remainingWaitSec <= CAR_ALL_RED_SEC + CAR_AMBER_SEC) {
+    return 'ROAD_AMBER';
+  }
+  return 'ROAD_GREEN';
+}
+
+/**
+ * Vrai lorsque le point d'exclamation (!) doit s'allumer pendant l'attente pré-ouverture (<= 3 s).
+ */
+export function isPreOpenExclamationActive(remainingWaitSec: number): boolean {
+  return remainingWaitSec > 0 && remainingWaitSec <= PRE_OPEN_EXCLAMATION_SEC;
+}
+
+/**
+ * Tire le scénario d'attente pour une traversée piétonne isolée R25.
+ * - 85 % : pas d'attente sync (0 s), losange -> 2,5 s -> ! pendant 3 s -> ouverture.
+ * - 15 % : attente de 10 à 12 s avant d'allumer STOP piéton et d'ouvrir le feu tram.
+ */
+export function rollR25Sequence(rng: () => number = Math.random): {
+  isDelayedSync: boolean;
+  syncDelaySec: number;
+  preExclDelaySec: number;
+  exclDurationSec: number;
+} {
+  const isDelayedSync = rng() < R25_SYNC_PROBABILITY;
+  if (isDelayedSync) {
+    const syncDelaySec =
+      R25_SYNC_MIN_SEC + Math.max(0, Math.min(1, rng())) * (R25_SYNC_MAX_SEC - R25_SYNC_MIN_SEC);
+    return {
+      isDelayedSync: true,
+      syncDelaySec,
+      preExclDelaySec: 0,
+      exclDurationSec: R25_EXCL_DURATION_SEC,
+    };
+  }
+  return {
+    isDelayedSync: false,
+    syncDelaySec: 0,
+    preExclDelaySec: R25_PRE_EXCL_DELAY_SEC,
+    exclDurationSec: R25_EXCL_DURATION_SEC,
+  };
+}
+
+/**
+ * Tire la durée totale d'ouverture automatique d'un signal entre 10 et 12 s inclus
+ * (incluant 3 s de point d'exclamation puis 3 s de disque avant fermeture).
+ */
+export function rollSignalOpenDurationSec(rng: () => number = Math.random): number {
+  const clamped = Math.max(0, Math.min(1, rng()));
+  return SIGNAL_OPEN_MIN_SEC + clamped * (SIGNAL_OPEN_MAX_SEC - SIGNAL_OPEN_MIN_SEC);
+}
+
+/**
+ * Retourne l'état d'affichage attendu pendant la fenêtre d'ouverture automatique (aucun tram passé).
+ * Pour une durée totale T dans [10, 12] s :
+ *   - [0, T - 6)     : VERTICAL seul
+ *   - [T - 6, T - 3) : VERTICAL + point d'exclamation (!) pendant 3 s
+ *   - [T - 3, T)     : DISC pendant 3 s
+ *   - >= T           : HORIZONTAL (fermé)
+ */
+export function getAutoCloseStage(
+  elapsedSec: number,
+  totalOpenDurationSec: number
+): {
+  stage: 'OPEN' | 'WARN_EXCL' | 'DISC' | 'CLOSED';
+  r17: 'VERTICAL' | 'DISC' | 'HORIZONTAL';
+  exclamationActive: boolean;
+} {
+  const discStart = Math.max(0, totalOpenDurationSec - SIGNAL_CLOSE_DISC_SEC);
+  const exclStart = Math.max(0, discStart - SIGNAL_CLOSE_EXCL_SEC);
+
+  if (elapsedSec >= totalOpenDurationSec) {
+    return { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false };
+  }
+  if (elapsedSec >= discStart) {
+    return { stage: 'DISC', r17: 'DISC', exclamationActive: false };
+  }
+  if (elapsedSec >= exclStart) {
+    return { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true };
+  }
+  return { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false };
+}

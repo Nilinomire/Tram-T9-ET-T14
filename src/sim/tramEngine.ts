@@ -36,6 +36,15 @@ import {
   getSpeedLimitAt,
 } from './t9LineData';
 import {
+  computeIntersectionWaitTimeSec,
+  getAutoCloseStage,
+  getCarPhaseFromRemainingWait,
+  isPreOpenExclamationActive,
+  rollR25Sequence,
+  rollSignalDetectionRangeM,
+  rollSignalOpenDurationSec,
+} from './signalStateMachine';
+import {
   AccidentRecoveryState,
   ActiveRadioIncident,
   ActiveWeather,
@@ -655,7 +664,20 @@ export class TramSimulationEngine {
     const built = buildRouteForLine(lineId, effDirection, effStartStationIdx);
     this.stations = built.stations;
     this.stationById = new Map(this.stations.map((s) => [s.id, s]));
-    this.intersections = built.intersections;
+    this.intersections = built.intersections.map((ix, idx) =>
+      ix.kind === 'STATION_EXIT'
+        ? {
+            ...ix,
+            carGreenElapsed: ix.carGreenElapsed ?? (idx % 6) * 1.5,
+            timedOutAwaitingRedetect: false,
+          }
+        : {
+            ...ix,
+            loopRangeM: rollSignalDetectionRangeM(),
+            carGreenElapsed: ix.carGreenElapsed ?? (idx % 6) * 1.5,
+            timedOutAwaitingRedetect: false,
+          }
+    );
     this.signs = built.signs;
     this.speedZones = built.speedZones;
     this.segments = built.segments;
@@ -5381,6 +5403,77 @@ export class TramSimulationEngine {
     return 'SANS VOYAGEURS';
   }
 
+  public getMaxTramAdvanceSec(ix: IntersectionState): number {
+    let maxAdv = 0;
+    const isCabA = this.tram.activeCab === 'A';
+    const dist = isCabA ? ix.s - this.tram.s : this.tram.s - ix.s;
+    if (dist >= -10 && dist <= Math.max(120, ix.loopRangeM + 20)) {
+      const adv = -this.computeCurrentDelaySeconds();
+      if (adv > maxAdv) maxAdv = adv;
+    }
+    for (let i = 0; i < this.aheadTrams.length; i++) {
+      const a = this.aheadTrams[i];
+      const ad = ix.s - a.s;
+      if (ad >= -10 && ad <= Math.max(120, ix.loopRangeM + 20)) {
+        const adv = -(a.scheduleDelaySec ?? 0);
+        if (adv > maxAdv) maxAdv = adv;
+      }
+    }
+    for (let i = 0; i < this.oppositeTrams.length; i++) {
+      const o = this.oppositeTrams[i];
+      const od = o.s - ix.s;
+      if (od >= -10 && od <= Math.max(120, ix.loopRangeM + 20)) {
+        const adv = -(o.scheduleDelaySec ?? 0);
+        if (adv > maxAdv) maxAdv = adv;
+      }
+    }
+    return maxAdv;
+  }
+
+  public isTramAdvanceOver2Min(ix: IntersectionState): boolean {
+    return this.getMaxTramAdvanceSec(ix) > 120;
+  }
+
+  public hasTramRearClearedCrossing(ix: IntersectionState): boolean {
+    const tramLen = this.getTramLengthM();
+    const isCabA = this.tram.activeCab === 'A';
+    const cabPos = this.getCabWorldPositions();
+
+    if (isCabA && !this.tram.onDepartureTrack && Math.abs(cabPos.cabAX) < 1.8) {
+      const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
+      const playerRearS = this.tram.s - tramLen;
+      if (this.tram.s >= ix.s && playerRearS >= exitLoopS && playerRearS <= exitLoopS + 45) {
+        return true;
+      }
+    } else if (!isCabA && (this.isSingleTrack || this.tram.lateralX < -1.8)) {
+      const exitLoopS = ix.s - ix.widthM * 0.5 - 2.0;
+      const playerRearS = this.tram.s + tramLen;
+      if (this.tram.s <= ix.s && playerRearS <= exitLoopS && playerRearS >= exitLoopS - 45) {
+        return true;
+      }
+    }
+
+    for (let i = 0; i < this.aheadTrams.length; i++) {
+      const a = this.aheadTrams[i];
+      const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
+      const rearS = a.s - tramLen;
+      if (a.s >= ix.s && rearS >= exitLoopS && rearS <= exitLoopS + 45) {
+        return true;
+      }
+    }
+
+    for (let i = 0; i < this.oppositeTrams.length; i++) {
+      const o = this.oppositeTrams[i];
+      const exitLoopS = ix.s - ix.widthM * 0.5 - 2.0;
+      const rearS = o.s + tramLen;
+      if (o.s <= ix.s && rearS <= exitLoopS && rearS >= exitLoopS - 45) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   public getPlayerDestinationInfo(): {
     station: RouteStation;
     label: string;
@@ -6109,12 +6202,17 @@ export class TramSimulationEngine {
         for (const ix of this.intersections) {
           if ((ix.faultTimer ?? 0) > 0 || this.isTrafficInterruptedAt(ix.s)) continue;
           const distAhead = isCabA ? ix.s - this.tram.s : this.tram.s - ix.s;
-          if (distAhead < -3 || distAhead > 68) continue;
+          const gongRange = Math.max(68, ix.loopRangeM + 5);
+          if (distAhead < -3 || distAhead > gongRange) continue;
           const closedHere = isCabA ? ix.r17 === 'HORIZONTAL' : ix.r17Rev === 'HORIZONTAL';
           const diamondHere = isCabA ? ix.sacDiamond : (ix.sacDiamondRev ?? ix.sacDiamond);
           const notArmedExit =
             isCabA && ix.kind === 'STATION_EXIT' && this.exitSigArmedId !== ix.id;
-          if (closedHere && (!diamondHere || !ix.loopTriggered || notArmedExit) && distAhead < bestDist) {
+          if (
+            closedHere &&
+            (!diamondHere || !ix.loopTriggered || notArmedExit || ix.timedOutAwaitingRedetect) &&
+            distAhead < bestDist
+          ) {
             bestDist = distAhead;
             targetIx = ix;
           }
@@ -7507,6 +7605,15 @@ export class TramSimulationEngine {
                   pushCircle(-8.2, ix.s - 4.3, 0.22);
                   pushCircle(4.8, ix.s + 4.3, 0.22);
                 }
+              } else if (ix.kind === 'PEDESTRIAN_R25') {
+                const r25RightX = this.isSingleTrack ? 3.1 : 3.55;
+                const r25LeftX = this.isSingleTrack ? -3.1 : -7.15;
+                const r25NearS = ix.s - ix.widthM * 0.5 - 0.9;
+                const r25FarS = ix.s + ix.widthM * 0.5 + 0.9;
+                pushCircle(r25RightX, r25NearS, 0.24);
+                pushCircle(r25LeftX, r25NearS, 0.24);
+                pushCircle(r25RightX, r25FarS, 0.24);
+                pushCircle(r25LeftX, r25FarS, 0.24);
               } else if (ix.kind === 'PEDESTRIAN') {
                 pushCircle(-2.4, sSignal, 0.2);
                 pushCircle(1.325, sSignalRev, 0.2);
@@ -9941,6 +10048,7 @@ export class TramSimulationEngine {
     fromBot: boolean,
     sourceLabel?: string
   ) {
+    ix.timedOutAwaitingRedetect = false;
     ix.loopTriggered = true;
     ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 0.8);
     if (isCabA) {
@@ -14636,7 +14744,8 @@ export class TramSimulationEngine {
         ) {
           continue;
         }
-        const isRoadOrPed = ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN';
+        const isRoadOrPed =
+          ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25';
         const stopLineS = ix.s + ix.widthM * 0.5 + 3.2;
         const distToStop = opp.s - stopLineS;
         if (distToStop < -0.35 || distToStop >= oppLookaheadM) continue;
@@ -15606,7 +15715,7 @@ export class TramSimulationEngine {
     ) {
       const targetIx = this.intersections.find(
         (ix) =>
-          (ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN') &&
+          (ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25') &&
           ix.s - this.tram.s > 190 &&
           ix.s - this.tram.s < 460
       );
@@ -18769,7 +18878,7 @@ export class TramSimulationEngine {
       const isPureRailSignal =
         ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH';
       const isRoadOrPed =
-        ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN';
+        ix.kind === 'INTERSECTION' || ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25';
       const isTrack1TermRailSignal =
         (isPureRailSignal || ix.kind === 'STATION_EXIT') &&
         ix.s >= activeTermS - 85 &&
@@ -18785,18 +18894,20 @@ export class TramSimulationEngine {
         (ix.kind === 'STATION_EXIT' || ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH') &&
         ix.s >= diagOrigAnchorS - 55 &&
         ix.s <= diagOrigAnchorS + 30;
-      const speedTriggerBoost = Math.max(0, (this.tram.speedMs - 11.5) * 3.5);
-      const closeTriggerRange = ix.isLevelCrossing
-        ? Math.max(155, ix.loopRangeM * 0.92)
-        : Math.max(62, Math.min(ix.loopRangeM, 82 + speedTriggerBoost));
+      const closeTriggerRange =
+        ix.kind === 'STATION_EXIT'
+          ? 20
+          : ix.isLevelCrossing
+            ? Math.max(155, ix.loopRangeM * 0.92)
+            : ix.loopRangeM;
       const anticipatedRange =
         ix.kind === 'STATION_EXIT'
           ? 20
           : ix.isLevelCrossing
             ? Math.max(175, ix.loopRangeM)
             : isPureRailSignal
-              ? 125
-              : 95;
+              ? Math.max(ix.loopRangeM, 110)
+              : ix.loopRangeM;
 
       const playerUnattendedParked =
         this.tram.controlMode === 'WALKING' &&
@@ -18805,20 +18916,28 @@ export class TramSimulationEngine {
       const playerActiveApproachRange = playerUnattendedParked ? signalDist + 2 : anticipatedRange;
       const playerActiveTriggerRange = playerUnattendedParked ? signalDist + 2 : closeTriggerRange;
 
-      // Anticipation multi-signaux : les signaux en aval prennent la demande uniquement si la rame joueur est active ou engagée
+      // Anticipation multi-signaux : bornes de sortie alignées sur la boucle de dégagement arrière (44m)
+      const tramLenPlayer = this.getTramLengthM();
+      const exitLoopOffset = ix.widthM * 0.5 + 2.0;
+      const tailSpan = tramLenPlayer + exitLoopOffset;
+      const loopLowBound = -(tailSpan - 0.1);
       const playerInApproach =
         isCabA &&
         !bypassTrack1ForDivertedPlayer &&
         dist <= playerActiveApproachRange &&
-        dist >= -(this.tram.lengthM + ix.widthM + 10);
+        dist >= loopLowBound;
       const playerCloseToTrigger =
         !bypassTrack1ForDivertedPlayer &&
         (ix.kind === 'STATION_EXIT'
           ? isCabA && ix.loopTriggered
           : isCabA &&
             dist <= playerActiveTriggerRange &&
-            dist >= -(this.tram.lengthM + ix.widthM + 10) &&
-            (this.tram.doorState === 'CLOSED' || this.tram.speedKmh > 0.5 || dist < signalDist + 2));
+            dist >= loopLowBound &&
+            (ix.kind === 'INTERSECTION' ||
+              ix.kind === 'PEDESTRIAN_R25' ||
+              this.tram.doorState === 'CLOSED' ||
+              this.tram.speedKmh > 0.5 ||
+              dist < signalDist + 2));
 
       // Canton aval réel (48m au-delà du gabarit de traversée, ou sortie de quai pour STATION_ENTRY)
       const stationForEntry =
@@ -18837,10 +18956,13 @@ export class TramSimulationEngine {
         cabPos.cabBS < clearAheadLimit;
 
       // Passages uniques O(N) sans allocation de closures sur aheadTrams et oppositeTrams
-      const tramLenPlayer = this.getTramLengthM();
-      const aheadApproachSpan = isPureRailSignal ? 110 : 78;
-      const aheadLowBound = -(tramLenPlayer + ix.widthM + 6);
-      const tailSpan = tramLenPlayer + ix.widthM * 0.5 + 3.0;
+      const aheadApproachSpan =
+        ix.kind === 'STATION_EXIT'
+          ? 20
+          : isPureRailSignal
+            ? Math.max(ix.loopRangeM, 110)
+            : ix.loopRangeM;
+      const aheadLowBound = loopLowBound;
       let aheadInApproach = false;
       let aheadBlockOccupied = playerOccupiesDownstreamBlock;
       let aheadInBox = false;
@@ -18851,7 +18973,7 @@ export class TramSimulationEngine {
       for (let ai = 0; ai < this.aheadTrams.length; ai++) {
         const a = this.aheadTrams[ai];
         const ad = ix.s - a.s;
-        if (ad > -68 && ad < 130) {
+        if (ad > -tailSpan - 12 && ad < 170) {
           const cx = this.getAheadTramCenterX(a, ix.s);
           const onT1 = cx >= -1.8;
           if (onT1) {
@@ -18901,17 +19023,20 @@ export class TramSimulationEngine {
 
       const cabBOnTrack2 = !isCabA && (this.isSingleTrack || this.tram.lateralX < -1.8);
       const clearRevLimit = ix.s - ix.widthM * 0.5 - 48;
-      const cabBApproachDist = ix.isLevelCrossing
-        ? Math.max(165, ix.loopRangeM * 0.92)
-        : isPureRailSignal
-          ? 115
-          : 82;
+      const cabBApproachDist =
+        ix.kind === 'STATION_EXIT'
+          ? 20
+          : ix.isLevelCrossing
+            ? Math.max(165, ix.loopRangeM * 0.92)
+            : isPureRailSignal
+              ? Math.max(ix.loopRangeM, 110)
+              : ix.loopRangeM;
       const cabBInOppApproach =
         cabBOnTrack2 &&
         !bypassTrack2TermExitForShunt &&
         !bypassTrack2OrigExitForDiag &&
         this.tram.s - ix.s <= (playerUnattendedParked ? signalDist + 2 : cabBApproachDist) &&
-        this.tram.s - ix.s >= -(tramLenPlayer + ix.widthM + 8);
+        this.tram.s - ix.s >= loopLowBound;
 
       let oppInApproach = false;
       let track2BlockOccupied =
@@ -18928,26 +19053,30 @@ export class TramSimulationEngine {
       let oppAtPlatform: OppositeTram | undefined;
       let oppWaitingAtStop = false;
       let oppCloseMoving = false;
-      const oppLowBound = -(tramLenPlayer + ix.widthM + 10);
+      const oppLowBound = loopLowBound;
       const isEntryForOpp = ix.kind === 'STATION_ENTRY';
+      const oppApproachSpan =
+        ix.kind === 'STATION_EXIT'
+          ? 20
+          : ix.loopRangeM;
       for (let oi = 0; oi < this.oppositeTrams.length; oi++) {
         const o = this.oppositeTrams[oi];
         const od = o.s - ix.s;
-        if (od > -75 && od < 110) {
+        if (od > -tailSpan - 12 && od < 170) {
           const movingOrClosing =
             o.doorState === 'CLOSED' || o.doorState === 'CLOSING' || o.speedMs > 0.4;
           if (
             !isPureRailSignal &&
             ix.kind !== 'STATION_EXIT' &&
-            od <= 78 &&
+            od <= oppApproachSpan &&
             od >= oppLowBound &&
             (movingOrClosing || od <= 28)
           ) {
             oppInApproach = true;
           }
           if (
-            od <= 92 &&
-            od >= -(tramLenPlayer + ix.widthM + 6) &&
+            od <= Math.max(92, oppApproachSpan) &&
+            od >= oppLowBound &&
             (movingOrClosing || od <= 28)
           ) {
             track2OppApproaching = true;
@@ -19465,13 +19594,20 @@ export class TramSimulationEngine {
             dist >= -2 &&
             dist <= 115;
 
+          const playerDoorsOpenOrUnlocked =
+            this.tram.doorState !== 'CLOSED' ||
+            !this.tram.doorsLocked ||
+            this.tram.authorizedSide !== null;
+
           // Le signal de sortie s'active pour le joueur lorsqu'on a appuyé sur fermer les portes,
           // OU automatiquement dès l'approche si la rame circule sans voyageurs.
+          const playerArmedForExit =
+            (this.exitSigArmedId === ix.id || playerNoPax) &&
+            !playerUnattendedParked &&
+            this.tram.powered;
+
           const playerReadyToDepart =
-            (playerAtExit &&
-              (this.exitSigArmedId === ix.id || playerNoPax) &&
-              !playerUnattendedParked &&
-              this.tram.powered) ||
+            (playerAtExit && playerArmedForExit) ||
             playerNoPaxApproaching;
 
           const aheadWaitingReg =
@@ -19494,9 +19630,11 @@ export class TramSimulationEngine {
                   aheadAtExit.delayTimer <= 0 &&
                   (aheadAtExit.doorState === 'CLOSING' || aheadAtExit.doorState === 'CLOSED'))));
 
+          // Tant que la rame est à quai portes ouvertes ou déverrouillées sans commande de fermeture,
+          // le R17 reste bloqué à l'arrêt HORIZONTAL et le lancement de séquence est interdit.
           const blockingDwelling =
             playerAtExit && (!aheadAtExit || this.tram.s > aheadAtExit.s + 2)
-              ? !playerReadyToDepart
+              ? (!playerReadyToDepart || (playerDoorsOpenOrUnlocked && this.exitSigArmedId !== ix.id && !playerNoPax))
               : aheadAtExit !== undefined
                 ? aheadDwelling
                 : false;
@@ -19510,24 +19648,22 @@ export class TramSimulationEngine {
               ix.phase = 'ROAD_GREEN';
               ix.phaseTimer = 14;
             }
+            ix.r17 = 'HORIZONTAL';
+            ix.diamondDuration = undefined;
+            ix.diamondElapsed = undefined;
             ix.minRoadGreenLeft = 0.6 + Math.random() * 1.4;
           } else if (playerReadyToDepart || aheadReadyToDepart) {
             if (!ix.loopTriggered) {
               ix.loopTriggered = true;
               ix.sacDiamond = true;
-              ix.minRoadGreenLeft =
-                playerNoPaxApproaching ||
-                aheadNoPaxApproaching ||
-                aheadAtExit?.turnaroundPhase === 'NONE' ||
-                aheadAtExit?.doorState === 'CLOSED'
-                  ? 0.25 + Math.random() * 0.45
-                  : 0.4 + Math.random() * 1.0;
             }
           } else if (!playerAtExit && !aheadAtExit && !playerNoPaxApproaching && !aheadNoPaxApproaching) {
             ix.loopTriggered = false;
             ix.sacDiamond = false;
             ix.sacExclamation = false;
             ix.sacExclamationActive = false;
+            ix.diamondDuration = undefined;
+            ix.diamondElapsed = undefined;
           }
           stationExitHasDemand =
             !ixInterrupted &&
@@ -19535,10 +19671,11 @@ export class TramSimulationEngine {
             (playerReadyToDepart || aheadReadyToDepart || playerInBox || aheadInBox);
         } else {
           if (
-            playerCloseToTrigger ||
-            oppInApproach ||
-            aheadInApproach ||
-            cabBInOppApproach
+            !ix.timedOutAwaitingRedetect &&
+            (playerCloseToTrigger ||
+              oppInApproach ||
+              aheadInApproach ||
+              cabBInOppApproach)
           ) {
             if (!ix.loopTriggered) {
               ix.loopTriggered = true;
@@ -19546,11 +19683,19 @@ export class TramSimulationEngine {
             }
           }
 
-          if (!playerInApproach && !oppInApproach && !aheadInApproach && !cabBInOppApproach) {
+          if (!playerInApproach && !oppInApproach && !aheadInApproach && !cabBInOppApproach && !anyTramCrossingSignalOrBox) {
             ix.loopTriggered = false;
+            ix.timedOutAwaitingRedetect = false;
             ix.sacDiamond = false;
             ix.sacExclamation = false;
             ix.sacExclamationActive = false;
+            ix.diamondDuration = undefined;
+            ix.diamondElapsed = undefined;
+            ix.r25SyncDelay = undefined;
+            ix.r25PreExclTimer = undefined;
+            ix.r25ExclTimer = undefined;
+            ix.r25SafetyTimer = undefined;
+            ix.r25Active = false;
           }
         }
 
@@ -19560,7 +19705,7 @@ export class TramSimulationEngine {
           ix.loopTriggered &&
           (isCabA || cabBOnTrack2) &&
           playerActiveDirDist > -1 &&
-          playerActiveDirDist < 190 &&
+          playerActiveDirDist < Math.max(120, ix.loopRangeM + 20) &&
           this.tram.controlMode === 'DRIVING'
         ) {
           audioEngine.playSacDetectionPing();
@@ -19569,7 +19714,6 @@ export class TramSimulationEngine {
         ix.phaseTimer -= dt;
         const blinkPeriod = ix.phase === 'ALL_RED_CLEARANCE' ? 0.75 : 0.9;
         ix.sacBlinkPhase = (ix.sacBlinkPhase + dt / blinkPeriod) % 1;
-        const blinkOn = ix.sacBlinkPhase < 0.5;
 
         const track1Demand =
           !blockOccupiedByAhead &&
@@ -19581,203 +19725,277 @@ export class TramSimulationEngine {
           !track2BlockOccupied &&
           (oppInApproach || cabBInOppApproach);
 
-        const anyStoppedWaitingAtStopLine =
-          (track1Demand &&
-            ((isCabA && !bypassTrack1ForDivertedPlayer && !playerUnattendedParked && dist >= signalDist - 1 && dist <= signalDist + 18 && this.tram.speedKmh < 2.5) ||
-              aheadWaitingAtStop)) ||
-          (track2Demand && oppWaitingAtStop);
-
         const anyCloseMovingApproach =
           (track1Demand &&
             ((isCabA && !bypassTrack1ForDivertedPlayer && !playerUnattendedParked && dist >= signalDist - 1 && dist <= 52 && (this.tram.speedMs > 1.0 || dist <= 22)) ||
               aheadCloseMoving)) ||
           (track2Demand && oppCloseMoving);
 
-        switch (ix.phase) {
-          case 'ROAD_GREEN': {
-            ix.r17 = 'HORIZONTAL';
-            ix.sacDiamond =
-              ix.kind === 'STATION_EXIT'
-                ? ix.loopTriggered
-                : ix.loopTriggered || playerInApproach;
-            ix.sacExclamation = false;
-            ix.sacExclamationActive = false;
-            ix.tramActiveElapsed = 0;
-            let anyT3aCrossingHold = false;
-            if (ix.isT3aCrossing) {
-              for (let ti = 0; ti < this.t3aTrams.length; ti++) {
-                const t = this.t3aTrams[ti];
-                if (
-                  t.inCrossingBox ||
-                  (t.dir === 1
-                    ? t.x > -24 && t.x <= -6.8 && t.speedMs > 1.2
-                    : t.x < 21 && t.x >= 3.3 && t.speedMs > 1.2)
-                ) {
-                  anyT3aCrossingHold = true;
-                  break;
-                }
-              }
-            }
-            if (anyT3aCrossingHold) {
-              ix.minRoadGreenLeft = Math.max(ix.minRoadGreenLeft, 0.45);
-            } else {
-              let carsCrossing = false;
-              if (ix.kind === 'INTERSECTION' && this.sandbox.timeScale < 12) {
-                for (let vi = 0; vi < ix.vehicles.length; vi++) {
-                  const v = ix.vehicles[vi];
-                  if (Math.abs(v.lateralPos) < 16 && v.speedMs > 1.2) {
-                    carsCrossing = true;
-                    break;
-                  }
-                }
-              }
-              if (this.sandbox.timeScale >= 12) {
-                ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 1.5);
-              }
-              const sigMode = this.sandbox.signalPriorityMode ?? 'NORMAL';
-              const prioRateMult =
-                sigMode === 'ABSOLUTE' ? 1.65 : sigMode === 'DEGRADED' ? 0.65 : 1.0;
-              const waitBoost = !carsCrossing && anyStoppedWaitingAtStopLine ? 1.35 : 1.0;
-              const rate = (carsCrossing ? 0.65 : 1.0) * prioRateMult * waitBoost;
-              ix.minRoadGreenLeft = Math.max(0, ix.minRoadGreenLeft - dt * rate);
-            }
-            const readyToAdvance =
-              !anyT3aCrossingHold && ix.loopTriggered && (track1Demand || track2Demand);
-            if (readyToAdvance && ix.minRoadGreenLeft <= 0) {
-              if (ix.kind === 'STATION_EXIT') {
-                ix.phase = 'ALL_RED_CLEARANCE';
-                ix.phaseTimer = 2.25;
-                ix.sacBlinkPhase = 0;
-              } else {
-                ix.phase = 'ROAD_AMBER';
-                ix.phaseTimer = ix.isRoundabout ? 2.8 : 1.5;
-              }
-            } else if (ix.phaseTimer <= 0) {
-              ix.phaseTimer = 14;
-            }
-            break;
-          }
+        // Compteur carGreenTimer continu en arrière-plan (sans modulo qui le ramènerait à 0)
+        if (ix.phase === 'ROAD_GREEN' && !ix.loopTriggered) {
+          ix.carGreenElapsed = Math.min(120, (ix.carGreenElapsed ?? 0) + dt);
+        }
 
-          case 'ROAD_AMBER':
-            ix.r17 = 'HORIZONTAL';
-            ix.sacDiamond = ix.loopTriggered;
-            ix.sacExclamation = false;
-            ix.sacExclamationActive = false;
-            if (ix.phaseTimer <= 0) {
-              ix.phase = 'ALL_RED_CLEARANCE';
-              ix.phaseTimer = ix.isRoundabout ? 4.2 : 2.25;
-              ix.sacBlinkPhase = 0;
+        // Gestion spécifique des traversées piétonnes isolées (PEDESTRIAN_R25)
+        if (ix.kind === 'PEDESTRIAN_R25' && ix.phase === 'ROAD_GREEN') {
+          if (ix.loopTriggered && (track1Demand || track2Demand)) {
+            if (ix.r25SyncDelay == null) {
+              const seq = rollR25Sequence();
+              ix.r25SyncDelay = seq.syncDelaySec;
+              ix.r25PreExclTimer = seq.preExclDelaySec;
+              ix.r25ExclTimer = seq.exclDurationSec;
+              // 85 % : STOP rouge piéton clignote dès la détection par losange.
+              // 15 % : attente 10 à 12 s avant d'allumer le STOP piéton.
+              ix.r25Active = !seq.isDelayedSync;
             }
-            break;
-
-          case 'ALL_RED_CLEARANCE': {
-            ix.r17 = 'HORIZONTAL';
-            ix.sacDiamond = ix.loopTriggered;
-            const showPreOpenExcl = (track1Demand || track2Demand) && !ixInterrupted;
-            ix.sacExclamation = showPreOpenExcl && ix.sacBlinkPhase < 0.65;
-            ix.sacExclamationActive = showPreOpenExcl;
-            if (!track1Demand && !track2Demand && !anyTramCrossingSignalOrBox) {
-              ix.phase = 'ROAD_GREEN';
-              ix.phaseTimer = 14;
-              ix.minRoadGreenLeft = 1.2;
+            if (ix.r25SyncDelay > 0) {
+              ix.r25SyncDelay = Math.max(0, ix.r25SyncDelay - dt);
+              ix.r25Active = false;
+              ix.r17 = 'HORIZONTAL';
+              ix.sacDiamond = true;
               ix.sacExclamation = false;
               ix.sacExclamationActive = false;
+            } else {
+              // Feu R25 actif : bonhomme rouge + STOP clignotants
+              ix.r25Active = true;
+              if ((ix.r25PreExclTimer ?? 0) > 0) {
+                ix.r25PreExclTimer = Math.max(0, (ix.r25PreExclTimer ?? 0) - dt);
+                ix.r17 = 'HORIZONTAL';
+                ix.sacDiamond = true;
+                ix.sacExclamation = false;
+                ix.sacExclamationActive = false;
+              } else if ((ix.r25ExclTimer ?? 0) > 0) {
+                ix.r25ExclTimer = Math.max(0, (ix.r25ExclTimer ?? 0) - dt);
+                ix.r17 = 'HORIZONTAL';
+                ix.sacDiamond = true;
+                ix.sacExclamationActive = true;
+                ix.sacExclamation = ix.sacBlinkPhase < 0.65;
+              } else {
+                // Fin de séquence R25 : extinction du losange et !, ouverture R17 au VERTICAL
+                ix.phase = 'TRAM_ACTIVE';
+                ix.r17 = 'VERTICAL';
+                ix.r17Rev = 'VERTICAL';
+                ix.openDurationSec = rollSignalOpenDurationSec();
+                ix.phaseTimer = ix.openDurationSec;
+                ix.tramActiveElapsed = 0;
+                ix.sacDiamond = false;
+                ix.sacExclamation = false;
+                ix.sacExclamationActive = false;
+                ix.r25SyncDelay = undefined;
+                ix.r25PreExclTimer = undefined;
+                ix.r25ExclTimer = undefined;
+                ix.r25SafetyTimer = undefined;
+                if (
+                  (isCabA || cabBOnTrack2) &&
+                  playerActiveDirDist > -2 &&
+                  playerActiveDirDist < Math.max(120, ix.loopRangeM + 20) &&
+                  this.tram.controlMode === 'DRIVING'
+                ) {
+                  audioEngine.playSignalOpenChime();
+                }
+              }
+            }
+          }
+        }
+
+        switch (ix.phase) {
+          case 'ROAD_GREEN':
+          case 'ROAD_AMBER':
+          case 'ALL_RED_CLEARANCE': {
+            if (ix.kind === 'PEDESTRIAN_R25') {
+              ix.r17 = 'HORIZONTAL';
+              ix.tramActiveElapsed = 0;
+              if (ix.phaseTimer <= 0) ix.phaseTimer = 14;
               break;
             }
-            if (ix.isT3aCrossing) {
-              for (let ti = 0; ti < this.t3aTrams.length; ti++) {
-                if (this.t3aTrams[ti].inCrossingBox) {
-                  ix.phaseTimer = Math.max(ix.phaseTimer, 0.55);
-                  break;
+
+            if (ix.kind === 'INTERSECTION' || ix.kind === 'STATION_EXIT') {
+              ix.r17 = 'HORIZONTAL';
+              ix.tramActiveElapsed = 0;
+
+              if (ix.loopTriggered && (track1Demand || track2Demand)) {
+                if (ix.diamondDuration == null || ix.diamondDuration <= 0) {
+                  ix.diamondDuration = computeIntersectionWaitTimeSec(
+                    ix.carGreenElapsed ?? 0,
+                    this.getMaxTramAdvanceSec(ix)
+                  );
+                  ix.diamondElapsed = 0;
                 }
-              }
-            }
-            if (ix.kind === 'INTERSECTION' && this.sandbox.timeScale < 12) {
-              if (ix.isRoundabout) {
-                const rbR = ix.roundaboutRadiusM ?? 28;
-                for (let vi = 0; vi < ix.vehicles.length; vi++) {
-                  const v = ix.vehicles[vi];
-                  if (v.strandedOnRails || (v.roundaboutPhase ?? 'RING') !== 'RING') continue;
-                  const laneR =
-                    v.roundaboutRingRadiusM ??
-                    getRoundaboutLaneRadius(rbR, v.roundaboutLaneIdx ?? 0);
-                  const ang = v.roundaboutAngleRad ?? 0;
-                  const xPos = ROUNDABOUT_CENTER_X + Math.cos(ang) * laneR;
-                  const sinA = Math.sin(ang);
-                  if (xPos >= -6.4 && xPos <= 2.8 && Math.abs(sinA) > 0.45 && v.speedMs > 0.4) {
-                    ix.phaseTimer = Math.max(ix.phaseTimer, 0.6);
-                    break;
+
+                ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
+                const remainingWait = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
+
+                // Phase des feux voiture pilotée exactement par remainingWait
+                const nextCarPhase = getCarPhaseFromRemainingWait(remainingWait);
+                if (ix.phase !== nextCarPhase) {
+                  ix.phase = nextCarPhase;
+                  if (nextCarPhase === 'ALL_RED_CLEARANCE') {
+                    ix.sacBlinkPhase = 0;
+                  }
+                }
+                ix.phaseTimer = Math.max(0.1, remainingWait);
+
+                // Losange (◇) allumé pendant tout waitTime, point d'exclamation (!) pendant les 3 dernières secondes
+                ix.sacDiamond = true;
+                const inLast3s = isPreOpenExclamationActive(remainingWait);
+                ix.sacExclamationActive = inLast3s;
+                ix.sacExclamation = inLast3s && ix.sacBlinkPhase < 0.65;
+
+                // Garde de sécurité T3a si un tram T3a occupe le croisement
+                let t3aBusy = false;
+                if (ix.isT3aCrossing) {
+                  for (let ti = 0; ti < this.t3aTrams.length; ti++) {
+                    if (this.t3aTrams[ti].inCrossingBox) {
+                      t3aBusy = true;
+                      break;
+                    }
+                  }
+                }
+                const barrierReadyForR17 = !ix.isLevelCrossing || (ix.barrierCloseFrac ?? 0) >= 0.9;
+
+                if (remainingWait <= 0 && !t3aBusy && barrierReadyForR17) {
+                  // Fin de waitTime : extinction immédiate ◇ et !, ouverture du R17 au VERTICAL (10 à 12 s)
+                  ix.phase = 'TRAM_ACTIVE';
+                  ix.r17 = 'VERTICAL';
+                  if (isRoadOrPed) ix.r17Rev = 'VERTICAL';
+                  ix.openDurationSec = rollSignalOpenDurationSec();
+                  ix.phaseTimer = ix.openDurationSec;
+                  ix.tramActiveElapsed = 0;
+                  ix.sacDiamond = false;
+                  ix.sacExclamation = false;
+                  ix.sacExclamationActive = false;
+                  ix.diamondDuration = undefined;
+                  ix.diamondElapsed = undefined;
+                  if (
+                    (isCabA || cabBOnTrack2) &&
+                    playerActiveDirDist > -2 &&
+                    playerActiveDirDist < Math.max(120, ix.loopRangeM + 20) &&
+                    this.tram.controlMode === 'DRIVING'
+                  ) {
+                    audioEngine.playSignalOpenChime();
                   }
                 }
               } else {
-                const railClearBound = ix.isLevelCrossing ? 4.4 : 6.8;
-                for (let vi = 0; vi < ix.vehicles.length; vi++) {
-                  const v = ix.vehicles[vi];
-                  if (!v.strandedOnRails && Math.abs(v.lateralPos) < railClearBound && v.speedMs > 0.8) {
-                    ix.phaseTimer = Math.max(ix.phaseTimer, 0.45);
-                    break;
-                  }
+                // Plus aucune demande active dans la boucle -> retour à ROAD_GREEN
+                if (ix.phase !== 'ROAD_GREEN') {
+                  ix.phase = 'ROAD_GREEN';
+                  ix.phaseTimer = 14;
                 }
+                ix.sacDiamond = false;
+                ix.sacExclamation = false;
+                ix.sacExclamationActive = false;
+                ix.diamondDuration = undefined;
+                ix.diamondElapsed = undefined;
+              }
+            } else {
+              // Traversée piétonne standard legacy (PEDESTRIAN)
+              ix.r17 = 'HORIZONTAL';
+              ix.tramActiveElapsed = 0;
+              if (ix.loopTriggered && (track1Demand || track2Demand)) {
+                if (ix.diamondDuration == null || ix.diamondDuration <= 0) {
+                  ix.diamondDuration = computeIntersectionWaitTimeSec(ix.carGreenElapsed ?? 0, 0);
+                  ix.diamondElapsed = 0;
+                }
+                ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
+                const rem = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
+                ix.sacDiamond = true;
+                const inLast3s = isPreOpenExclamationActive(rem);
+                ix.sacExclamationActive = inLast3s;
+                ix.sacExclamation = inLast3s && ix.sacBlinkPhase < 0.65;
+                ix.phase = getCarPhaseFromRemainingWait(rem);
+                if (rem <= 0) {
+                  ix.phase = 'TRAM_ACTIVE';
+                  ix.r17 = 'VERTICAL';
+                  ix.r17Rev = 'VERTICAL';
+                  ix.openDurationSec = rollSignalOpenDurationSec();
+                  ix.phaseTimer = ix.openDurationSec;
+                  ix.tramActiveElapsed = 0;
+                  ix.sacDiamond = false;
+                  ix.sacExclamation = false;
+                  ix.sacExclamationActive = false;
+                  ix.diamondDuration = undefined;
+                  ix.diamondElapsed = undefined;
+                }
+              } else {
+                ix.phase = 'ROAD_GREEN';
+                ix.sacDiamond = false;
+                ix.sacExclamation = false;
+                ix.sacExclamationActive = false;
+                ix.diamondDuration = undefined;
+                ix.diamondElapsed = undefined;
               }
             }
-            const barrierReadyForR17 = !ix.isLevelCrossing || (ix.barrierCloseFrac ?? 0) >= 0.9;
-            if (ix.phaseTimer <= 0 && barrierReadyForR17) {
-              const sigMode = this.sandbox.signalPriorityMode ?? 'NORMAL';
-              const modeShift = sigMode === 'ABSOLUTE' ? 1.0 : sigMode === 'DEGRADED' ? -1.0 : 0;
-              const preWarnSec = Math.max(7.0, 8.0 + Math.random() * 2.0 + modeShift);
-              ix.phase = 'TRAM_ACTIVE';
-              ix.openDurationSec = preWarnSec + 3.0; // 8–10 s ouvert puis ! 3x en 3 s puis disque puis barre horizontale
-              ix.phaseTimer = ix.openDurationSec;
-              ix.tramActiveElapsed = 0;
-              ix.sacDiamond = false;
-              ix.sacExclamation = false;
-              ix.sacExclamationActive = false;
-              if (
-                (isCabA || cabBOnTrack2) &&
-                playerActiveDirDist > -2 &&
-                playerActiveDirDist < 190 &&
-                this.tram.controlMode === 'DRIVING'
-              ) {
-                audioEngine.playSignalOpenChime();
-              }
+
+            if (ix.phaseTimer <= 0) {
+              ix.phaseTimer = 14;
             }
             break;
           }
 
-          case 'TRAM_ACTIVE': {
-            ix.r17 = blockOccupiedByAhead && !playerInBox && !aheadInBox ? 'HORIZONTAL' : 'VERTICAL';
+          case 'TRAM_ACTIVE':
+          case 'TRAM_CLOSING': {
             ix.sacDiamond = false;
             ix.tramActiveElapsed += dt;
             if (this.openSignalStrandedIxId === ix.id) {
-              ix.tramActiveElapsed = Math.min(ix.tramActiveElapsed, 3.0);
+              ix.tramActiveElapsed = Math.min(ix.tramActiveElapsed, 2.0);
             }
 
-            const openDur = ix.openDurationSec ?? 12.0;
-            const warnStart = Math.max(7.0, openDur - 3.0);
+            // Passage de l'arrière du tramway : retour DIRECT à l'horizontale (sans ! ni disque)
+            const tramRearCleared = this.hasTramRearClearedCrossing(ix);
+            if (tramRearCleared && !anyTramCrossingSignalOrBox) {
+              ix.phase = 'ROAD_GREEN';
+              ix.r17 = 'HORIZONTAL';
+              ix.r17Rev = 'HORIZONTAL';
+              if (ix.kind === 'PEDESTRIAN_R25') ix.r25Active = false;
+              ix.carGreenElapsed = 0;
+              ix.phaseTimer = 14.0;
+              ix.minRoadGreenLeft = 7.0;
+              ix.loopTriggered = false;
+              ix.timedOutAwaitingRedetect = false;
+              ix.sacDiamond = false;
+              ix.sacExclamation = false;
+              ix.sacExclamationActive = false;
+              ix.diamondDuration = undefined;
+              ix.diamondElapsed = undefined;
+              ix.r25SyncDelay = undefined;
+              ix.r25PreExclTimer = undefined;
+              ix.r25ExclTimer = undefined;
+              ix.r25SafetyTimer = undefined;
+              if (ix.kind === 'STATION_EXIT') this.exitSigArmedId = null;
+              break;
+            }
 
-            // Maintient l'ouverture (max +5.5 s) si une rame est déjà en approche rapprochée avant l'alerte de fermeture
+            const openDur =
+              ix.openDurationSec && ix.openDurationSec >= 10 && ix.openDurationSec <= 12
+                ? ix.openDurationSec
+                : 11.0;
+
+            // Si un tram est en train de franchir activement le carrefour, maintien ouvert sans fermer dessus
             if (
-              (anyCloseMovingApproach || anyTramCrossingSignalOrBox) &&
-              !ix.sacExclamationActive &&
-              ix.tramActiveElapsed >= warnStart - 0.12 &&
-              ix.phaseTimer > -5.5
+              (anyTramCrossingSignalOrBox || anyCloseMovingApproach) &&
+              ix.tramActiveElapsed >= openDur - 6.1 &&
+              ix.phase === 'TRAM_ACTIVE'
             ) {
-              ix.tramActiveElapsed = warnStart - 0.12;
+              ix.tramActiveElapsed = openDur - 6.1;
             }
 
-            // Si plus aucune rame n'approche ni ne franchit le carrefour, on déclenche la séquence de fermeture (! 3x 3s -> disque -> barre horizontale)
-            if (
-              !track1Demand &&
-              !track2Demand &&
-              !anyTramCrossingSignalOrBox &&
-              this.openSignalStrandedIxId !== ix.id &&
-              ix.tramActiveElapsed >= 2.2 &&
-              ix.tramActiveElapsed < warnStart
-            ) {
-              ix.tramActiveElapsed = warnStart;
-            }
+            // Fermeture automatique après 10 à 12 s (! pendant 3 s + disque pendant 3 s inclus avant fermeture)
+            const closeStage = getAutoCloseStage(ix.tramActiveElapsed, openDur);
 
-            if (ix.tramActiveElapsed >= warnStart && ix.tramActiveElapsed < openDur) {
+            if (closeStage.stage === 'OPEN') {
+              ix.phase = 'TRAM_ACTIVE';
+              ix.r17 = blockOccupiedByAhead && !playerInBox && !aheadInBox ? 'HORIZONTAL' : 'VERTICAL';
+              if (isRoadOrPed) {
+                ix.r17Rev = track2BlockOccupied && !oppInBox ? 'HORIZONTAL' : 'VERTICAL';
+              }
+              ix.sacExclamationActive = false;
+              ix.sacExclamation = false;
+            } else if (closeStage.stage === 'WARN_EXCL') {
+              ix.phase = 'TRAM_ACTIVE';
+              ix.r17 = blockOccupiedByAhead && !playerInBox && !aheadInBox ? 'HORIZONTAL' : 'VERTICAL';
+              if (isRoadOrPed) {
+                ix.r17Rev = track2BlockOccupied && !oppInBox ? 'HORIZONTAL' : 'VERTICAL';
+              }
               if (!ix.sacExclamationActive) {
                 ix.sacExclamationActive = true;
                 if (
@@ -19790,43 +20008,53 @@ export class TramSimulationEngine {
                   audioEngine.playSignalWarningTone();
                 }
               }
-              const warnElapsed = ix.tramActiveElapsed - warnStart;
-              ix.sacExclamation = warnElapsed < 3.0 && warnElapsed % 1.0 < 0.55;
-            } else if (ix.tramActiveElapsed >= openDur && this.openSignalStrandedIxId !== ix.id) {
+              ix.sacExclamation = ix.sacBlinkPhase < 0.55;
+            } else if (closeStage.stage === 'DISC') {
+              if (ix.phase !== 'TRAM_CLOSING') {
+                ix.phase = 'TRAM_CLOSING';
+                ix.discTriggerDist = isCabA ? ix.s - this.tram.s : this.tram.s - ix.s;
+                ix.discTriggerSpeedKmh = this.tram.speedKmh;
+              }
+              ix.r17 = blockOccupiedByAhead && !playerInBox && !aheadInBox ? 'HORIZONTAL' : 'DISC';
+              if (isRoadOrPed) {
+                ix.r17Rev = track2BlockOccupied && !oppInBox ? 'HORIZONTAL' : 'DISC';
+              }
+              ix.sacExclamationActive = false;
+              ix.sacExclamation = false;
+              ix.phaseTimer = Math.max(0.05, openDur - ix.tramActiveElapsed);
+            } else if (!anyTramCrossingSignalOrBox) {
+              // Expiration des 10–12 s sans passage : fermeture complète à l'horizontale, redemande requise (gong 2x ou redétection)
+              ix.phase = 'ROAD_GREEN';
+              ix.r17 = 'HORIZONTAL';
+              ix.r17Rev = 'HORIZONTAL';
+              if (ix.kind === 'PEDESTRIAN_R25') ix.r25Active = false;
+              ix.carGreenElapsed = 0;
+              ix.phaseTimer = 14.0;
+              ix.minRoadGreenLeft = 7.0;
+              ix.loopTriggered = false;
+              ix.timedOutAwaitingRedetect = true;
+              ix.sacDiamond = false;
               ix.sacExclamation = false;
               ix.sacExclamationActive = false;
-              ix.phase = 'TRAM_CLOSING';
-              ix.phaseTimer = 2.2;
-            } else {
-              ix.sacExclamation = false;
-              ix.sacExclamationActive = false;
+              ix.diamondDuration = undefined;
+              ix.diamondElapsed = undefined;
+              ix.r25SyncDelay = undefined;
+              ix.r25PreExclTimer = undefined;
+              ix.r25ExclTimer = undefined;
+              ix.r25SafetyTimer = undefined;
+              if (ix.kind === 'STATION_EXIT') {
+                this.exitSigArmedId = null;
+                this.exitSigElapsedSec = 0;
+                this.exitSigTimedOutId = ix.id;
+                this.exitSigTimeoutS = this.tram.s;
+                this.pushToast(
+                  `Signal de sortie refermé (${ix.name} · aucun départ) — gong 2× ou nouvelle demande requise.`,
+                  'WARNING'
+                );
+              }
             }
             break;
           }
-
-          case 'TRAM_CLOSING':
-            ix.r17 = blockOccupiedByAhead && !playerInBox && !aheadInBox ? 'HORIZONTAL' : 'DISC';
-            ix.sacDiamond = false;
-            ix.sacExclamation = false;
-            ix.sacExclamationActive = false;
-            if (ix.phaseTimer <= 0 && !anyTramCrossingSignalOrBox) {
-              const sigMode = this.sandbox.signalPriorityMode ?? 'NORMAL';
-              const roadGreenMult =
-                sigMode === 'ABSOLUTE' ? 0.5 : sigMode === 'DEGRADED' ? 1.45 : 1.0;
-              ix.phase = 'ROAD_GREEN';
-              ix.phaseTimer = 14.0;
-              ix.minRoadGreenLeft =
-                this.sandbox.timeScale >= 12
-                  ? 1.2
-                  : (ix.kind === 'INTERSECTION'
-                      ? ix.isRoundabout
-                        ? 12.0 + Math.random() * 3.0
-                        : 8.5 + Math.random() * 2.5
-                      : ix.kind === 'PEDESTRIAN'
-                        ? 5.0 + Math.random() * 1.5
-                        : 2.6 + Math.random() * 1.2) * roadGreenMult;
-            }
-            break;
         }
 
         // Calcul des optiques voie 2 (sens retour -s) indépendamment du blocage voie 1
@@ -19906,8 +20134,21 @@ export class TramSimulationEngine {
         dist < signalDist - 0.8 &&
         dist > -(ix.widthM + 8);
       if (justCrossedSignal) {
-        if (ix.r17 === 'VERTICAL' || ix.r17 === 'DISC') {
+        if (ix.r17 === 'VERTICAL') {
           ix.violationLogged = true;
+        } else if (ix.r17 === 'DISC') {
+          ix.violationLogged = true;
+          const trigDist = ix.discTriggerDist ?? 0;
+          const trigSpd = ix.discTriggerSpeedKmh ?? this.tram.speedKmh;
+          // Tolérance réglementaire : aucune pénalité si le disque est franchi à <= 25 m ou > 25 km/h (distance d'arrêt d'urgence)
+          const withinDiscTolerance = trigDist <= 25 || trigSpd > 25;
+          if (!withinDiscTolerance) {
+            this.telemetry.r17Infractions += 1;
+            this.pushToast(
+              `Franchissement disque R17 (${ix.name}) hors tolérance d'arrêt — infraction consignée.`,
+              'WARNING'
+            );
+          }
         } else if (ix.r17 === 'HORIZONTAL' && isAboutToOpen1) {
           ix.violationLogged = true;
           ix.phase = 'TRAM_ACTIVE';
@@ -19996,6 +20237,18 @@ export class TramSimulationEngine {
           }
           this.pccOverrideSignalId = null;
           this.pccOverrideSignalMaxKmh = null;
+        } else if (justCrossedRev && ix.r17Rev === 'DISC') {
+          ix.violationLogged = true;
+          const trigDist = ix.discTriggerDist ?? 0;
+          const trigSpd = ix.discTriggerSpeedKmh ?? this.tram.speedKmh;
+          const withinDiscTolerance = trigDist <= 25 || trigSpd > 25;
+          if (!withinDiscTolerance) {
+            this.telemetry.r17Infractions += 1;
+            this.pushToast(
+              `Franchissement disque R17 voie 2 (${ix.name}) hors tolérance d'arrêt — infraction consignée.`,
+              'WARNING'
+            );
+          }
         } else if (justCrossedRev && ix.r17Rev === 'HORIZONTAL' && this.pccOverrideSignalId !== ix.id) {
           ix.violationLogged = true;
           this.telemetry.r17Infractions += 1;
@@ -20048,8 +20301,8 @@ export class TramSimulationEngine {
           } else if (farVehDt > 0) {
             this.updateIntersectionVehicles(ix, farVehDt);
           }
-        } else if (ix.kind === 'PEDESTRIAN') {
-          if (ix.phase === 'ROAD_GREEN') {
+        } else if (ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25') {
+          if (!ix.r25Active && ix.phase === 'ROAD_GREEN') {
             ix.pedestriansOffset = (ix.pedestriansOffset + dt * 1.35) % 10;
           }
         }

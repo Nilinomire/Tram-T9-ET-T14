@@ -12280,7 +12280,7 @@ export class CabViewRenderer {
           }
         }
       }
-    } else if (ix.kind === 'PEDESTRIAN') {
+    } else if (ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25') {
       this.drawClippedQuad(
         ctx,
         cam,
@@ -12304,6 +12304,27 @@ export class CabViewRenderer {
           ],
           'rgba(241, 245, 249, 0.74)'
         );
+      }
+      if (ix.kind === 'PEDESTRIAN_R25') {
+        // Chicanes piétonnes blanches métalliques de part et d'autre de la plateforme
+        for (const bX of [-5.2, 2.5]) {
+          for (const sOff of [-ix.widthM * 0.5 - 1.2, ix.widthM * 0.5 + 1.2]) {
+            const bs = ix.s + sOff;
+            this.drawWorldBox(
+              ctx,
+              cam,
+              bX - 0.05,
+              bX + 0.05,
+              0.02,
+              1.05,
+              bs - 0.9,
+              bs + 0.9,
+              '#F8FAFC',
+              '#E2E8F0',
+              '#94A3B8'
+            );
+          }
+        }
       }
     }
 
@@ -12565,7 +12586,7 @@ export class CabViewRenderer {
           }
         });
       }
-    } else if (ix.kind === 'PEDESTRIAN' && ix.phase === 'ROAD_GREEN') {
+    } else if ((ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25') && !ix.r25Active && ix.phase === 'ROAD_GREEN') {
       for (let p = 0; p < 2; p++) {
         const px = -5.5 + ((ix.pedestriansOffset + p * 4.5) % 10);
         const pz = ix.s + (p === 0 ? -0.7 : 0.7);
@@ -12644,6 +12665,129 @@ export class CabViewRenderer {
               ctx.fill();
             }
           }
+        }
+      } else if (ix.kind === 'PEDESTRIAN_R25') {
+        const px = xPost;
+        const pedTop = cam.project(px, 2.75, sPost);
+        if (pedTop && pedTop.scale > 4.2) {
+          // Socle d'ancrage au sol
+          this.drawWorldBox(
+            ctx,
+            cam,
+            px - 0.14,
+            px + 0.14,
+            0.02,
+            0.14,
+            sPost - 0.14,
+            sPost + 0.14,
+            '#64748B',
+            '#475569',
+            '#94A3B8'
+          );
+          // Mât métallique 3D avec épaisseur
+          this.drawWorldBox(
+            ctx,
+            cam,
+            px - 0.06,
+            px + 0.06,
+            0.14,
+            2.22,
+            sPost - 0.06,
+            sPost + 0.06,
+            '#475569',
+            '#334155',
+            '#64748B'
+          );
+          // Caisson R25 3D épais (0.48 × 1.04 × 0.24 m)
+          const depthHalf = 0.12;
+          this.drawWorldBox(
+            ctx,
+            cam,
+            px - 0.24,
+            px + 0.24,
+            2.22,
+            3.26,
+            sPost - depthHalf,
+            sPost + depthHalf,
+            '#0B1117',
+            '#1E293B',
+            '#334155',
+            '#475569',
+            0.9
+          );
+          // Visière pare-soleil supérieure en 3D
+          const visorS0 = faceDir > 0 ? sPost + depthHalf : sPost - depthHalf - 0.14;
+          const visorS1 = faceDir > 0 ? sPost + depthHalf + 0.14 : sPost - depthHalf;
+          this.drawWorldBox(
+            ctx,
+            cam,
+            px - 0.24,
+            px + 0.24,
+            3.18,
+            3.26,
+            visorS0,
+            visorS1,
+            '#1E293B',
+            '#0F172A',
+            '#334155'
+          );
+          if (!frontFacing) return;
+          const faceS = sPost + faceDir * (depthHalf + 0.006);
+          // Signal Piéton R25 (norme STRMTG / Île-de-France T9) :
+          // Au repos : caisson totalement éteint (aucun bonhomme vert).
+          // À l'approche du tram : bonhomme rouge clignotant + mention lumineuse rouge "STOP".
+          const isR25Active = Boolean(ix.r25Active);
+          const r25BlinkOn = isR25Active && Math.floor(timeMs / 400) % 2 === 0;
+
+          const r25Tex = this.getWorldSignTexture(
+            `R25:${isR25Active ? (r25BlinkOn ? 2 : 1) : 0}`,
+            96,
+            128,
+            (c, cw, ch) => {
+              c.fillStyle = '#070B0E';
+              c.fillRect(0, 0, cw, ch);
+              c.strokeStyle = isR25Active && r25BlinkOn ? '#7F1D1D' : '#334155';
+              c.lineWidth = 3;
+              c.strokeRect(2, 2, cw - 4, ch - 4);
+
+              const uCx = cw * 0.5;
+              const uCy = ch * 0.34;
+              if (isR25Active) {
+                if (r25BlinkOn) {
+                  c.shadowColor = '#EF4444';
+                  c.shadowBlur = 12;
+                }
+                c.fillStyle = r25BlinkOn ? '#EF4444' : '#3B0A0A';
+                c.beginPath();
+                c.arc(uCx, uCy - 17, 7.5, 0, Math.PI * 2);
+                c.fill();
+                c.fillRect(uCx - 5.5, uCy - 8, 11, 18);
+                c.fillRect(uCx - 6.5, uCy + 10, 4.5, 16);
+                c.fillRect(uCx + 2, uCy + 10, 4.5, 16);
+                c.fillRect(uCx - 11, uCy - 6, 3.5, 14);
+                c.fillRect(uCx + 7.5, uCy - 6, 3.5, 14);
+              } else {
+                // Totalement éteint au repos (aucun bonhomme vert)
+                c.fillStyle = '#11161D';
+                c.beginPath();
+                c.arc(uCx, uCy - 17, 7.5, 0, Math.PI * 2);
+                c.fill();
+                c.fillRect(uCx - 5.5, uCy - 8, 11, 18);
+                c.fillRect(uCx - 6.5, uCy + 10, 4.5, 16);
+                c.fillRect(uCx + 2, uCy + 10, 4.5, 16);
+              }
+
+              // Mention lumineuse rouge "STOP" clignotante
+              const lY = ch * 0.76;
+              c.fillStyle = isR25Active ? (r25BlinkOn ? '#EF4444' : '#3B0A0A') : '#141B24';
+              c.font = '900 28px "JetBrains Mono", Arial, sans-serif';
+              c.textAlign = 'center';
+              c.textBaseline = 'middle';
+              c.fillText('STOP', cw * 0.5, lY);
+              c.shadowBlur = 0;
+            }
+          );
+          this.drawTexturedQuadCross(ctx, cam, r25Tex, faceS, px - 0.22, px + 0.22, 2.24, 3.24, 1);
         }
       } else if (ix.kind === 'PEDESTRIAN') {
         const px = xPost * 0.52;
@@ -13098,6 +13242,17 @@ export class CabViewRenderer {
               ctx.drawImage(tex, pS.x - sw * 0.5, pS.y - sh * 0.5, sw, sh);
             });
           }
+        } else if (ix.kind === 'PEDESTRIAN_R25') {
+          const isSingleR25 = this.lastEngine?.isSingleTrack ?? false;
+          const r25RightX = isSingleR25 ? 3.1 : 3.55;
+          const r25LeftX = isSingleR25 ? -3.1 : -7.15;
+          const r25NearS = ix.s - ix.widthM * 0.5 - 0.9;
+          const r25FarS = ix.s + ix.widthM * 0.5 + 0.9;
+          // Feux R25 en 3D de part et d'autre des voies, alignés sur les hitboxes sans chevaucher les mâts R17
+          pushIxItem(r25NearS, r25RightX, 2.0, () => drawRoadOrPedPost(r25RightX, r25NearS, -1));
+          pushIxItem(r25NearS, r25LeftX, 2.0, () => drawRoadOrPedPost(r25LeftX, r25NearS, -1));
+          pushIxItem(r25FarS, r25RightX, 2.0, () => drawRoadOrPedPost(r25RightX, r25FarS, 1));
+          pushIxItem(r25FarS, r25LeftX, 2.0, () => drawRoadOrPedPost(r25LeftX, r25FarS, 1));
         } else {
           pushIxItem(sSignal, -4.8, 2.0, () => drawRoadOrPedPost(-4.8, sSignal, -1));
           pushIxItem(sSignalRev, 2.65, 2.0, () => drawRoadOrPedPost(2.65, sSignalRev, 1));

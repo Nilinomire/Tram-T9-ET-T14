@@ -106,6 +106,7 @@ export interface StationSielInfo {
 export type SignalKind =
   | 'INTERSECTION'
   | 'PEDESTRIAN'
+  | 'PEDESTRIAN_R25'
   | 'SPACING_SWITCH'
   | 'STATION_ENTRY'
   | 'STATION_EXIT';
@@ -245,6 +246,17 @@ export interface IntersectionState {
   barrierCloseFrac?: number;
   isRoundabout?: boolean;
   roundaboutRadiusM?: number;
+  carGreenElapsed?: number;
+  diamondDuration?: number;
+  diamondElapsed?: number;
+  r25Active?: boolean;
+  r25SyncDelay?: number;
+  r25SafetyTimer?: number;
+  r25PreExclTimer?: number;
+  r25ExclTimer?: number;
+  timedOutAwaitingRedetect?: boolean;
+  discTriggerDist?: number;
+  discTriggerSpeedKmh?: number;
 }
 
 export interface T3aCrossingTram {
