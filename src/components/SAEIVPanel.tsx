@@ -11,7 +11,6 @@ import {
   TrafficCone,
   Users,
 } from 'lucide-react';
-import { formatM7DirectionLabel } from '../sim/m7LineData';
 import { formatServiceClock } from '../sim/t9LineData';
 import { SimulationSnapshot } from '../sim/types';
 
@@ -591,15 +590,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               SAEIV · {snapshot.lineShortCode ?? 'T9'} · {tram.activeCab}
             </span>
             <span className="truncate text-[10px] font-semibold text-slate-200">
-              {(() => {
-                const rawDest = activeDestination?.name ?? `Ligne ${snapshot.lineShortCode ?? 'T9'}`;
-                const dirName = snapshot.lineId === 'M7' ? formatM7DirectionLabel(rawDest) : rawDest;
-                return evacuatedEmptyRun
-                  ? `▸ HLP DEMI-TOUR : ${dirName}`
-                  : effectiveTermStation
-                    ? `▸ TP : ${dirName}`
-                    : `▸ ${dirName}`;
-              })()}
+              {evacuatedEmptyRun
+                ? `▸ HLP DEMI-TOUR : ${activeDestination?.name ?? ''}`
+                : effectiveTermStation
+                  ? `▸ TP : ${activeDestination?.name ?? ''}`
+                  : `▸ ${activeDestination?.name ?? `Ligne ${snapshot.lineShortCode ?? 'T9'}`}`}
             </span>
             {snapshot.playerSkipNextStop && snapshot.playerSkipTargetStationName && (
               <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
@@ -817,7 +812,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               )}
 
               {aheadTramDistanceM !== null && aheadTramDistanceM < 320 && (
-                <div className="pointer-events-none absolute bottom-1 right-2 rounded bg-slate-900/90 px-1.5 py-0.5 font-mono-tabular text-[9px] text-amber-300">
+                <div className="pointer-events-none absolute bottom-1 left-2 rounded bg-slate-900/85 px-1.5 py-0.5 font-mono-tabular text-[9px] text-amber-300">
                   Rame devant : {aheadTramDistanceM} m
                 </div>
               )}

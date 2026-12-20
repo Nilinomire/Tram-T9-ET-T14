@@ -1,9 +1,4 @@
-export type LineId = 'T9' | 'T14' | 'M7';
-
-export type M7Branch = 'VILLEJUIF' | 'IVRY';
-export type M7BranchMode = 'VILLEJUIF' | 'IVRY' | 'AUTO';
-export type M7DepotId = 'CHOISY' | 'LA_COURNEUVE';
-export type Mf77AudioVariant = 'CLASSIC_300HZ' | 'MICROPROCESSOR_HIGH';
+export type LineId = 'T9' | 'T14';
 
 export type Direction = 'SOUTHBOUND' | 'NORTHBOUND';
 
@@ -22,18 +17,7 @@ export type SceneryTheme =
   | 'CANAL_CHALIFERT'
   | 'VALLEE_GRAND_MORIN'
   | 'BRIE_VILLAGE'
-  | 'CRECY_HISTORIQUE'
-  | 'M7_VAULT_WHITE'
-  | 'M7_BOX_CONCRETE'
-  | 'M7_THEMATIC_CHAUSSEE'
-  | 'M7_THEMATIC_LOUVRE'
-  | 'M7_THEMATIC_PONT_NEUF'
-  | 'M7_THEMATIC_SULLY'
-  | 'M7_THEMATIC_PLACE_ITALIE'
-  | 'M7_HUB_GRAND'
-  | 'M7_BIFURCATION_MB'
-  | 'M7_TERMINUS_MODERN'
-  | 'M7_DEPOT_YARD';
+  | 'CRECY_HISTORIQUE';
 
 export interface RailStructureLandmark {
   id: string;
@@ -42,11 +26,7 @@ export interface RailStructureLandmark {
     | 'CANAL_BRIDGE'
     | 'D5D_VIADUCT'
     | 'A4_VIADUCT'
-    | 'MORIN_RIVER_BRIDGE'
-    | 'M7_BIFURCATION_PETITE_CEINTURE'
-    | 'M7_CHOISY_WORKSHOP_PORTAL'
-    | 'M7_LA_COURNEUVE_DEPOT_PORTAL'
-    | 'M7_SEINE_CROSSING_TUNNEL';
+    | 'MORIN_RIVER_BRIDGE';
   label: string;
   startS: number;
   endS: number;
@@ -99,9 +79,9 @@ export interface StationArrivalEntry {
   approaching?: boolean;
   departingImminent?: boolean;
   delayed?: boolean;
+  isLastTram?: boolean;
   destinationLabel: string;
   tramId?: string;
-  isLastTram?: boolean;
 }
 
 export interface StationSielInfo {
@@ -113,14 +93,15 @@ export interface StationSielInfo {
   dir1Label: string;
   dir1Arrivals: StationArrivalEntry[];
   dir1Stops?: string[];
+  dir1EndOfService?: boolean;
   dir2Label: string;
   dir2Arrivals: StationArrivalEntry[];
   dir2Stops?: string[];
+  dir2EndOfService?: boolean;
   combinedArrivals?: StationArrivalEntry[];
   interruptedZone?: boolean;
   endOfService?: boolean;
-  dir1EndOfService?: boolean;
-  dir2EndOfService?: boolean;
+  endOfServiceMessage?: string | null;
 }
 export type SignalKind =
   | 'INTERSECTION'
@@ -159,9 +140,6 @@ export interface StationDef {
   platformPassengers: number;
   paxPer30Sec: number;
   announcementNote?: string;
-  m7Branch?: 'TRUNK' | M7Branch;
-  m7TunnelStyle?: 'VAULT' | 'BOX';
-  m7DecorNote?: string;
 }
 
 export interface RouteStation {
@@ -187,9 +165,6 @@ export interface RouteStation {
   paxAccumTimerSec: number;
   lastServedSimSec: number;
   lastServedOppSimSec?: number;
-  m7Branch?: 'TRUNK' | M7Branch;
-  m7TunnelStyle?: 'VAULT' | 'BOX';
-  m7DecorNote?: string;
 }
 
 export interface SpeedZone {
@@ -220,6 +195,17 @@ export interface RoadVehicle {
   braking: boolean;
   honkedAt: boolean;
   strandedOnRails?: boolean;
+  crashed?: boolean;
+  forceClearRails?: boolean;
+  roundaboutAngleRad?: number;
+  roundaboutPhase?: 'APPROACH' | 'RING' | 'EXIT';
+  roundaboutArmSide?: -1 | 1;
+  roundaboutRingDistM?: number;
+  roundaboutArmS?: number;
+  roundaboutArmProgress?: number;
+  roundaboutLaneIdx?: 0 | 1;
+  roundaboutRingRadiusM?: number;
+  roundaboutHeadingRad?: number;
 }
 
 export interface IntersectionState {
@@ -256,8 +242,9 @@ export interface IntersectionState {
   preOpenRevTimer?: number;
   isT3aCrossing?: boolean;
   isLevelCrossing?: boolean;
-  isRoundabout?: boolean;
   barrierCloseFrac?: number;
+  isRoundabout?: boolean;
+  roundaboutRadiusM?: number;
 }
 
 export interface T3aCrossingTram {
@@ -381,9 +368,7 @@ export interface OppositeTram {
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
   alightBeforeBoardPending?: boolean;
   inInterruptedZone?: boolean;
-  m7Branch?: M7Branch;
-  m7AudioVariant?: Mf77AudioVariant;
-  m7DepotTarget?: M7DepotId | null;
+  antiBugStuckSec?: number;
 }
 
 export interface AheadTram {
@@ -432,9 +417,7 @@ export interface AheadTram {
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
   alightBeforeBoardPending?: boolean;
   inInterruptedZone?: boolean;
-  m7Branch?: M7Branch;
-  m7AudioVariant?: Mf77AudioVariant;
-  m7DepotTarget?: M7DepotId | null;
+  antiBugStuckSec?: number;
 }
 
 export type PccTramDebugAction =
@@ -545,15 +528,6 @@ export interface TramState {
   coasting: boolean;
   damaged?: boolean;
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
-  paEnabled?: boolean;
-  airPressureBar?: number;
-  compressorActive?: boolean;
-  ventilationLevel?: number;
-  m7AudioVariant?: Mf77AudioVariant;
-  m7Branch?: M7Branch;
-  m7DepotTarget?: M7DepotId | null;
-  m7InTunnel?: boolean;
-  m7RegenActive?: boolean;
 }
 
 export interface CabMotionState {
@@ -617,6 +591,15 @@ export interface PccRegulationState {
   holdUntilNotice: boolean;
   holdReason: string | null;
   holdRemainingSec: number;
+  interruptionZoneMinS?: number | null;
+  interruptionZoneMaxS?: number | null;
+  interruptionUpstreamTpId?: string | null;
+  interruptionUpstreamTpName?: string | null;
+  interruptionDownstreamTpId?: string | null;
+  interruptionDownstreamTpName?: string | null;
+  closedStationIds?: string[];
+  stationSignalOverrides?: Record<string, 'FORCE_OPEN' | 'HOLD_RED'>;
+  stationIncidents?: Record<string, string>;
 }
 
 export type WorldIncidentVisualKind =
@@ -641,6 +624,24 @@ export interface VisibleIncidentScene {
   totalSec: number;
   doorIndex?: number;
   side?: DoorSide;
+}
+
+export interface AccidentRecoveryState {
+  active: boolean;
+  kind: 'VEHICLE_COLLISION' | 'TRAM_COLLISION';
+  summary: string;
+  contactS: number;
+  contactX: number;
+  isPartial: boolean;
+  involvingPlayer: boolean;
+  step: 'ASSESS_AND_EVACUATE' | 'CHOOSE_REMOVAL' | 'DRIVING_TO_DEPOT' | 'CLEARING_DEBRIS';
+  passengersEvacuated: boolean;
+  removalMode: 'NONE' | 'HLP_DEPOT' | 'TOW_DEPOT' | 'SIDING_CLEAR';
+  involvedAiIds: string[];
+  progressTimerSec: number;
+  progressTotalSec: number;
+  allowLowSpeedHlp: boolean;
+  hlpMaxKmh: number;
 }
 
 export type BackgroundIncidentKind =
@@ -815,7 +816,9 @@ export interface SimulationSnapshot {
     aspect: OrlyDepotSignal['aspect'];
     routedToDepot: boolean;
   } | null;
+  crossoverSignals?: CrossoverSignalInfo[];
   estimatedStopDistanceM: number;
+  currentGradePerMille?: number;
   atPlatformStation: RouteStation | null;
   platformAlignmentErrorM: number | null;
   aheadTramDistanceM: number | null;
@@ -823,6 +826,8 @@ export interface SimulationSnapshot {
   activeRadioIncident: ActiveRadioIncident | null;
   radioHoldRemainingSec: number;
   evacuatedEmptyRun: boolean;
+  endOfService?: boolean;
+  playerLockedToOrlyDepot?: boolean;
   canCallPcc: boolean;
   pccMessage: PccMessageBanner | null;
   pccRegulation: PccRegulationState;
@@ -847,6 +852,7 @@ export interface SimulationSnapshot {
     isRecovery?: boolean;
   } | null;
   visibleIncidents: VisibleIncidentScene[];
+  accidentRecovery?: AccidentRecoveryState | null;
   realismLevel: RealismLevel;
   delaySeconds: number; // positive = late, negative = early
   startMinuteOfDay: number;
@@ -857,120 +863,4 @@ export interface SimulationSnapshot {
   telemetry: TelemetryStats;
   telemetryHistory: TelemetrySample[];
   stationMetrics: StationTelemetrySample[];
-  m7Branch?: M7Branch;
-  m7BranchMode?: M7BranchMode;
-  m7ActiveDepot?: M7DepotId | null;
-  m7Bifurcation?: M7BifurcationState | null;
-  m7InterruptedBranch?: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY';
-  m7DepotStatusLabel?: string | null;
-  m7SecondaryBranch?: M7Branch;
-  m7SecondaryBranchTrains?: M7SecondaryBranchTrain[];
-  m7SecondaryBranchStations?: {
-    id: string;
-    name: string;
-    distanceM: number;
-    branch: M7Branch;
-  }[];
-  epeLog?: EpeLogEntry[];
-  epeSummary?: EpeSummary | null;
-  brakingAssist?: BrakingAssistState | null;
-  brakeAssistAutoEnabled?: boolean;
-}
-
-export type BrakingAssistStatus =
-  | 'FAR'
-  | 'COAST'
-  | 'ON_PACE'
-  | 'BRAKE_GENTLE'
-  | 'TOO_FAST'
-  | 'TOO_LATE'
-  | 'OVERSHOT'
-  | 'STOPPED_OK';
-
-export interface BrakingAssistState {
-  active: boolean;
-  distToStopM: number;
-  targetSpeedKmh: number;
-  speedDeltaKmh: number;
-  status: BrakingAssistStatus;
-  label: string;
-  requiredDecelMs2: number;
-  effectiveDecelMs2: number;
-  progress: number;
-  autoBrakeCommand: number;
-  gradePerMille: number;
-}
-
-export interface M7SecondaryBranchTrain {
-  id: string;
-  branch: M7Branch;
-  direction: Direction;
-  /** Distance absolue monde depuis La Courneuve (m) */
-  worldS: number;
-  /** Distance locale depuis la bifurcation de Maison Blanche (m, 0..~3500) */
-  branchDistM: number;
-  speedMs: number;
-  doorState: DoorState;
-  dwellTimer: number;
-  currentStationName: string;
-  destinationLabel: string;
-  waitingAtBifurcation: boolean;
-  scheduleDelaySec?: number;
-  paceMode?: RegulationPaceMode;
-  plannedHoldSec?: number;
-  skipNextStop?: boolean;
-  skipTargetStationId?: string | null;
-  skipTargetStationName?: string | null;
-  lastServedStationId?: string | null;
-}
-
-export interface M7BifurcationState {
-  stationId: string;
-  bifurcationS: number;
-  activeBranchSouth: M7Branch;
-  lockedByTramId: string | null;
-  villejuifAspect: 'GREEN' | 'RED' | 'VIOLET';
-  ivryAspect: 'GREEN' | 'RED' | 'VIOLET';
-  trunkMergeAspect: 'GREEN' | 'RED' | 'VIOLET';
-  lastPassedBranch: M7Branch | null;
-  autoAlternate: boolean;
-}
-
-export type EpeEventType =
-  | 'DEPART'
-  | 'ARRET'
-  | 'PA_ON'
-  | 'PA_OFF'
-  | 'FREIN_RECUP'
-  | 'FREIN_PNEU'
-  | 'COMPRESSEUR'
-  | 'BIFURCATION'
-  | 'SIGNAL'
-  | 'ATELIER_SORTIE'
-  | 'ATELIER_ENTREE'
-  | 'FIN_SERVICE'
-  | 'INCIDENT';
-
-export interface EpeLogEntry {
-  id: number;
-  simTimeSec: number;
-  clockLabel: string;
-  type: EpeEventType;
-  speedKmh: number;
-  airPressureBar: number;
-  paEnabled: boolean;
-  branch: M7Branch | 'TRUNK';
-  detail: string;
-}
-
-export interface EpeSummary {
-  totalEvents: number;
-  paDistancePct: number;
-  regenBrakingSec: number;
-  pneuBrakingSec: number;
-  minAirPressureBar: number;
-  maxAirPressureBar: number;
-  bifurcationPassages: number;
-  depotMoves: number;
-  compressorCycles: number;
 }

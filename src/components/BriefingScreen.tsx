@@ -44,8 +44,6 @@ import {
 import {
   Direction,
   LineId,
-  M7BranchMode,
-  M7DepotId,
   PlayerRole,
   RealismLevel,
   WeatherMode,
@@ -61,8 +59,6 @@ interface BriefingScreenProps {
   realismLevel: RealismLevel;
   playerRole: PlayerRole;
   fastClockEnabled: boolean;
-  m7BranchMode?: M7BranchMode;
-  m7StartDepot?: M7DepotId | null;
   onChangeLine: (l: LineId) => void;
   onChangeDirection: (d: Direction) => void;
   onChangeWeather: (w: WeatherMode) => void;
@@ -71,8 +67,6 @@ interface BriefingScreenProps {
   onChangeRealismLevel: (r: RealismLevel) => void;
   onChangePlayerRole: (r: PlayerRole) => void;
   onChangeFastClock: (enabled: boolean) => void;
-  onChangeM7BranchMode?: (m: M7BranchMode) => void;
-  onChangeM7StartDepot?: (d: M7DepotId | null) => void;
   onStart: () => void;
 }
 
@@ -152,8 +146,6 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   realismLevel,
   playerRole,
   fastClockEnabled,
-  m7BranchMode = 'AUTO',
-  m7StartDepot = null,
   onChangeLine,
   onChangeDirection,
   onChangeWeather,
@@ -162,8 +154,6 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   onChangeRealismLevel,
   onChangePlayerRole,
   onChangeFastClock,
-  onChangeM7BranchMode,
-  onChangeM7StartDepot,
   onStart,
 }) => {
   const [showSettings, setShowSettings] = useState(false);
@@ -221,8 +211,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
     }
   };
 
-  const effectiveM7PreviewBranch = m7BranchMode === 'IVRY' ? 'IVRY' : 'VILLEJUIF';
-  const builtRoute = buildRouteForLine(lineId, direction, startStationIdx, effectiveM7PreviewBranch);
+  const builtRoute = buildRouteForLine(lineId, direction, startStationIdx);
   const orderedStations = builtRoute.stations;
 
   const safeStartIdx = Math.max(0, Math.min(orderedStations.length - 2, startStationIdx));
@@ -295,8 +284,8 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             <label className="text-xs font-semibold tracking-wide text-slate-300">
               Sélection de la ligne
             </label>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {(['T9', 'T14', 'M7'] as LineId[]).map((l) => {
+            <div className="grid grid-cols-2 gap-3">
+              {(['T9', 'T14'] as LineId[]).map((l) => {
                 const cfg = getLineConfig(l);
                 const isSel = lineId === l;
                 return (
@@ -307,7 +296,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                       onChangeLine(l);
                       onChangeStartIdx(0);
                     }}
-                    className={`flex min-h-[68px] flex-col items-start justify-center rounded-xl border p-3 text-left transition ${
+                    className={`flex min-h-[64px] flex-col items-start justify-center rounded-xl border p-3.5 text-left transition ${
                       isSel
                         ? 'text-white'
                         : 'border-slate-800 bg-[#111923] text-slate-300 hover:border-slate-700'
@@ -316,21 +305,19 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
                       isSel
                         ? {
                             borderColor: cfg.colorHex,
-                            backgroundColor: `${cfg.colorHex}33`,
+                            backgroundColor: `${cfg.colorHex}40`,
                           }
                         : undefined
                     }
                   >
                     <div className="flex items-center gap-2">
                       <span
-                        className={`px-2 py-0.5 font-display text-xs font-bold ${l === 'M7' ? 'rounded-full text-slate-950' : 'rounded text-white'}`}
+                        className="rounded px-2 py-0.5 font-display text-xs font-bold text-white"
                         style={{ backgroundColor: cfg.colorHex }}
                       >
                         {cfg.shortCode}
                       </span>
-                      <span className="font-display text-xs font-bold text-white line-clamp-1">
-                        {l === 'M7' ? 'Métro Ligne 7' : cfg.routeLabel}
-                      </span>
+                      <span className="font-display text-xs font-bold text-white">{cfg.routeLabel}</span>
                     </div>
                     <div className="mt-1 text-[11px] text-slate-400">{cfg.rollingStockShort}</div>
                   </button>
@@ -338,71 +325,6 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
               })}
             </div>
           </div>
-
-          {lineId === 'M7' && (
-            <div className="space-y-3 rounded-xl border border-[#F3A4BA]/35 bg-[#111923] p-3.5">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold tracking-wide text-[#F3A4BA]">
-                  Branche sud (Bifurcation Maison Blanche)
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: 'AUTO', label: 'Alternance PCC', desc: 'Villejuif / Ivry' },
-                      { id: 'VILLEJUIF', label: 'Villejuif', desc: 'Louis Aragon' },
-                      { id: 'IVRY', label: 'Ivry', desc: 'Porte de Choisy' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        onChangeM7BranchMode?.(opt.id);
-                        onChangeStartIdx(0);
-                      }}
-                      className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition ${
-                        m7BranchMode === opt.id
-                          ? 'border-[#F3A4BA] bg-[#F3A4BA]/20 text-white'
-                          : 'border-slate-800 bg-[#0B1117] text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      <span className="text-xs font-bold">{opt.label}</span>
-                      <span className="text-[10px] text-slate-400">{opt.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold tracking-wide text-emerald-300">
-                  Point de départ (Station ou Atelier jouable)
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: null, label: 'En ligne', desc: 'Station choisie' },
-                      { id: 'CHOISY', label: 'Ateliers Choisy', desc: 'Sortie MF 77' },
-                      { id: 'LA_COURNEUVE', label: 'La Courneuve', desc: 'Centre dépannage' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={String(opt.id)}
-                      type="button"
-                      onClick={() => onChangeM7StartDepot?.(opt.id)}
-                      className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition ${
-                        m7StartDepot === opt.id
-                          ? 'border-[#009E73] bg-[#009E73]/25 text-white'
-                          : 'border-slate-800 bg-[#0B1117] text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      <span className="text-xs font-bold">{opt.label}</span>
-                      <span className="text-[10px] text-slate-400">{opt.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Direction Selector */}
           <div className="space-y-2">
@@ -583,11 +505,9 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             </div>
 
             <div className="text-[10px] text-slate-400">
-              {lineId === 'M7'
-                ? 'Service Ligne 7 (MF 77) : pointe ~2 min (07h–09h30 / 16h30–20h) · creux ~4 min · soirée ~6 min · ~32 min bout en bout.'
-                : lineId === 'T14'
-                  ? 'Fréquence T14 : environ 30 min en journée, renforcée aux heures de pointe.'
-                  : 'Service T9 : 05h00 sortie dépôt Orly · 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min · fin vers 01h30)'}
+              {lineId === 'T14'
+                ? 'Fréquence T14 : environ 30 min en journée, renforcée aux heures de pointe.'
+                : 'Service T9 : 05h00 sortie dépôt Orly · 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min · fin vers 01h30)'}
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800/90 bg-[#0B1117] px-3 py-2.5">

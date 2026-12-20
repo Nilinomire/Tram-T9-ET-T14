@@ -1289,20 +1289,6 @@ export function getSceneryLabel(theme: SceneryTheme): string {
       return 'Plateforme engazonnée · Val-de-Marne';
     case 'AIRPORT_CORRIDOR':
       return "Corridor Aéroport d'Orly";
-    case 'M7_VAULT_CLASSIC':
-      return 'Métro Ligne 7 · Voûte RATP';
-    case 'M7_BOX_CONCRETE':
-      return 'Métro Ligne 7 · Cadre béton';
-    case 'M7_THEMATIC_LOUVRE':
-      return 'Palais-Royal · Musée du Louvre';
-    case 'M7_THEMATIC_PONT_NEUF':
-      return 'Pont-Neuf · Monnaie de Paris';
-    case 'M7_THEMATIC_CHAUSSEE':
-      return "Chaussée d'Antin · Voûte décorée";
-    case 'M7_THEMATIC_PLACE_ITALIE':
-      return "Place d'Italie · Correspondances";
-    case 'M7_TERMINUS_MODERN':
-      return 'Terminus · Métro Ligne 7';
     default:
       return 'Plateforme tramway';
   }

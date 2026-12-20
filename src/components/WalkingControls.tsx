@@ -11,7 +11,6 @@ import { triggerHaptic } from '../sim/hapticUtility';
 import {
   InteractActionInfo,
   LineId,
-  M7Branch,
   PlayerRole,
   PlayerWalkState,
   RouteStation,
@@ -31,15 +30,12 @@ interface WalkingControlsProps {
   behindQueueCount: number;
   closestBehindDistanceM: number | null;
   stations: RouteStation[];
-  m7Branch?: M7Branch;
-  m7SecondaryBranchStations?: SimulationSnapshot['m7SecondaryBranchStations'];
   onWalkInput: (forward: number, strafe: number) => void;
   onInteract: () => void;
   onRecenterLook: () => void;
   onToggleSit: () => void;
   onOpenSandbox: () => void;
   onTeleportWalk: (stationIdx: number) => void;
-  onTeleportM7BranchStation?: (branch: M7Branch, stationId: string) => void;
   onReturnToDrive: () => void;
 }
 
@@ -55,15 +51,12 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
   behindQueueCount,
   closestBehindDistanceM,
   stations,
-  m7Branch,
-  m7SecondaryBranchStations,
   onWalkInput,
   onInteract,
   onRecenterLook,
   onToggleSit,
   onOpenSandbox,
   onTeleportWalk,
-  onTeleportM7BranchStation,
   onReturnToDrive,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
@@ -79,20 +72,18 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
     doorManualTarget!.phase !== 'NONE' &&
     doorManualTarget!.phase !== 'DONE';
   const isT14 = lineId === 'T14';
-  const isM7 = lineId === 'M7';
-  const vehicleName = isM7 ? 'MF 77' : isT14 ? 'Citadis Dualis' : 'Citadis 405';
-  const lineAccentClass = isM7 ? 'text-pink-300' : isT14 ? 'text-teal-300' : 'text-sky-400';
+  const lineAccentClass = isT14 ? 'text-teal-300' : 'text-sky-400';
 
   const ridingAi =
     walk.insideTram && walk.ridingTramId && walk.ridingTramId !== 'PLAYER';
   const locationLabel = walk.seated
     ? walk.seatKind === 'TRAM_SEAT'
-      ? `Assis dans la rame ${vehicleName}`
+      ? `Assis dans la rame ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
       : 'Assis sur le banc de la station'
     : ridingAi
       ? `À bord d’une rame ${lineId} (IA)`
       : walk.insideTram
-        ? `À bord de votre ${vehicleName}`
+        ? `À bord de votre ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
         : 'Sur le quai / le long de la ligne';
 
   const applyStickFromPointer = (clientX: number, clientY: number) => {
@@ -222,73 +213,23 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
             <select
               defaultValue=""
               onChange={(e) => {
-                const val = e.target.value;
-                if (val !== '') {
+                if (e.target.value !== '') {
                   triggerHaptic('INTERFACE');
-                  if (val.startsWith('M7SEC:')) {
-                    const [, branchStr, stationId] = val.split(':');
-                    onTeleportM7BranchStation?.(branchStr as M7Branch, stationId);
-                  } else {
-                    onTeleportWalk(Number(val));
-                  }
+                  onTeleportWalk(Number(e.target.value));
                   e.target.value = '';
                 }
               }}
               aria-label="Se téléporter vers une station"
-              className="min-h-[40px] max-w-[164px] rounded-xl border border-slate-700 bg-[#0E1622]/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 shadow-lg outline-none focus:border-sky-400"
+              className="min-h-[40px] max-w-[148px] rounded-xl border border-slate-700 bg-[#0E1622]/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 shadow-lg outline-none focus:border-sky-400"
             >
               <option value="" disabled>
                 Aller à…
               </option>
-              {lineId === 'M7' ? (
-                <>
-                  <optgroup label="Tronc commun" className="bg-[#0B1117] text-slate-300">
-                    {stations
-                      .map((st, idx) => ({ st, idx }))
-                      .filter(({ st }) => !st.m7Branch || st.m7Branch === 'TRUNK')
-                      .map(({ st, idx }) => (
-                        <option key={st.id} value={idx} className="bg-[#0B1117] text-white">
-                          {String(idx + 1).padStart(2, '0')} · {st.name}
-                        </option>
-                      ))}
-                  </optgroup>
-                  <optgroup
-                    label={`Branche ${m7Branch === 'IVRY' ? 'Ivry' : 'Villejuif'} (active)`}
-                    className="bg-[#0B1117] text-[#FBCFE8]"
-                  >
-                    {stations
-                      .map((st, idx) => ({ st, idx }))
-                      .filter(({ st }) => st.m7Branch === 'VILLEJUIF' || st.m7Branch === 'IVRY')
-                      .map(({ st, idx }) => (
-                        <option key={st.id} value={idx} className="bg-[#0B1117] text-white">
-                          {String(idx + 1).padStart(2, '0')} · {st.name}
-                        </option>
-                      ))}
-                  </optgroup>
-                  {m7SecondaryBranchStations && m7SecondaryBranchStations.length > 0 && (
-                    <optgroup
-                      label={`Branche ${m7SecondaryBranchStations[0].branch === 'IVRY' ? 'Ivry' : 'Villejuif'}`}
-                      className="bg-[#0B1117] text-teal-300"
-                    >
-                      {m7SecondaryBranchStations.map((sec) => (
-                        <option
-                          key={sec.id}
-                          value={`M7SEC:${sec.branch}:${sec.id}`}
-                          className="bg-[#0B1117] text-white"
-                        >
-                          {sec.branch === 'IVRY' ? 'IVR' : 'VJF'} · {sec.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </>
-              ) : (
-                stations.map((st, idx) => (
-                  <option key={st.id} value={idx} className="bg-[#0B1117]">
-                    {String(idx + 1).padStart(2, '0')} · {st.name}
-                  </option>
-                ))
-              )}
+              {stations.map((st, idx) => (
+                <option key={st.id} value={idx} className="bg-[#0B1117]">
+                  {String(idx + 1).padStart(2, '0')} · {st.name}
+                </option>
+              ))}
             </select>
 
             <button

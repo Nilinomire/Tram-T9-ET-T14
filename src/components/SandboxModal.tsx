@@ -34,7 +34,6 @@ import {
 import { formatServiceClock } from '../sim/t9LineData';
 import {
   BackgroundIncidentKind,
-  M7Branch,
   SandboxSettings,
   SimulationSnapshot,
   WeatherMode,
@@ -49,7 +48,6 @@ interface SandboxModalProps {
   onUpdateSandbox: (partial: Partial<SandboxSettings>) => void;
   onTeleportTram: (stationIdx: number) => void;
   onTeleportWalk: (stationIdx: number) => void;
-  onTeleportM7BranchStation?: (branch: M7Branch, stationId: string) => void;
   onSwitchCab: (cab: 'A' | 'B') => void;
   onSpawnAiTram: (kind: 'BEHIND' | 'OPPOSITE') => void;
   onSpawnIncident: (kind: BackgroundIncidentKind) => void;
@@ -90,14 +88,13 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
   onUpdateSandbox,
   onTeleportTram,
   onTeleportWalk,
-  onTeleportM7BranchStation,
   onSwitchCab,
   onSpawnAiTram,
   onSpawnIncident,
   onClearAllIncidents,
 }) => {
-  const [selectedStationKey, setSelectedStationKey] = useState(() =>
-    String(Math.max(0, Math.min(snapshot.stations.length - 1, snapshot.nextStationIndex)))
+  const [selectedStationIdx, setSelectedStationIdx] = useState(() =>
+    Math.max(0, Math.min(snapshot.stations.length - 1, snapshot.nextStationIndex))
   );
   const [targetFps, setTargetFps] = useState<TargetFpsOption>(() => getSavedTargetFps());
   const [hapticEnabled, setHapticState] = useState<boolean>(() => isHapticEnabled());
@@ -502,72 +499,25 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
 
             <div className="flex flex-col gap-2 sm:flex-row">
               <select
-                value={selectedStationKey}
-                onChange={(e) => setSelectedStationKey(e.target.value)}
+                value={selectedStationIdx}
+                onChange={(e) => setSelectedStationIdx(Number(e.target.value))}
                 aria-label="Station cible pour téléportation"
                 className="min-h-[40px] flex-1 rounded-lg border border-slate-700 bg-[#111923] px-3 text-xs font-medium text-white outline-none focus:border-sky-400"
               >
-                {snapshot.lineId === 'M7' ? (
-                  <>
-                    <optgroup label="Tronc commun" className="bg-[#0B1117]">
-                      {snapshot.stations
-                        .map((st, idx) => ({ st, idx }))
-                        .filter(({ st }) => !st.m7Branch || st.m7Branch === 'TRUNK')
-                        .map(({ st, idx }) => (
-                          <option key={st.id} value={String(idx)} className="bg-[#0B1117]">
-                            {String(idx + 1).padStart(2, '0')} · {st.name} ({st.city})
-                          </option>
-                        ))}
-                    </optgroup>
-                    <optgroup
-                      label={`Branche ${snapshot.m7Branch === 'IVRY' ? 'Ivry' : 'Villejuif'} (active)`}
-                      className="bg-[#0B1117]"
-                    >
-                      {snapshot.stations
-                        .map((st, idx) => ({ st, idx }))
-                        .filter(({ st }) => st.m7Branch === 'VILLEJUIF' || st.m7Branch === 'IVRY')
-                        .map(({ st, idx }) => (
-                          <option key={st.id} value={String(idx)} className="bg-[#0B1117]">
-                            {String(idx + 1).padStart(2, '0')} · {st.name} ({st.city})
-                          </option>
-                        ))}
-                    </optgroup>
-                    {snapshot.m7SecondaryBranchStations && snapshot.m7SecondaryBranchStations.length > 0 && (
-                      <optgroup
-                        label={`Branche ${snapshot.m7SecondaryBranchStations[0].branch === 'IVRY' ? 'Ivry' : 'Villejuif'}`}
-                        className="bg-[#0B1117]"
-                      >
-                        {snapshot.m7SecondaryBranchStations.map((sec) => (
-                          <option
-                            key={sec.id}
-                            value={`M7SEC:${sec.branch}:${sec.id}`}
-                            className="bg-[#0B1117]"
-                          >
-                            {sec.branch === 'IVRY' ? 'IVR' : 'VJF'} · {sec.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </>
-                ) : (
-                  snapshot.stations.map((st, idx) => (
-                    <option key={st.id} value={String(idx)} className="bg-[#0B1117]">
-                      {String(idx + 1).padStart(2, '0')} · {st.name} ({st.city})
-                    </option>
-                  ))
-                )}
+                {snapshot.stations.map((st, idx) => (
+                  <option key={st.id} value={idx} className="bg-[#0B1117]">
+                    {String(idx + 1).padStart(2, '0')} · {st.name} ({st.city})
+                  </option>
+                ))}
               </select>
 
               <button
                 type="button"
-                disabled={selectedStationKey.startsWith('M7SEC:')}
                 onClick={() => {
-                  if (!selectedStationKey.startsWith('M7SEC:')) {
-                    onTeleportTram(Number(selectedStationKey));
-                    onClose();
-                  }
+                  onTeleportTram(selectedStationIdx);
+                  onClose();
                 }}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#0066CC] px-3.5 text-xs font-bold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#0066CC] px-3.5 text-xs font-bold text-white transition hover:bg-blue-500 whitespace-nowrap shrink-0"
               >
                 <TrainFront className="h-3.5 w-3.5" />
                 <span>Téléporter ma rame ici</span>
@@ -576,12 +526,7 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (selectedStationKey.startsWith('M7SEC:')) {
-                    const [, branchStr, stationId] = selectedStationKey.split(':');
-                    onTeleportM7BranchStation?.(branchStr as M7Branch, stationId);
-                  } else {
-                    onTeleportWalk(Number(selectedStationKey));
-                  }
+                  onTeleportWalk(selectedStationIdx);
                   onClose();
                 }}
                 className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-sky-400/50 bg-sky-500/15 px-3.5 text-xs font-bold text-sky-100 transition hover:bg-sky-500/25 whitespace-nowrap shrink-0"

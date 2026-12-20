@@ -52,16 +52,11 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   blockedDoorSide = null,
   isDualis,
 }) => {
-  // Citadis Dualis (4 doors), Citadis 405 (6 doors), or Metro MF 77 (5 cars x 3 doors = 15 doors)
-  const isM7 = doorLeftOpenings.length === 15;
+  // Citadis Dualis (4 modules / 4 pairs of doors) or Citadis 405 (7 modules / 6 pairs of doors)
   const is4Doors = doorLeftOpenings.length === 4;
   const useDualisStyle = isDualis ?? is4Doors;
-  const doorXs = isM7
-    ? Array.from({ length: 15 }, (_, idx) => 28 + idx * 13.4)
-    : is4Doors
-      ? [52, 98, 144, 190]
-      : [48, 74, 102, 130, 158, 184];
-  const doorCount = isM7 ? 15 : is4Doors ? 4 : 6;
+  const doorXs = is4Doors ? [52, 98, 144, 190] : [48, 74, 102, 130, 158, 184];
+  const doorCount = is4Doors ? 4 : 6;
   const hasBlocked = blockedDoorIndex !== null && blockedDoorSide !== null;
   const blockedDoorLabel = hasBlocked
     ? `${blockedDoorSide === 'LEFT' ? 'G' : 'D'}${doorCount - blockedDoorIndex!}`
@@ -155,20 +150,16 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
       leafStroke = '#FDE68A';
     }
 
-    const doorNum = doorCount - idx; // Front door = 1, rear door = 4 / 6 / 15
-    const leafW = isM7 ? 3.2 : 5.2;
-    const leafHalf = isM7 ? 3.4 : 5.5;
-    const leafGap = isM7 ? 0.2 : 0.3;
-    const showLabel = !isM7 || doorNum === 1 || doorNum === 15 || doorNum % 3 === 1;
+    const doorNum = doorCount - idx; // Front door = 1, rear door = 4 (Dualis) or 6 (Citadis 405)
 
     return (
       <g key={`${isLeftSide ? 'L' : 'R'}-${idx}`}>
         {/* Open doorway void highlight when partially/fully open */}
         {effectiveProgress > 0.05 && (
           <rect
-            x={cx - leafHalf}
+            x={cx - 5.5}
             y={wallY - 2}
-            width={leafHalf * 2}
+            width={11}
             height={4}
             rx={1}
             fill={status === 'BLOCKED' ? '#F97316' : status === 'OPEN' ? '#22C55E' : '#EAB308'}
@@ -178,24 +169,24 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
 
         {/* Left & Right sliding door leaves */}
         <rect
-          x={cx - leafHalf - gapHalf * (isM7 ? 0.55 : 1)}
+          x={cx - 5.5 - gapHalf}
           y={wallY - 2 + outDir * slideOut}
-          width={leafW}
+          width={5.2}
           height={4}
-          rx={isM7 ? 0.7 : 1}
+          rx={1}
           fill={leafFill}
           stroke={leafStroke}
-          strokeWidth={isM7 ? 0.7 : 0.9}
+          strokeWidth={0.9}
         />
         <rect
-          x={cx + leafGap + gapHalf * (isM7 ? 0.55 : 1)}
+          x={cx + 0.3 + gapHalf}
           y={wallY - 2 + outDir * slideOut}
-          width={leafW}
+          width={5.2}
           height={4}
-          rx={isM7 ? 0.7 : 1}
+          rx={1}
           fill={leafFill}
           stroke={leafStroke}
-          strokeWidth={isM7 ? 0.7 : 0.9}
+          strokeWidth={0.9}
         />
 
         {/* Passenger button press request indicator (manual mode / reopen) */}
@@ -203,7 +194,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           <circle
             cx={cx}
             cy={isLeftSide ? wallY - 6 : wallY + 6}
-            r={isM7 ? 1.8 : 2.2}
+            r={2.2}
             fill="#38BDF8"
             stroke="#E0F2FE"
             strokeWidth={0.7}
@@ -213,7 +204,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
         {/* Isolated door cross marker */}
         {status === 'ISOLATED' && (
           <path
-            d={`M ${cx - leafW} ${wallY - 2} L ${cx + leafW} ${wallY + 2} M ${cx - leafW} ${wallY + 2} L ${cx + leafW} ${wallY - 2}`}
+            d={`M ${cx - 4.5} ${wallY - 2} L ${cx + 4.5} ${wallY + 2} M ${cx - 4.5} ${wallY + 2} L ${cx + 4.5} ${wallY - 2}`}
             stroke="#F8FAFC"
             strokeWidth={1.1}
             strokeLinecap="round"
@@ -226,34 +217,32 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
             d={
               status === 'OPENING'
                 ? isLeftSide
-                  ? `M ${cx - 2.6} ${wallY - 9} L ${cx} ${wallY - 12.5} L ${cx + 2.6} ${wallY - 9}`
-                  : `M ${cx - 2.6} ${wallY + 9} L ${cx} ${wallY + 12.5} L ${cx + 2.6} ${wallY + 9}`
+                  ? `M ${cx - 3} ${wallY - 9} L ${cx} ${wallY - 13} L ${cx + 3} ${wallY - 9}`
+                  : `M ${cx - 3} ${wallY + 9} L ${cx} ${wallY + 13} L ${cx + 3} ${wallY + 9}`
                 : isLeftSide
-                  ? `M ${cx - 2.6} ${wallY - 12.5} L ${cx} ${wallY - 9} L ${cx + 2.6} ${wallY - 12.5}`
-                  : `M ${cx - 2.6} ${wallY + 12.5} L ${cx} ${wallY + 9} L ${cx + 2.6} ${wallY + 12.5}`
+                  ? `M ${cx - 3} ${wallY - 13} L ${cx} ${wallY - 9} L ${cx + 3} ${wallY - 13}`
+                  : `M ${cx - 3} ${wallY + 13} L ${cx} ${wallY + 9} L ${cx + 3} ${wallY + 13}`
             }
             fill="none"
             stroke="#FDE047"
-            strokeWidth={1.4}
+            strokeWidth={1.6}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         )}
 
         {/* Door index micro label */}
-        {showLabel && (
-          <text
-            x={cx}
-            y={isLeftSide ? 31.5 : 48.5}
-            fill={status === 'ISOLATED' ? '#64748B' : isRequested ? '#38BDF8' : '#94A3B8'}
-            fontSize={isM7 ? '5.6' : '6.5'}
-            fontWeight="600"
-            fontFamily="JetBrains Mono, monospace"
-            textAnchor="middle"
-          >
-            {isLeftSide ? `G${doorNum}` : `D${doorNum}`}
-          </text>
-        )}
+        <text
+          x={cx}
+          y={isLeftSide ? 32 : 48}
+          fill={status === 'ISOLATED' ? '#64748B' : isRequested ? '#38BDF8' : '#94A3B8'}
+          fontSize="6.5"
+          fontWeight="600"
+          fontFamily="JetBrains Mono, monospace"
+          textAnchor="middle"
+        >
+          {isLeftSide ? `G${doorNum}` : `D${doorNum}`}
+        </text>
       </g>
     );
   };
@@ -368,24 +357,8 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
             />
           )}
 
-          {/* Articulated Modules Outline: MF 77 (5 caisses), Citadis Dualis (4 caisses) or Citadis 405 (7 caisses) */}
-          {isM7 ? (
-            <>
-              {[18, 60, 102, 144, 186].map((mx, i) => (
-                <rect
-                  key={i}
-                  x={mx}
-                  y={22}
-                  width={39}
-                  height={32}
-                  rx={i === 0 || i === 4 ? 5 : 2}
-                  fill={i === 4 ? '#16282A' : '#1A2838'}
-                  stroke={i === 4 ? '#F3A4BA' : '#009E73'}
-                  strokeWidth={i === 4 ? '1.5' : '1.1'}
-                />
-              ))}
-            </>
-          ) : is4Doors ? (
+          {/* Articulated Modules Outline: Citadis Dualis (4 caisses) or Citadis 405 (7 caisses) */}
+          {is4Doors ? (
             <>
               {/* Rear Cab */}
               <path
@@ -452,7 +425,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           <text
             x="240"
             y="40"
-            fill={isM7 ? '#F3A4BA' : useDualisStyle ? '#2DD4BF' : '#38BDF8'}
+            fill={useDualisStyle ? '#2DD4BF' : '#38BDF8'}
             fontSize="8"
             fontWeight="700"
             fontFamily="JetBrains Mono, monospace"

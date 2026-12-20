@@ -96,7 +96,8 @@ export function drawT14InfogareBoard(
   lineDisruptionMessage: string | null,
   timeMs: number,
   interruptedZone = false,
-  endOfService = false
+  endOfService = false,
+  endOfServiceMessage: string | null = null
 ) {
   ctx.save();
   const radius = Math.min(6, h * 0.1);
@@ -166,14 +167,14 @@ export function drawT14InfogareBoard(
     ctx.font = `600 ${subPx}px "Outfit", sans-serif`;
     ctx.fillText('Desserte suspendue sur ce tronçon', bx + w * 0.5, tableY + tableH * 0.72, w - 24);
   } else if (endOfService) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.fillRect(bx + 6, tableY + 4, w - 12, Math.max(16, tableH - 8));
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(bx + 6, tableY + 4, w - 12, Math.max(16, tableH - 8));
 
     const titlePx = Math.max(11, Math.min(26, Math.round(tableH * 0.34)));
-    ctx.fillStyle = '#FDE047';
+    ctx.fillStyle = '#FBBF24';
     ctx.font = `800 ${titlePx}px "Outfit", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -182,7 +183,7 @@ export function drawT14InfogareBoard(
     const subPx = Math.max(8, Math.min(14, Math.round(tableH * 0.18)));
     ctx.fillStyle = '#E2E8F0';
     ctx.font = `600 ${subPx}px "Outfit", sans-serif`;
-    ctx.fillText('Dernier train passé · Reprise du service à 05h00', bx + w * 0.5, tableY + tableH * 0.72, w - 24);
+    ctx.fillText('Dernier train passé · Reprise demain matin', bx + w * 0.5, tableY + tableH * 0.71, w - 24);
   } else {
     const rowCount = Math.min(4, Math.max(2, arrivals.length));
     const rowH = tableH / rowCount;
@@ -197,13 +198,13 @@ export function drawT14InfogareBoard(
       ctx.fillRect(bx + 2, ry, w - 4, rowH - 1);
 
       const dest = arr?.destinationLabel || fallbackDest;
-      const missionCode = 'T14';
+      const missionCode = arr?.isLastTram ? 'DER.' : 'T14';
       const voieLabel = 'V.1';
 
       const fontPx = Math.max(7, Math.min(18, Math.round(rowH * (rowCount >= 4 ? 0.56 : 0.48))));
       ctx.font = `800 ${fontPx}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'left';
-      ctx.fillStyle = T14_COLORS.lineAccent;
+      ctx.fillStyle = arr?.isLastTram ? '#FBBF24' : T14_COLORS.lineAccent;
       ctx.fillText(missionCode, bx + 6, ry + rowH * 0.54);
 
       // Voie
@@ -215,13 +216,12 @@ export function drawT14InfogareBoard(
       ctx.fillStyle = '#FFFFFF';
       ctx.font = `700 ${fontPx}px "Outfit", sans-serif`;
       const cleanDest = dest.replace(/^Vers\s+/i, '');
-      ctx.fillText(cleanDest, bx + w * 0.28, ry + rowH * (arr?.isLastTram ? 0.44 : 0.54), w * 0.46);
-
-      if (arr?.isLastTram) {
-        ctx.fillStyle = '#F59E0B';
-        ctx.font = `800 ${Math.max(6, Math.round(fontPx * 0.68))}px "JetBrains Mono", monospace`;
-        ctx.fillText('★ DERNIER TRAIN', bx + w * 0.28, ry + rowH * 0.82);
-      }
+      ctx.fillText(
+        arr?.isLastTram ? `${cleanDest} (Dernier)` : cleanDest,
+        bx + w * 0.28,
+        ry + rowH * 0.54,
+        w * 0.46
+      );
 
       // Temps d'attente / Statut
       ctx.textAlign = 'right';
@@ -258,7 +258,7 @@ export function drawT14InfogareBoard(
     }
   }
 
-  // 4. Bandeau inférieur de défilement / Info trafic
+  // 4. Bandeau inférieur de défilement / Info trafic / Fin de service
   const footerY = by + h - h * 0.2;
   const footerH = h * 0.18;
   ctx.fillStyle = '#061325';
@@ -269,6 +269,16 @@ export function drawT14InfogareBoard(
   if (lineDisruptionMessage) {
     ctx.fillStyle = '#FBBF24';
     ctx.fillText(`⚠ T14 : ${lineDisruptionMessage}`, bx + 6, footerY + footerH * 0.62, w - 12);
+  } else if (endOfService || endOfServiceMessage) {
+    ctx.fillStyle = '#FBBF24';
+    ctx.fillText(
+      endOfService
+        ? 'FIN DE SERVICE · DERNIER TRAIN PASSÉ SUR LA LIGNE T14'
+        : 'DERNIER TRAIN EN CIRCULATION · FIN DE SERVICE T14',
+      bx + 6,
+      footerY + footerH * 0.62,
+      w - 12
+    );
   } else {
     ctx.fillStyle = '#94A3B8';
     ctx.fillText('Desserte : Esbly • Montry-Condé • Couilly • Villiers • Crécy', bx + 6, footerY + footerH * 0.62, w - 12);
@@ -485,7 +495,7 @@ export function drawT14ScenerySlice(
   const shade = (r: number, g: number, b: number) =>
     `rgb(${Math.round(r * dayFactor)}, ${Math.round(g * dayFactor)}, ${Math.round(b * dayFactor)})`;
 
-  // 1. Parcelles agricoles / prairies de la Brie à l'arrière-plan (x = ±24..±46m)
+  // 1. Parcelles agricoles / prairies de la Brie & haies bocagères à l'arrière-plan (x = ±24..±46m)
   if (!isVillage && hash2 > 0.35) {
     const fieldX0 = side * 23.5;
     const fieldX1 = side * 46;
@@ -508,6 +518,22 @@ export function drawT14ScenerySlice(
       ],
       fieldCol
     );
+    if (hash > 0.45) {
+      // Haie bocagère basse en bordure de champ (géométrie légère)
+      const hx0 = side * 14.2;
+      const hx1 = side * 15.6;
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(Math.min(hx0, hx1), 0.04, sPos + 19),
+          cam.projectRaw(Math.max(hx0, hx1), 0.04, sPos + 19),
+          cam.projectRaw(Math.max(hx0, hx1), 1.35, sPos + 3),
+          cam.projectRaw(Math.min(hx0, hx1), 1.35, sPos + 3),
+        ],
+        shade(42, 86, 40)
+      );
+    }
   }
 
   // 2. Clôture champêtre continue (en campagne) ou muret briard (en bourg) à x = ±4.9m (hors emprise quai côté +4.9m)
@@ -1267,13 +1293,16 @@ export function drawT14CatenaryMast(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   sPos: number,
-  oppOffset: number
+  oppOffset: number,
+  curvature = 0
 ) {
-  // En voie unique, mât implanté à gauche (x = -3.2m), potence s'étendant au-dessus du rail (x = 0m)
-  const mastX = -3.2;
+  // En voie unique, mât implanté à l'extérieur ou côté gauche avec console adaptée à la courbe
+  const tightCurve = Math.abs(curvature) > 0.0018;
+  const pullOff = Math.max(-0.28, Math.min(0.28, curvature * 62));
+  const mastX = curvature < -0.0022 ? 3.2 : -3.2;
   const mastBase = cam.project(mastX, 0.05, sPos);
   const mastTop = cam.project(mastX, 6.4, sPos);
-  const wirePoint = cam.project(0, 5.8, sPos);
+  const wirePoint = cam.project(pullOff * 0.5, 5.8, sPos);
 
   if (!mastBase || !mastTop || !wirePoint) return;
 
@@ -1307,13 +1336,20 @@ export function drawT14CatenaryMast(
     '#64748B'
   );
 
-  // 2. Bras de rappel et console caténaire vers le fil de contact
+  // 2. Bras de rappel et console caténaire vers le fil de contact (hauban renforcé en courbe)
   ctx.strokeStyle = '#64748B';
   ctx.lineWidth = Math.max(1.0, mastScale * 0.1);
   ctx.beginPath();
   ctx.moveTo(mastTop.x, mastTop.y);
   ctx.lineTo(wirePoint.x, wirePoint.y);
   ctx.lineTo(wirePoint.x + (oppOffset !== 0 ? oppOffset * wirePoint.scale * 0.3 : 0), wirePoint.y);
+  if (tightCurve) {
+    const lowerAnchor = cam.project(mastX, 5.15, sPos);
+    if (lowerAnchor) {
+      ctx.moveTo(lowerAnchor.x, lowerAnchor.y);
+      ctx.lineTo(wirePoint.x, wirePoint.y);
+    }
+  }
   ctx.stroke();
 
   // 3. Isolateur électrique en céramique marron

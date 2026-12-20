@@ -13,26 +13,6 @@ import {
   getOppositeTrackCenterOffsetForLine,
 } from './lineRegistry';
 import {
-  M7_BIFURCATION_WORLD_S,
-  M7_CHOISY_DEPOT_WORLD_S,
-  M7_PHYSICS,
-  getM7BranchDestinationName,
-  getM7OtherBranchDefs,
-} from './m7LineData';
-import { computeBrakingAssist } from './brakingAssist';
-import {
-  MF77_DOOR_CENTERS_M,
-  MF77_DOOR_COUNT,
-  createInitialM7SecondaryTrains,
-  formatApproachAnnouncement,
-  getM7GroundElevationAt,
-  isPointOnM7Platform,
-  resolveM7WalkCollision,
-  resolveMf77InteriorWalkCollision,
-  shouldPlayStationArrivalAnnouncement,
-  stepM7SecondaryBranchTrain,
-} from './m7Simulation';
-import {
   PROVISIONAL_CROSSOVER_STATION_IDS,
   ROUNDABOUT_CENTER_X,
   ROUNDABOUT_JOIN_ALPHA,
@@ -72,15 +52,6 @@ import {
   InteractActionInfo,
   IntersectionState,
   LineId,
-  EpeEventType,
-  EpeLogEntry,
-  EpeSummary,
-  M7BifurcationState,
-  M7Branch,
-  M7BranchMode,
-  M7DepotId,
-  M7SecondaryBranchTrain,
-  Mf77AudioVariant,
   OppositeTram,
   OrlyDepotSignal,
   ParallelVehicle,
@@ -180,164 +151,17 @@ export class TramSimulationEngine {
   }
 
   public getDoorCount(): number {
-    if (this.lineId === 'M7') return MF77_DOOR_COUNT;
     return this.lineId === 'T14' ? 4 : 6;
   }
 
   public getDoorCentersFromCabB(): number[] {
-    if (this.lineId === 'M7') return MF77_DOOR_CENTERS_M;
     return this.lineId === 'T14'
       ? [5.4, 15.8, 26.2, 36.6]
       : [8.5, 14.5, 20.0, 25.0, 30.5, 36.5];
   }
 
   public getMaxPassengers(): number {
-    if (this.lineId === 'M7') return 574;
     return this.lineId === 'T14' ? 240 : 300;
-  }
-
-  // État dédié Ligne 7 (MF 77, bifurcation Maison Blanche, ateliers & EPE)
-  public m7Branch: M7Branch = 'VILLEJUIF';
-  public m7BranchMode: M7BranchMode = 'AUTO';
-  public m7ActiveDepot: M7DepotId | null = null;
-  public m7InterruptedBranch: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY' = 'NONE';
-  public m7PaEnabled = false;
-  public m7AirPressureBar = M7_PHYSICS.nominalAirBar;
-  public m7CompressorActive = false;
-  public m7VentilationLevel = 0.58;
-  public m7AudioVariant: Mf77AudioVariant = 'CLASSIC_300HZ';
-  public m7Bifurcation: M7BifurcationState | null = null;
-  public m7DepotStatusLabel: string | null = null;
-  public m7SecondaryBranch: M7Branch = 'IVRY';
-  public m7SecondaryBranchStations: {
-    id: string;
-    name: string;
-    distanceM: number;
-    branch: M7Branch;
-  }[] = [];
-  public m7SecondaryBranchTrains: M7SecondaryBranchTrain[] = [];
-  public epeLog: EpeLogEntry[] = [];
-  private epeNextId = 1;
-  private epeRegenSec = 0;
-  private epePneuSec = 0;
-  private epePaDistM = 0;
-  private epeTotalDistM = 0;
-  private epeMinAirBar = 7.5;
-  private epeMaxAirBar = 7.5;
-  private epeBifurcPassages = 0;
-  private epeDepotMoves = 0;
-  private epeCompressorCycles = 0;
-  private m7BifurcCounted = false;
-  private m7LastBrakeMode: TramState['brakeMode'] = 'NONE';
-  private m7RotationCount = 0;
-  public brakeAssistAutoEnabled = false;
-
-  public setBrakeAssistAutoEnabled(enabled: boolean) {
-    this.brakeAssistAutoEnabled = enabled;
-    this.pushToast(
-      enabled
-        ? 'Assistance au freinage automatique activée (approche station).'
-        : 'Assistance au freinage revenue en mode guide seul.',
-      'INFO'
-    );
-  }
-
-  public setM7BranchMode(mode: M7BranchMode) {
-    this.m7BranchMode = mode;
-    if (mode !== 'AUTO') {
-      this.m7Branch = mode;
-      if (this.m7Bifurcation) {
-        this.m7Bifurcation.activeBranchSouth = mode;
-        this.m7Bifurcation.autoAlternate = false;
-      }
-      this.logEpeEvent('BIFURCATION', `Branche sud forcée : ${getM7BranchDestinationName(mode)}`);
-    } else if (this.m7Bifurcation) {
-      this.m7Bifurcation.autoAlternate = true;
-      this.logEpeEvent('BIFURCATION', 'Alternance automatique PCC réactivée à Maison Blanche');
-    }
-  }
-
-  public setM7PaEnabled(enabled: boolean) {
-    if (this.lineId !== 'M7') return;
-    if (this.m7PaEnabled === enabled) return;
-    this.m7PaEnabled = enabled;
-    this.tram.paEnabled = enabled;
-    this.logEpeEvent(
-      enabled ? 'PA_ON' : 'PA_OFF',
-      enabled
-        ? 'Pilotage automatique (PA) activé'
-        : 'Conduite manuelle (CM) reprise par le conducteur'
-    );
-  }
-
-  public setM7InterruptedBranch(target: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY') {
-    this.m7InterruptedBranch = target;
-    const msg =
-      target === 'NONE'
-        ? 'Reprise normale sur toute la ligne 7'
-        : target === 'TRUNK'
-          ? 'Interruption localisée sur le tronc commun'
-          : target === 'VILLEJUIF'
-            ? 'Interruption localisée branche Villejuif'
-            : 'Interruption localisée branche Ivry';
-    this.logEpeEvent('INCIDENT', msg);
-    this.pccMessage = {
-      id: Date.now(),
-      text: `PCC M7 : ${msg}`,
-      expiresAt: performance.now() + 6500,
-    };
-  }
-
-  public sendM7ToDepot(depot: M7DepotId) {
-    if (this.lineId !== 'M7') return;
-    this.m7ActiveDepot = depot;
-    this.tram.m7DepotTarget = depot;
-    this.m7DepotStatusLabel =
-      depot === 'CHOISY'
-        ? 'Garage demandé → Ateliers de Choisy'
-        : 'Garage demandé → Centre de dépannage La Courneuve';
-    this.epeDepotMoves += 1;
-    this.logEpeEvent('ATELIER_ENTREE', this.m7DepotStatusLabel);
-    this.pccMessage = {
-      id: Date.now(),
-      text: `PCC M7 : Itinéraire garage tracé vers ${depot === 'CHOISY' ? 'les Ateliers de Choisy' : 'La Courneuve'}.`,
-      expiresAt: performance.now() + 7000,
-    };
-  }
-
-  public logEpeEvent(type: EpeEventType, detail: string) {
-    const entry: EpeLogEntry = {
-      id: this.epeNextId++,
-      simTimeSec: this.telemetry?.simTimeSec ?? 0,
-      clockLabel: `${String(Math.floor(this.getCurrentHourDecimal()) % 24).padStart(2, '0')}:${String(Math.floor((this.getCurrentHourDecimal() % 1) * 60)).padStart(2, '0')}`,
-      type,
-      speedKmh: Math.round((this.tram?.speedKmh ?? 0) * 10) / 10,
-      airPressureBar: Math.round(this.m7AirPressureBar * 100) / 100,
-      paEnabled: this.m7PaEnabled,
-      branch: this.m7Branch,
-      detail,
-    };
-    this.epeLog.push(entry);
-    if (this.epeLog.length > 160) {
-      this.epeLog.splice(0, this.epeLog.length - 160);
-    }
-  }
-
-  public getEpeSummary(): EpeSummary {
-    return {
-      totalEvents: this.epeLog.length,
-      paDistancePct:
-        this.epeTotalDistM > 1
-          ? Math.round((this.epePaDistM / this.epeTotalDistM) * 100)
-          : 0,
-      regenBrakingSec: Math.round(this.epeRegenSec),
-      pneuBrakingSec: Math.round(this.epePneuSec),
-      minAirPressureBar: Math.round(this.epeMinAirBar * 100) / 100,
-      maxAirPressureBar: Math.round(this.epeMaxAirBar * 100) / 100,
-      bifurcationPassages: this.epeBifurcPassages,
-      depotMoves: this.epeDepotMoves,
-      compressorCycles: this.epeCompressorCycles,
-    };
   }
 
   public getOppTrackOffsetAt(worldS: number): number {
@@ -828,71 +652,7 @@ export class TramSimulationEngine {
     const effDirection: Direction = isMorningOrlySolo ? 'NORTHBOUND' : direction;
     const effStartStationIdx = isMorningOrlySolo ? 0 : startStationIdx;
     this.direction = effDirection;
-    if (lineId === 'M7') {
-      if (this.m7BranchMode === 'AUTO') {
-        this.m7Branch = this.m7RotationCount % 2 === 0 ? 'VILLEJUIF' : 'IVRY';
-        this.m7RotationCount += 1;
-      } else {
-        this.m7Branch = this.m7BranchMode;
-      }
-      this.m7AudioVariant = Math.random() < 0.62 ? 'CLASSIC_300HZ' : 'MICROPROCESSOR_HIGH';
-      this.m7AirPressureBar = M7_PHYSICS.nominalAirBar;
-      this.m7CompressorActive = false;
-      this.m7PaEnabled = false;
-      this.m7BifurcCounted = false;
-      this.epeLog = [];
-      this.epeNextId = 1;
-      this.epeRegenSec = 0;
-      this.epePneuSec = 0;
-      this.epePaDistM = 0;
-      this.epeTotalDistM = 0;
-      this.epeMinAirBar = 7.5;
-      this.epeMaxAirBar = 7.5;
-      this.epeBifurcPassages = 0;
-      this.epeDepotMoves = this.m7ActiveDepot ? 1 : 0;
-      this.epeCompressorCycles = 0;
-    } else {
-      audioEngine.setM7Acoustics({ enabled: false });
-    }
-    const built = buildRouteForLine(lineId, effDirection, effStartStationIdx, this.m7Branch);
-    if (lineId === 'M7') {
-      const bifS =
-        effDirection === 'SOUTHBOUND'
-          ? M7_BIFURCATION_WORLD_S
-          : built.routeLengthM - M7_BIFURCATION_WORLD_S;
-      this.m7Bifurcation = {
-        stationId: 'm7-maison-blanche',
-        bifurcationS: bifS,
-        activeBranchSouth: this.m7Branch,
-        lockedByTramId: null,
-        villejuifAspect: this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'RED',
-        ivryAspect: this.m7Branch === 'IVRY' ? 'GREEN' : 'RED',
-        trunkMergeAspect: 'GREEN',
-        lastPassedBranch: null,
-        autoAlternate: this.m7BranchMode === 'AUTO',
-      };
-      // Simulation simultanée de TOUTE la branche sud secondaire (ex. Mairie d'Ivry quand joueur -> Villejuif)
-      const secBranch: M7Branch = this.m7Branch === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
-      this.m7SecondaryBranch = secBranch;
-      const secDefs = getM7OtherBranchDefs(this.m7Branch);
-      this.m7SecondaryBranchStations = secDefs.map((d) => ({
-        id: d.id,
-        name: d.name,
-        distanceM: d.distanceM,
-        branch: secBranch,
-      }));
-      this.m7SecondaryBranchTrains = createInitialM7SecondaryTrains(
-        secBranch,
-        secDefs,
-        this.getHeadwayMinutes()
-      );
-    } else {
-      this.m7Bifurcation = null;
-      this.m7ActiveDepot = null;
-      this.m7DepotStatusLabel = null;
-      this.m7SecondaryBranchStations = [];
-      this.m7SecondaryBranchTrains = [];
-    }
+    const built = buildRouteForLine(lineId, effDirection, effStartStationIdx);
     this.stations = built.stations;
     this.stationById = new Map(this.stations.map((s) => [s.id, s]));
     this.intersections = built.intersections;
@@ -921,42 +681,7 @@ export class TramSimulationEngine {
       this.walk.s = -492;
       this.walk.x = this.tram.lateralX;
     }
-    if (lineId === 'M7') {
-      this.tram.paEnabled = this.m7PaEnabled;
-      this.tram.airPressureBar = this.m7AirPressureBar;
-      this.tram.compressorActive = false;
-      this.tram.ventilationLevel = this.m7VentilationLevel;
-      this.tram.m7AudioVariant = this.m7AudioVariant;
-      this.tram.m7Branch = this.m7Branch;
-      this.tram.m7DepotTarget = this.m7ActiveDepot;
-      this.tram.m7InTunnel = false;
-      if (this.m7ActiveDepot === 'LA_COURNEUVE') {
-        this.tram.s = -160;
-        this.tram.terminusPhase = 'FROM_DEPOT';
-        this.tram.doorState = 'CLOSED';
-        this.tram.doorsLocked = true;
-        this.m7DepotStatusLabel = 'Sortie Centre de dépannage La Courneuve';
-        this.logEpeEvent('ATELIER_SORTIE', this.m7DepotStatusLabel);
-      } else if (this.m7ActiveDepot === 'CHOISY') {
-        const startWorldS = M7_CHOISY_DEPOT_WORLD_S + 85;
-        this.tram.s =
-          effDirection === 'SOUTHBOUND'
-            ? startWorldS - 180
-            : built.routeLengthM - startWorldS;
-        this.tram.terminusPhase = 'FROM_DEPOT';
-        this.tram.doorState = 'CLOSED';
-        this.tram.doorsLocked = true;
-        this.m7DepotStatusLabel = 'Sortie Ateliers de Choisy (MF 77)';
-        this.logEpeEvent('ATELIER_SORTIE', this.m7DepotStatusLabel);
-      } else {
-        this.m7DepotStatusLabel = null;
-        this.logEpeEvent(
-          'DEPART',
-          `Prise de service MF 77 (${this.m7AudioVariant === 'CLASSIC_300HZ' ? '300 Hz' : 'microprocesseur'}) · branche ${getM7BranchDestinationName(this.m7Branch)}`
-        );
-      }
-    }
-    this.weather = this.createInitialWeather(lineId === 'M7' ? 'DRY' : weatherMode);
+    this.weather = this.createInitialWeather(weatherMode);
     this.targetWeather = this.weather.active;
     this.dynamicWeatherIdx = 0;
 
@@ -1259,18 +984,10 @@ export class TramSimulationEngine {
       initialRole?: PlayerRole;
       lineId?: LineId;
       fastClockEnabled?: boolean;
-      m7BranchMode?: M7BranchMode;
-      m7StartDepot?: M7DepotId | null;
     }
   ) {
     const chosenLine = opts?.lineId ?? this.lineId;
     this.lineId = chosenLine;
-    if (opts?.m7BranchMode) {
-      this.m7BranchMode = opts.m7BranchMode;
-    }
-    if (opts?.m7StartDepot !== undefined) {
-      this.m7ActiveDepot = opts.m7StartDepot;
-    }
     this.sandbox.enabled = opts?.sandboxEnabled ?? true;
     this.sandbox.unlimitedMode = true;
     this.sandbox.timeScale = 1;
@@ -1315,13 +1032,10 @@ export class TramSimulationEngine {
 
     if (this.playerRole === 'PASSENGER' && origin) {
       this.tram.controlMode = 'WALKING';
-      const walkS = Math.max(-45, origin.s - 22);
-      const walkX =
-        origin.platformSide === 'RIGHT' ? 2.8 : this.getOppTrackOffsetAt(origin.s) - 2.6;
       this.walk = {
-        s: walkS,
-        x: walkX,
-        y: this.getGroundElevationAt(walkS, walkX),
+        s: isMorningOrlySolo ? Math.max(-45, origin.s - 22) : Math.max(-45, origin.s - 22),
+        x: 2.8,
+        y: 2.03,
         yaw: isMorningOrlySolo ? Math.PI : -0.25,
         pitch: 0,
         insideTram: false,
@@ -1350,9 +1064,8 @@ export class TramSimulationEngine {
       this.pushToast('À quai : embarquement en cours — fermez les portes (D) pour partir.', 'INFO');
     }
 
-    const destInfo = this.getPlayerDestinationInfo();
     this.triggerAnnouncement(
-      `Départ imminent de ${origin.name}, direction ${destInfo.label}.`,
+      `Départ imminent de ${origin.name}, direction ${terminus.name}.`,
       'DEPARTURE'
     );
   }
@@ -1779,9 +1492,8 @@ export class TramSimulationEngine {
         followerS !== null
           ? Math.max(0, selfSched - getScheduledTimeAtPosition(this.stations, followerS))
           : null;
-      const tramLen = this.getTramLengthM();
       const gapFrontM =
-        leaderS !== null ? Math.max(0, leaderS - tramLen - selfS) : 99999;
+        leaderS !== null ? Math.max(0, leaderS - TRAM_LENGTH_M - selfS) : 99999;
       return { gapFrontSec, gapFrontM, gapBackSec, leaderDelaySec };
     }
 
@@ -1825,9 +1537,8 @@ export class TramSimulationEngine {
       followerS !== null
         ? Math.max(0, this.getOppScheduleElapsedAt(followerS) - selfElapsed)
         : null;
-    const tramLen = this.getTramLengthM();
     const gapFrontM =
-      leaderS !== null ? Math.max(0, selfS - (leaderS + tramLen)) : 99999;
+      leaderS !== null ? Math.max(0, selfS - (leaderS + TRAM_LENGTH_M)) : 99999;
     return { gapFrontSec, gapFrontM, gapBackSec, leaderDelaySec };
   }
 
@@ -1855,19 +1566,13 @@ export class TramSimulationEngine {
     return true;
   }
 
-  private getCrossoverStationIds(): readonly string[] {
-    return this.lineId === 'M7'
-      ? ['m7-stalingrad', 'm7-chatelet', 'm7-place-italie', 'm7-maison-blanche']
-      : PROVISIONAL_CROSSOVER_STATION_IDS;
-  }
-
   private getLocalBoundingCrossovers(centerS: number): {
     upstreamTpSt: RouteStation | null;
     downstreamTpSt: RouteStation | null;
     minZone: number;
     maxZone: number;
   } {
-    const crossoverSet = new Set<string>(this.getCrossoverStationIds());
+    const crossoverSet = new Set<string>(PROVISIONAL_CROSSOVER_STATION_IDS);
     const crossoverPoints = this.stations
       .filter((st, idx) => idx === 0 || idx === this.stations.length - 1 || crossoverSet.has(st.id))
       .sort((a, b) => a.s - b.s);
@@ -2056,27 +1761,25 @@ export class TramSimulationEngine {
     ) {
       return true;
     }
-    const tramLen = this.getTramLengthM();
     return this.aheadTrams.some(
       (a) =>
         a.id !== excludeTramId &&
         a.turnaroundPhase !== 'TO_DEPOT' &&
         Math.abs(this.getAheadTramCenterX(a, a.s)) < 1.8 &&
-        a.s >= st.s - (tramLen + 2) &&
-        a.s - tramLen <= st.s + 12
+        a.s >= st.s - 46 &&
+        a.s - TRAM_LENGTH_M <= st.s + 12
     );
   }
 
   private isTrack2StationPlatformOccupied(st: RouteStation, excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       excludeTramId !== 'PLAYER' &&
       !this.tram.onDepartureTrack &&
       this.tram.terminusPhase !== 'TO_DEPOT' &&
       cabPos.cabBX < -1.8 &&
       cabPos.cabBS <= st.s + 12 &&
-      cabPos.cabAS >= st.s - (tramLen + 4)
+      cabPos.cabAS >= st.s - 48
     ) {
       return true;
     }
@@ -2086,7 +1789,7 @@ export class TramSimulationEngine {
         o.turnaroundPhase !== 'TO_DEPOT' &&
         this.getOppositeTramCenterX(o, o.s) < -1.8 &&
         o.s <= st.s + 12 &&
-        o.s + tramLen >= st.s - (tramLen + 4)
+        o.s + TRAM_LENGTH_M >= st.s - 48
     );
   }
 
@@ -2122,12 +1825,11 @@ export class TramSimulationEngine {
         return true;
       }
     }
-    const tramLen = this.getTramLengthM();
     for (const a of this.aheadTrams) {
-      if (a.damaged && a.s >= sCenter - spanM && a.s - tramLen <= sCenter + spanM) return true;
+      if (a.damaged && a.s >= sCenter - spanM && a.s - TRAM_LENGTH_M <= sCenter + spanM) return true;
     }
     for (const o of this.oppositeTrams) {
-      if (o.damaged && o.s + tramLen >= sCenter - spanM && o.s <= sCenter + spanM) return true;
+      if (o.damaged && o.s + TRAM_LENGTH_M >= sCenter - spanM && o.s <= sCenter + spanM) return true;
     }
     return false;
   }
@@ -2201,11 +1903,10 @@ export class TramSimulationEngine {
       }
       return null;
     }
-    const tramLen = this.getTramLengthM();
     for (let i = this.stations.length - 1; i >= 0; i--) {
       const st = this.stations[i];
       if (limitTermS !== undefined && st.s < limitTermS - 2) continue;
-      if (st.s - tramLen <= fromS + 2.5) return st;
+      if (st.s - 45 <= fromS + 2.5) return st;
     }
     return null;
   }
@@ -4642,7 +4343,9 @@ export class TramSimulationEngine {
       this.walk.seatKind = null;
       this.walk.y = this.walk.insideTram
         ? 2.04
-        : this.getGroundElevationAt(this.walk.s, this.walk.x);
+        : this.isPointOnConcretePlatform(this.walk.s, this.walk.x)
+          ? 2.03
+          : 1.79;
       this.pushToast('Vous êtes de nouveau debout.', 'INFO');
       return;
     }
@@ -4653,21 +4356,14 @@ export class TramSimulationEngine {
       this.walk.y = 1.46;
       this.walk.moveForward = 0;
       this.walk.moveStrafe = 0;
-      this.pushToast(
-        this.lineId === 'M7'
-          ? 'Installé sur un coin salon du MF 77.'
-          : this.lineId === 'T14'
-            ? 'Installé sur un siège du Citadis Dualis.'
-            : 'Installé sur un siège passager du Citadis 405.',
-        'INFO'
-      );
+      this.pushToast('Installé sur un siège passager du Citadis 405.', 'INFO');
       return;
     }
 
     if (this.isPointOnConcretePlatform(this.walk.s, this.walk.x)) {
       this.walk.seated = true;
       this.walk.seatKind = 'BENCH';
-      this.walk.y = this.lineId === 'M7' ? 2.18 : 1.44;
+      this.walk.y = 1.44;
       this.walk.moveForward = 0;
       this.walk.moveStrafe = 0;
       this.pushToast(
@@ -5038,26 +4734,24 @@ export class TramSimulationEngine {
 
       audioEngine.playSeatSwivel();
       this.pushToast(
-        `Vous pilotez désormais la rame #${ahead.id.replace('ahead-', '')} (Cab. A · Dir. ${this.getPlayerDestinationInfo().label}).`,
+        `Vous pilotez désormais la rame #${ahead.id.replace('ahead-', '')} (Cab. A · Dir. ${this.getPlayerDestinationInfo().station.name}).`,
         'INFO'
       );
     } else if (oppIdx >= 0) {
       const opp = this.oppositeTrams[oppIdx];
       this.oppositeTrams.splice(oppIdx, 1);
-      const oppBaseX = this.getOppTrackOffsetAt(opp.s);
-      const tramLen = this.getTramLengthM();
       this.tram.activeCab = 'B';
       this.tram.s = opp.s;
       this.prevTramS = opp.s;
       this.tram.speedMs = opp.speedMs;
       this.tram.speedKmh = opp.speedMs * 3.6;
       this.tram.passengerCount = opp.passengerCount ?? 85;
-      this.tram.maxPassengers = opp.maxPassengers ?? this.getMaxPassengers();
+      this.tram.maxPassengers = opp.maxPassengers ?? 300;
       this.tram.damaged = Boolean(opp.damaged);
       this.tram.damagedWorldEnd = opp.damagedWorldEnd;
-      this.tram.lateralX = opp.lateralX ?? oppBaseX;
-      this.tram.tailLateralX = opp.tailLateralX ?? oppBaseX;
-      this.tram.onDepartureTrack = Boolean(opp.useDiagonalTurnout && opp.s <= tramLen);
+      this.tram.lateralX = opp.lateralX ?? -3.6;
+      this.tram.tailLateralX = opp.tailLateralX ?? -3.6;
+      this.tram.onDepartureTrack = Boolean(opp.useDiagonalTurnout && opp.s <= 45);
       this.tram.tiroirBranch = opp.turnaroundPhase === 'FROM_DEPOT' ? 1 : (opp.tiroirBranch ?? 1);
       this.tram.returnDepartureSimSec = opp.returnDepartureSimSec ?? null;
       const lineTermS = this.getLineTerminusS();
@@ -5083,7 +4777,7 @@ export class TramSimulationEngine {
 
       let bestIdx = 0;
       for (let i = this.stations.length - 1; i >= 0; i--) {
-        if (this.stations[i].s - tramLen <= this.tram.s + 15) {
+        if (this.stations[i].s - 45 <= this.tram.s + 15) {
           bestIdx = i;
           break;
         }
@@ -5108,7 +4802,7 @@ export class TramSimulationEngine {
 
       audioEngine.playSeatSwivel();
       this.pushToast(
-        `Vous pilotez désormais la rame #${opp.id.replace('opp-', '')} (Cab. B · Dir. ${this.getPlayerDestinationInfo().label}).`,
+        `Vous pilotez désormais la rame #${opp.id.replace('opp-', '')} (Cab. B · Dir. ${this.getPlayerDestinationInfo().station.name}).`,
         'INFO'
       );
     }
@@ -5417,9 +5111,8 @@ export class TramSimulationEngine {
             this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM' ||
             this.tram.terminusPhase === 'NONE'
           ) {
-            const oppOff = this.isSingleTrack ? 0 : this.getOppTrackOffsetAt(this.tram.s);
-            this.tram.lateralX = oppOff;
-            this.tram.tailLateralX = oppOff;
+            this.tram.lateralX = this.isSingleTrack ? 0 : -3.6;
+            this.tram.tailLateralX = this.isSingleTrack ? 0 : -3.6;
             this.tram.onDepartureTrack = false;
             if (turningAtCabATp && personalTpSt) {
               this.tram.s = personalTpSt.s - tramLen;
@@ -5596,11 +5289,11 @@ export class TramSimulationEngine {
     this.applyCabSwitchGeometryAndSchedule(targetCab, false);
     this.syncAudioStateNow(true);
     audioEngine.playSeatSwivel();
-    const activeDestName = this.getPlayerDestinationInfo().label;
+    const activeDestName = this.getPlayerDestinationInfo().station.name;
     this.pushToast(
       this.tram.powered
         ? `Aux commandes en cabine ${targetCab} · SAEIV actualisé (Dir. ${activeDestName}).`
-        : `Installé en cabine ${targetCab} · SAEIV actualisé (Dir. ${activeDestName}). Mettez la rame en marche.`,
+        : `Installé en cabine ${targetCab} · SAEIV actualisé (Dir. ${activeDestName}). Mettez le tram en marche.`,
       'INFO'
     );
   }
@@ -5774,11 +5467,10 @@ export class TramSimulationEngine {
         this.evacuatedEmptyRun ||
         this.tram.terminusPhase === 'AT_ARRIVAL_PLATFORM' ||
         this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM');
-    const tramLenStop = this.getTramLengthM();
     const atCabBTpOrOriginStop =
       this.tram.activeCab === 'B' &&
-      ((personalTpSt !== null && Math.abs(this.tram.s - (personalTpSt.s - tramLenStop)) <= 22) ||
-        (this.tram.onDepartureTrack && Math.abs(this.tram.s - -tramLenStop) <= 22)) &&
+      ((personalTpSt !== null && Math.abs(this.tram.s - (personalTpSt.s - 45)) <= 22) ||
+        (this.tram.onDepartureTrack && Math.abs(this.tram.s - -45) <= 22)) &&
       ((this.tram.doorState === 'OPEN' && this.tram.passengerCount === 0) ||
         this.evacuatedEmptyRun ||
         this.tram.terminusPhase === 'AT_ARRIVAL_PLATFORM' ||
@@ -6102,13 +5794,10 @@ export class TramSimulationEngine {
       }
       return evaluateDiagonalTurnoutX(worldS, activeTermS);
     }
-    return this.getOppTrackOffsetAt(worldS);
+    return getOppositeTrackCenterOffsetAt(this.stations, worldS);
   }
 
   private isPointOnConcretePlatform(worldS: number, worldX: number): boolean {
-    if (this.lineId === 'M7') {
-      return isPointOnM7Platform(this.stations, worldS, worldX);
-    }
     const onPlatWidth =
       (!this.isSingleTrack && worldX <= -4.95 && worldX >= -8.95) ||
       (worldX >= 1.35 && worldX <= 5.35);
@@ -6117,9 +5806,6 @@ export class TramSimulationEngine {
   }
 
   private getGroundElevationAt(worldS: number, worldX: number): number {
-    if (this.lineId === 'M7') {
-      return getM7GroundElevationAt(this.stations, worldS, worldX);
-    }
     const onTrack2PlatX = !this.isSingleTrack && worldX <= -4.95 && worldX >= -8.95;
     const onTrack1PlatX = worldX >= 1.35 && worldX <= 5.35;
     if (onTrack2PlatX || onTrack1PlatX) {
@@ -6304,7 +5990,7 @@ export class TramSimulationEngine {
         }
       } else if (oppObj) {
         const isShunt = oppObj.turnaroundPhase === 'SHUNT_TO_DEPARTURE';
-        const driverS = isShunt ? oppObj.s + this.getTramLengthM() : oppObj.s;
+        const driverS = isShunt ? oppObj.s + TRAM_LENGTH_M : oppObj.s;
         const driverX = this.getOppositeTramCenterX(oppObj, driverS);
         const distDriver = Math.hypot(this.walk.s - driverS, this.walk.x - driverX);
         if (distDriver <= 5.2) {
@@ -6552,7 +6238,7 @@ export class TramSimulationEngine {
       next.connections.length > 0
         ? ` Correspondance : ${next.connections.join(', ')}.`
         : '';
-    const dirPart = term ? `Direction ${this.getCanonicalStationDest(term)}. ` : '';
+    const dirPart = term ? `Direction ${term.name}. ` : '';
     this.triggerAnnouncement(`${dirPart}Prochain arrêt : ${next.name}.${corr}`, 'APPROACH');
   }
 
@@ -6669,7 +6355,7 @@ export class TramSimulationEngine {
         }
       }
       let bestOppGapSec = headwayPhysicalSec * (0.58 + ((i + 1) % 3) * 0.14);
-      const oppStopS = st.s - this.getTramLengthM();
+      const oppStopS = st.s - 45;
       for (const opp of this.oppositeTrams) {
         if (opp.s <= oppStopS) {
           const distPast = oppStopS - opp.s;
@@ -6779,37 +6465,35 @@ export class TramSimulationEngine {
 
     if (!this.announcedArrivalSet.has(station.id)) {
       this.announcedArrivalSet.add(station.id);
-      if (shouldPlayStationArrivalAnnouncement(this.lineId)) {
-        const isProvTerm =
-          (!isCabB &&
-            (station.id === this.pccRegulation.provisionalTerminusId ||
-              station.id === this.playerShortTurnStationId)) ||
-          isCabBTp;
-        const isLast = isArrivalTerminus || isProvTerm;
-        if (isLast) {
-          let provWaitText = '';
-          if (isProvTerm && this.lineId !== 'T14') {
-            const sielInfo = this.getStationSielInfo(station.id);
-            const nextArr =
-              sielInfo.dir2Arrivals.find((a) => !a.delayed && a.etaMinutes > 0) ??
-              sielInfo.dir1Arrivals.find((a) => !a.delayed && a.etaMinutes > 0);
-            provWaitText = nextArr
-              ? ` Prochain train dans ${nextArr.etaMinutes} min.`
-              : ' Prochain train prochainement.';
-          }
-          this.triggerAnnouncement(
-            isProvTerm
-              ? `Terminus provisoire ${station.name}.${provWaitText} Tous les voyageurs sont invités à descendre en raison des perturbations.`
-              : `Terminus ${station.name}. Tous les voyageurs sont invités à descendre. Merci d'avoir voyagé sur le réseau.`,
-            'ARRIVAL'
-          );
-        } else {
-          const corr =
-            station.connections.length > 0
-              ? ` Correspondance ${station.connections.join(', ')}.`
-              : '';
-          this.triggerAnnouncement(`${station.name}.${corr}`, 'ARRIVAL');
+      const isProvTerm =
+        (!isCabB &&
+          (station.id === this.pccRegulation.provisionalTerminusId ||
+            station.id === this.playerShortTurnStationId)) ||
+        isCabBTp;
+      const isLast = isArrivalTerminus || isProvTerm;
+      if (isLast) {
+        let provWaitText = '';
+        if (isProvTerm && this.lineId !== 'T14') {
+          const sielInfo = this.getStationSielInfo(station.id);
+          const nextArr =
+            sielInfo.dir2Arrivals.find((a) => !a.delayed && a.etaMinutes > 0) ??
+            sielInfo.dir1Arrivals.find((a) => !a.delayed && a.etaMinutes > 0);
+          provWaitText = nextArr
+            ? ` Prochain train dans ${nextArr.etaMinutes} min.`
+            : ' Prochain train prochainement.';
         }
+        this.triggerAnnouncement(
+          isProvTerm
+            ? `Terminus provisoire ${station.name}.${provWaitText} Tous les voyageurs sont invités à descendre en raison des perturbations.`
+            : `Terminus ${station.name}. Tous les voyageurs sont invités à descendre. Merci d'avoir voyagé sur le réseau.`,
+          'ARRIVAL'
+        );
+      } else {
+        const corr =
+          station.connections.length > 0
+            ? ` Correspondance ${station.connections.join(', ')}.`
+            : '';
+        this.triggerAnnouncement(`${station.name}.${corr}`, 'ARRIVAL');
       }
     }
   }
@@ -7341,26 +7025,14 @@ export class TramSimulationEngine {
             const nextRelS = Math.max(1.25, Math.min(tramLen - 1.25, (this.walk.ridingRelS ?? tramLen * 0.5) + ds));
             let nextRelX = (this.walk.ridingRelX ?? 0) + dx;
 
-            // Collisions douces avec les rangées de sièges / coins salons sur les côtés (hors plateformes de portes)
-            let clampedRelS = nextRelS;
-            if (this.lineId === 'M7') {
-              const clamped = resolveMf77InteriorWalkCollision(nextRelX, nextRelS);
-              clampedRelS = clamped.s;
-              // Allow walking through an open door threshold while preventing clipping through closed walls/seats
-              const inMf77Door = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 0.92);
-              if (!inMf77Door) {
-                nextRelX = clamped.x;
-              }
-            } else {
-              const inDoorVestibule = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 1.12);
-              if (!inDoorVestibule && Math.abs(nextRelX) > 0.62) {
-                // Ralentit/bloque dans les coffres de sièges
-                if (Math.abs(this.walk.ridingRelX ?? 0) <= 0.62) {
-                  nextRelX = Math.sign(nextRelX) * 0.62;
-                }
+            // Collisions douces avec les rangées de sièges sur les côtés (hors plateformes de portes)
+            const inDoorVestibule = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 1.12);
+            if (!inDoorVestibule && Math.abs(nextRelX) > 0.62) {
+              // Ralentit/bloque dans les coffres de sièges
+              if (Math.abs(this.walk.ridingRelX ?? 0) <= 0.62) {
+                nextRelX = Math.sign(nextRelX) * 0.62;
               }
             }
-            const safeNextRelS = clampedRelS;
 
             // Sortie physique UNIQUEMENT par une porte OUVERTE à l'arrêt
             let exitedThroughDoor = false;
@@ -7397,11 +7069,11 @@ export class TramSimulationEngine {
             }
 
             if (!exitedThroughDoor) {
-              this.walk.ridingRelS = safeNextRelS;
+              this.walk.ridingRelS = nextRelS;
               this.walk.ridingRelX = nextRelX;
-              this.walk.s = rearS + safeNextRelS;
+              this.walk.s = rearS + nextRelS;
               this.walk.x = getCenter(this.walk.s) + nextRelX;
-              this.walk.y = this.lineId === 'M7' ? 2.18 : 2.04;
+              this.walk.y = 2.04;
             }
             if (stepPending) audioEngine.playFootstep('SALOON');
           } else {
@@ -7420,10 +7092,7 @@ export class TramSimulationEngine {
           // Limites longitudinales du réseau et façades des immeubles le long de la ligne
           const originS = this.stations[0]?.s ?? 0;
           const physicalEndS = this.stations[this.stations.length - 1]?.s ?? this.routeLengthM;
-          if (this.lineId === 'M7') {
-            this.walk.s = Math.max(originS - 190, Math.min(physicalEndS + 140, this.walk.s));
-            this.walk.x = Math.max(-11.0, Math.min(6.4, this.walk.x));
-          } else if (this.isSingleTrack) {
+          if (this.isSingleTrack) {
             this.walk.s = Math.max(originS - 64, Math.min(physicalEndS + 28, this.walk.s));
             this.walk.x = Math.max(-16.2, Math.min(16.2, this.walk.x));
           } else {
@@ -7555,11 +7224,7 @@ export class TramSimulationEngine {
               pPos,
               0,
               0,
-              this.lineId === 'M7'
-                ? 'votre MF 77'
-                : this.lineId === 'T14'
-                  ? 'votre Citadis Dualis'
-                  : 'votre Citadis 405'
+              this.lineId === 'T14' ? 'votre Citadis Dualis' : 'votre Citadis 405'
             );
           }
           if (!enteredTram) {
@@ -7616,56 +7281,8 @@ export class TramSimulationEngine {
             }
           }
 
-          if (!enteredTram && this.lineId === 'M7') {
-            // Collisions physiques sur la branche secondaire près de Maison Blanche + parois/tympans/mobilier M7
-            const bifS = this.m7Bifurcation?.bifurcationS ?? null;
-            if (bifS !== null) {
-              for (const sec of this.m7SecondaryBranchTrains) {
-                const relS = this.direction === 'SOUTHBOUND' ? bifS + sec.branchDistM : bifS - sec.branchDistM;
-                const branchAngleSign = sec.branch === 'IVRY' ? 1 : -1;
-                const divergedX = Math.max(0, Math.min(18, sec.branchDistM * 0.14)) * branchAngleSign;
-                const sideX = (sec.direction === 'SOUTHBOUND' ? 0 : -3.85) + divergedX;
-                const sMin = sec.direction === 'SOUTHBOUND' ? relS - tramLen : relS;
-                const sMax = sec.direction === 'SOUTHBOUND' ? relS : relS + tramLen;
-                if (this.walk.s >= sMin - 2 && this.walk.s <= sMax + 2) {
-                  if (
-                    checkWalkingTramCollision(
-                      sec.id,
-                      sMin,
-                      sMax,
-                      sec.speedMs,
-                      () => sideX,
-                      null,
-                      null,
-                      0,
-                      0,
-                      `MF 77 M7 (${sec.destinationLabel})`
-                    )
-                  ) {
-                    enteredTram = true;
-                    break;
-                  }
-                }
-              }
-            }
-            if (!enteredTram) {
-              const resolvedM7 = resolveM7WalkCollision({
-                s: this.walk.s,
-                x: this.walk.x,
-                stations: this.stations,
-                intersections: this.intersections,
-                bifurcationS: this.m7Bifurcation?.bifurcationS ?? null,
-                direction: this.direction,
-                routeLengthM: this.routeLengthM,
-                activeBranch: this.m7Branch,
-                originS,
-                physicalEndS,
-              });
-              this.walk.s = resolvedM7.s;
-              this.walk.x = resolvedM7.x;
-            }
-          } else if (!enteredTram) {
-            // 2. Collisions avec quais & mobilier urbain des stations proches (T9 / T14)
+          if (!enteredTram) {
+            // 2. Collisions avec quais & mobilier urbain des stations proches
             for (const st of this.stations) {
               if (Math.abs(this.walk.s - st.s) > 75) continue;
               const sStart = st.s - 56;
@@ -8523,8 +8140,8 @@ export class TramSimulationEngine {
         if (!this.sandbox.aiPlayerTramAutopilot) {
           this.triggerAnnouncement(
             this.tram.doorState === 'CLOSED' && this.tram.doorsLocked
-              ? `Départ autorisé direction ${destInfo.label}. Vous pouvez engager la marche.`
-              : `Départ autorisé direction ${destInfo.label}. Fermez les portes et engagez la marche.`,
+              ? `Départ autorisé direction ${destInfo.station.name}. Vous pouvez engager la marche.`
+              : `Départ autorisé direction ${destInfo.station.name}. Fermez les portes et engagez la marche.`,
             'DEPARTURE'
           );
         }
@@ -8543,9 +8160,8 @@ export class TramSimulationEngine {
       this.tram.blockedDoorIndex !== null && this.tram.blockedDoorSide !== null;
 
     for (let d = 0; d < this.getDoorCount(); d++) {
-      const stagger = doorStaggers[d % doorStaggers.length];
-      const openRate = 0.42 - stagger * 0.14;
-      const closeRate = (this.tram.doorCloseSlowed ? 0.34 : 0.37) - stagger * 0.16;
+      const openRate = 0.42 - doorStaggers[d] * 0.14;
+      const closeRate = (this.tram.doorCloseSlowed ? 0.34 : 0.37) - doorStaggers[d] * 0.16;
 
       // Côté Gauche
       if (this.tram.isolatedLeftDoors[d]) {
@@ -8648,18 +8264,8 @@ export class TramSimulationEngine {
         this.tram.sandingActive = false;
       }
     }
-    const isM7Line = this.lineId === 'M7';
-    if (isM7Line) {
-      // Ligne 100 % souterraine : adhérence constante sur rail sec en tunnel
-      this.weather.adhesionMu = 0.28;
-      this.weather.effectiveMu = 0.28;
-      this.weather.rainIntensity = 0;
-      this.weather.fogIntensity = 0;
-      this.weather.frostIntensity = 0;
-    } else {
-      const sandBonus = this.tram.sandingActive && this.tram.sandReservePct > 0 ? 0.075 : 0;
-      this.weather.effectiveMu = Math.min(0.30, this.weather.adhesionMu + sandBonus);
-    }
+    const sandBonus = this.tram.sandingActive && this.tram.sandReservePct > 0 ? 0.075 : 0;
+    this.weather.effectiveMu = Math.min(0.30, this.weather.adhesionMu + sandBonus);
 
     // 5. Physics & Wheel-Rail Adhesion
     const totalMass = EMPTY_MASS_KG + this.tram.passengerCount * 70;
@@ -8671,103 +8277,7 @@ export class TramSimulationEngine {
     const v = this.tram.speedMs;
     const resistance = 1150 + 38 * v + 4.8 * v * v;
 
-    // Pilotage Automatique (PA) MF 77 activable/désactivable avec sécurité signaux BAL, bifurcation et rame devant
-    if (
-      isM7Line &&
-      this.m7PaEnabled &&
-      this.tram.powered &&
-      this.tram.doorState === 'CLOSED' &&
-      this.tram.doorsLocked &&
-      !this.tram.isEmergencyBrake &&
-      this.tram.controlMode === 'DRIVING'
-    ) {
-      const nextSt = this.stations[this.nextStationIndex];
-      const nextStopS = nextSt ? nextSt.s : this.routeLengthM;
-      const m7Len = this.getTramLengthM();
-      let paStopS = nextStopS;
-      let paCapMs = (getSpeedLimitAt(this.speedZones, this.tram.s) || 70) / 3.6;
-
-      if (
-        this.m7InterruptedBranch === 'TRUNK' ||
-        this.m7InterruptedBranch === this.m7Branch
-      ) {
-        paCapMs = 0;
-        paStopS = Math.min(paStopS, this.tram.s);
-      }
-
-      for (const ix of this.intersections) {
-        if (!ix.id.startsWith('m7-bal-')) continue;
-        const dSig = ix.s - this.tram.s;
-        if (dSig < -0.5 || dSig > 320) continue;
-        if (ix.r17 === 'HORIZONTAL') {
-          paStopS = Math.min(paStopS, Math.max(this.tram.s, ix.s - 3.5));
-        } else if (ix.r17 === 'DISC') {
-          paCapMs = Math.min(paCapMs, 11.1);
-        }
-      }
-
-      if (this.m7Bifurcation) {
-        const bifStopLine = this.m7Bifurcation.bifurcationS - 28;
-        const dBif = bifStopLine - this.tram.s;
-        const branchAspect =
-          this.m7Branch === 'VILLEJUIF'
-            ? this.m7Bifurcation.villejuifAspect
-            : this.m7Bifurcation.ivryAspect;
-        if (dBif >= -0.5 && dBif < 260 && branchAspect !== 'GREEN') {
-          paStopS = Math.min(paStopS, Math.max(this.tram.s, bifStopLine));
-        }
-      }
-
-      for (const a of this.aheadTrams) {
-        if (Math.abs((a.lateralX ?? 0) - this.tram.lateralX) < 1.8 && a.s > this.tram.s) {
-          const safeBehind = Math.max(this.tram.s, a.s - m7Len - 18);
-          paStopS = Math.min(paStopS, safeBehind);
-        }
-      }
-
-      const distToStop = Math.max(0, paStopS - this.tram.s);
-      const decelRef = M7_PHYSICS.avgDecelMs2 * 0.85;
-      const brakeTargetMs = Math.sqrt(Math.max(0, 2 * decelRef * Math.max(0, distToStop - 1.2)));
-      const targetMs = Math.min(paCapMs * 0.96, brakeTargetMs);
-      const errMs = targetMs - v;
-      if (paCapMs <= 0.1 || (distToStop < 2.2 && v < 1.8)) {
-        this.tram.throttleCommand = -0.68;
-      } else if (errMs > 1.2) {
-        this.tram.throttleCommand = Math.min(0.85, errMs * 0.45);
-      } else if (errMs < -0.5) {
-        this.tram.throttleCommand = Math.max(-0.92, errMs * 0.55);
-      } else {
-        this.tram.throttleCommand = 0;
-      }
-    }
-
     let cmd = this.tram.throttleCommand;
-    // Assistance au freinage optionnelle (OFF par défaut) : n'intervient qu'à l'approche d'un arrêt si activée par le joueur
-    if (
-      this.brakeAssistAutoEnabled &&
-      !(isM7Line && this.m7PaEnabled) &&
-      !this.tram.isEmergencyBrake &&
-      this.tram.doorState === 'CLOSED' &&
-      this.tram.controlMode === 'DRIVING' &&
-      v > 0.25 &&
-      cmd >= -0.02
-    ) {
-      const targetSt = this.stations[this.nextStationIndex];
-      if (targetSt) {
-        const assist = computeBrakingAssist({
-          distToStopM: targetSt.s - this.tram.s,
-          speedKmh: v * 3.6,
-          speedLimitKmh: getSpeedLimitAt(this.speedZones, this.tram.s),
-          gradePerMille: getSmoothGradePerMilleAt(this.segments, this.tram.s),
-          lineId: this.lineId,
-          atPlatform: false,
-          autoBrakeEnabled: true,
-        });
-        if (assist.active && assist.autoBrakeCommand > 0.05) {
-          cmd = Math.min(cmd, -assist.autoBrakeCommand);
-        }
-      }
-    }
     const hlpActive = Boolean(this.accidentRecovery?.active && this.accidentRecovery.allowLowSpeedHlp);
     const damagedLocked = this.tram.damaged && !hlpActive;
     if ((!this.tram.powered || damagedLocked) && cmd > 0) {
@@ -8788,161 +8298,18 @@ export class TramSimulationEngine {
     let trackBrakesOn = false;
     let brakeMode: TramState['brakeMode'] = 'NONE';
     if (this.tram.isEmergencyBrake) {
-      targetForce = isM7Line
-        ? -totalMass * M7_PHYSICS.emergencyDecelMs2
-        : -MAX_EMERGENCY_BRAKE_N;
+      targetForce = -MAX_EMERGENCY_BRAKE_N;
       trackBrakesOn = v > 0.35;
       brakeMode = 'EMERGENCY_TRACK';
     } else if (cmd > 0) {
-      if (isM7Line) {
-        const powerFactor = v > 15 ? Math.min(1, 15 / v) : 1;
-        targetForce = cmd * totalMass * M7_PHYSICS.avgAccelMs2 * (0.65 + 0.35 * powerFactor);
-      } else {
-        const powerFactor = v > 12 ? Math.min(1, 12 / v) : 1;
-        targetForce = cmd * MAX_TRACTION_N * (0.50 + 0.50 * powerFactor);
-      }
+      const powerFactor = v > 12 ? Math.min(1, 12 / v) : 1;
+      targetForce = cmd * MAX_TRACTION_N * (0.50 + 0.50 * powerFactor);
     } else if (cmd < -0.02) {
-      targetForce = isM7Line
-        ? cmd * totalMass * M7_PHYSICS.avgDecelMs2
-        : cmd * MAX_SERVICE_BRAKE_N;
-      // MF 77 : freinage électrique à récupération jusqu'à ~3,5 km/h puis relais électro-pneumatique
-      const regenCutoff = isM7Line ? M7_PHYSICS.regenMinKmh : 7.0;
-      if (canElectrical && speedKmhCur > regenCutoff) {
+      targetForce = cmd * MAX_SERVICE_BRAKE_N;
+      if (canElectrical && speedKmhCur > 7.0) {
         brakeMode = 'REGEN';
       } else {
         brakeMode = 'DISC';
-      }
-    }
-
-    // Circuit pneumatique MF 77 (7,5 bars nominal, compresseur actif sous 6,9 bars)
-    if (isM7Line) {
-      if (brakeMode === 'DISC' && v > 0.05) {
-        this.m7AirPressureBar = Math.max(M7_PHYSICS.minAirBar, this.m7AirPressureBar - dt * 0.14);
-        this.epePneuSec += dt;
-      } else if (brakeMode === 'REGEN' && v > 0.05) {
-        this.epeRegenSec += dt;
-      }
-      if (this.m7AirPressureBar <= 6.9 && !this.m7CompressorActive) {
-        this.m7CompressorActive = true;
-        this.epeCompressorCycles += 1;
-        this.logEpeEvent('COMPRESSEUR', 'Compresseur 7,5 bars enclenché');
-      }
-      if (this.m7CompressorActive) {
-        this.m7AirPressureBar = Math.min(7.9, this.m7AirPressureBar + dt * 0.22);
-        if (this.m7AirPressureBar >= 7.88) {
-          this.m7CompressorActive = false;
-        }
-      }
-      if (this.m7LastBrakeMode === 'DISC' && brakeMode === 'NONE' && this.tram.powered) {
-        audioEngine.playM7AirBrakeRelease();
-      }
-      if (this.m7LastBrakeMode !== brakeMode && (brakeMode === 'REGEN' || brakeMode === 'DISC')) {
-        this.logEpeEvent(
-          brakeMode === 'REGEN' ? 'FREIN_RECUP' : 'FREIN_PNEU',
-          brakeMode === 'REGEN'
-            ? 'Freinage électrique à récupération actif'
-            : 'Relais freinage électro-pneumatique (disques/sabots)'
-        );
-      }
-      this.m7LastBrakeMode = brakeMode;
-      this.epeMinAirBar = Math.min(this.epeMinAirBar, this.m7AirPressureBar);
-      this.epeMaxAirBar = Math.max(this.epeMaxAirBar, this.m7AirPressureBar);
-      this.tram.airPressureBar = this.m7AirPressureBar;
-      this.tram.compressorActive = this.m7CompressorActive;
-      this.tram.paEnabled = this.m7PaEnabled;
-      this.tram.m7RegenActive = brakeMode === 'REGEN' && v > 0.2;
-      this.tram.ventilationLevel = Math.min(1, 0.42 + (v / 20) * 0.48 + (this.tram.passengerCount / 574) * 0.2);
-
-      // Détection tunnel vs station & sync réverbération acoustique
-      const inStation = this.stations.some((st) => Math.abs(this.tram.s - st.s) < 52);
-      this.tram.m7InTunnel = !inStation;
-      audioEngine.setM7Acoustics({
-        enabled: true,
-        variant: this.m7AudioVariant,
-        inTunnel: !inStation,
-        compressorActive: this.m7CompressorActive,
-        ventilationLevel: this.tram.ventilationLevel,
-      });
-
-      // Verrou anti-conflit bifurcation Maison Blanche
-      if (this.m7Bifurcation) {
-        const distBif = Math.abs(this.tram.s - this.m7Bifurcation.bifurcationS);
-        if (distBif < 140) {
-          this.m7Bifurcation.lockedByTramId = 'PLAYER';
-          this.m7Bifurcation.villejuifAspect = this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'VIOLET';
-          this.m7Bifurcation.ivryAspect = this.m7Branch === 'IVRY' ? 'GREEN' : 'VIOLET';
-          if (!this.m7BifurcCounted && distBif < 25) {
-            this.m7BifurcCounted = true;
-            this.epeBifurcPassages += 1;
-            this.m7Bifurcation.lastPassedBranch = this.m7Branch;
-            this.logEpeEvent(
-              'BIFURCATION',
-              `Franchissement Maison Blanche → ${getM7BranchDestinationName(this.m7Branch)}`
-            );
-          }
-        } else {
-          if (distBif > 220) {
-            this.m7BifurcCounted = false;
-          }
-          if (this.m7Bifurcation.lockedByTramId === 'PLAYER') {
-            this.m7Bifurcation.lockedByTramId = null;
-            // Alternance automatique réelle à Maison Blanche entre Villejuif et Ivry pour la rame suivante
-            if (this.m7Bifurcation.autoAlternate) {
-              const nextSouthBranch: M7Branch =
-                this.m7Bifurcation.activeBranchSouth === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
-              this.m7Bifurcation.activeBranchSouth = nextSouthBranch;
-              this.m7Bifurcation.villejuifAspect = nextSouthBranch === 'VILLEJUIF' ? 'GREEN' : 'RED';
-              this.m7Bifurcation.ivryAspect = nextSouthBranch === 'IVRY' ? 'GREEN' : 'RED';
-            } else {
-              this.m7Bifurcation.villejuifAspect = this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'RED';
-              this.m7Bifurcation.ivryAspect = this.m7Branch === 'IVRY' ? 'GREEN' : 'RED';
-            }
-          }
-        }
-      }
-
-      // Signaux de cantonnement BAL authentiques (VERT / JAUNE / ROUGE) calculés sur l'occupation réelle des cantons
-      const m7Sigs = this.intersections
-        .filter((ix) => ix.id.startsWith('m7-bal-'))
-        .sort((a, b) => a.s - b.s);
-      for (let i = 0; i < m7Sigs.length; i++) {
-        const sig = m7Sigs[i];
-        const blockEnd = i + 1 < m7Sigs.length ? m7Sigs[i + 1].s : this.routeLengthM + 200;
-        const nextBlockEnd = i + 2 < m7Sigs.length ? m7Sigs[i + 2].s : this.routeLengthM + 500;
-        const occCurrent = this.aheadTrams.some((t) => t.s - 77.5 < blockEnd && t.s > sig.s);
-        const occNext = this.aheadTrams.some((t) => t.s - 77.5 < nextBlockEnd && t.s > blockEnd);
-        sig.r17 = occCurrent ? 'HORIZONTAL' : occNext ? 'DISC' : 'VERTICAL';
-      }
-
-      // Simulation live simultanée de la branche sud secondaire (ex. Mairie d'Ivry si joueur -> Villejuif)
-      if (this.m7SecondaryBranchStations.length > 0 && this.m7SecondaryBranchTrains.length > 0) {
-        const secMaxDist = Math.max(
-          800,
-          ...this.m7SecondaryBranchStations.map((st) => Math.max(0, st.distanceM - M7_BIFURCATION_WORLD_S))
-        );
-        const secInterrupted =
-          this.m7InterruptedBranch === 'TRUNK' ||
-          this.m7InterruptedBranch === this.m7SecondaryBranch;
-        const playerLocksBif = this.m7Bifurcation?.lockedByTramId === 'PLAYER';
-
-        for (const stTrain of this.m7SecondaryBranchTrains) {
-          stepM7SecondaryBranchTrain(
-            stTrain,
-            this.m7SecondaryBranchTrains,
-            this.m7SecondaryBranchStations,
-            secMaxDist,
-            this.m7SecondaryBranch,
-            secInterrupted,
-            playerLocksBif,
-            dt
-          );
-        }
-      }
-
-      // Distance PA / totale pour EPE
-      this.epeTotalDistM += v * dt;
-      if (this.m7PaEnabled) {
-        this.epePaDistM += v * dt;
       }
     }
 
@@ -9132,25 +8499,21 @@ export class TramSimulationEngine {
           }
           return evaluateOriginTiroirCrossoverX(ws, 0);
         };
-        const tramLenMove = this.getTramLengthM();
         this.tram.lateralX = evalOrigPlayerX(this.tram.s);
-        this.tram.tailLateralX = evalOrigPlayerX(this.tram.s - tramLenMove);
+        this.tram.tailLateralX = evalOrigPlayerX(this.tram.s - TRAM_LENGTH_M);
       } else if (this.tram.onDepartureTrack) {
-        const tramLenMove = this.getTramLengthM();
         this.tram.lateralX = evaluateDiagonalTurnoutX(this.tram.s, termS);
-        this.tram.tailLateralX = evaluateDiagonalTurnoutX(this.tram.s - tramLenMove, termS);
+        this.tram.tailLateralX = evaluateDiagonalTurnoutX(this.tram.s - TRAM_LENGTH_M, termS);
       } else if (isOrlyTerminusSB && this.tram.s > termS + 168) {
-        const tramLenMove = this.getTramLengthM();
         this.tram.lateralX = evaluateOrlyDepotBranchX(this.tram.s, this.routeLengthM, 'SOUTHBOUND');
         this.tram.tailLateralX = evaluateOrlyDepotBranchX(
-          this.tram.s - tramLenMove,
+          this.tram.s - TRAM_LENGTH_M,
           this.routeLengthM,
           'SOUTHBOUND'
         );
       } else if ((this.tram.tiroirBranch ?? 1) === 2 && this.tram.s >= termS + 48) {
-        const tramLenMove = this.getTramLengthM();
         this.tram.lateralX = evaluateTerminusTiroirBranchX(this.tram.s, termS, 2);
-        this.tram.tailLateralX = evaluateTerminusTiroirBranchX(this.tram.s - tramLenMove, termS, 2);
+        this.tram.tailLateralX = evaluateTerminusTiroirBranchX(this.tram.s - TRAM_LENGTH_M, termS, 2);
       } else {
         this.tram.lateralX = 0;
         this.tram.tailLateralX = 0;
@@ -9287,20 +8650,19 @@ export class TramSimulationEngine {
           }
           return evaluateTiroirCrossoverX(ws, termS);
         };
-        const tramLenB = this.getTramLengthM();
         this.tram.lateralX = evalTermPlayerX(this.tram.s);
-        this.tram.tailLateralX = evalTermPlayerX(this.tram.s + tramLenB);
-        if (this.tram.terminusPhase === 'SHUNT_TO_DEPARTURE' && this.tram.s <= termS + 6 && this.tram.s > termS - tramLenB) {
+        this.tram.tailLateralX = evalTermPlayerX(this.tram.s + TRAM_LENGTH_M);
+        if (this.tram.terminusPhase === 'SHUNT_TO_DEPARTURE' && this.tram.s <= termS + 6 && this.tram.s > termS - 44) {
           this.tram.onDepartureTrack = true;
         } else if (
           (this.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM' || this.tram.terminusPhase === 'RETURN_READY') &&
-          this.tram.s <= termS - Math.min(40, tramLenB - 5)
+          this.tram.s <= termS - 40
         ) {
           this.tram.onDepartureTrack = false;
         }
         if (
           this.tram.terminusPhase === 'SHUNT_TO_DEPARTURE' &&
-          Math.abs(this.tram.s - (termS - tramLenB)) <= 10 &&
+          Math.abs(this.tram.s - (termS - 45)) <= 10 &&
           this.tram.speedKmh < 0.45
         ) {
           this.tram.terminusPhase = 'AT_DEPARTURE_PLATFORM';
@@ -9347,24 +8709,22 @@ export class TramSimulationEngine {
           ) {
             this.tram.onDepartureTrack = true;
           }
-          const tramLenB2 = this.getTramLengthM();
           if (this.tram.onDepartureTrack) {
             this.tram.lateralX = evaluateOriginDiagonalTurnoutX(this.tram.s, diagAnchorS);
-            this.tram.tailLateralX = evaluateOriginDiagonalTurnoutX(this.tram.s + tramLenB2, diagAnchorS);
+            this.tram.tailLateralX = evaluateOriginDiagonalTurnoutX(this.tram.s + TRAM_LENGTH_M, diagAnchorS);
           } else if (isOrlyOriginNB && diagAnchorS === 0 && this.tram.s < -220) {
             this.tram.lateralX = evaluateOrlyDepotBranchX(this.tram.s, 0, 'NORTHBOUND');
             this.tram.tailLateralX = evaluateOrlyDepotBranchX(
-              this.tram.s + tramLenB2,
+              this.tram.s + TRAM_LENGTH_M,
               0,
               'NORTHBOUND'
             );
           } else if (diagAnchorS === 0 && (this.tram.tiroirBranch ?? 1) === 2 && this.tram.s <= -48) {
             this.tram.lateralX = evaluateOriginTiroirBranchX(this.tram.s, 0, 2);
-            this.tram.tailLateralX = evaluateOriginTiroirBranchX(this.tram.s + tramLenB2, 0, 2);
+            this.tram.tailLateralX = evaluateOriginTiroirBranchX(this.tram.s + TRAM_LENGTH_M, 0, 2);
           } else {
-            const oppOff = this.getOppTrackOffsetAt(this.tram.s);
-            this.tram.lateralX = oppOff;
-            this.tram.tailLateralX = oppOff;
+            this.tram.lateralX = -3.6;
+            this.tram.tailLateralX = -3.6;
           }
           if (
             isOrlyOriginNB &&
@@ -9429,9 +8789,8 @@ export class TramSimulationEngine {
             this.tram.returnDepartureSimSec = null;
             this.tram.departureCountdownSec = null;
           }
-          const oppOff = this.getOppTrackOffsetAt(this.tram.s);
-          this.tram.lateralX = oppOff;
-          this.tram.tailLateralX = oppOff;
+          this.tram.lateralX = -3.6;
+          this.tram.tailLateralX = -3.6;
         }
       }
     }
@@ -9666,14 +9025,19 @@ export class TramSimulationEngine {
               );
             }
           } else {
-            const appText = formatApproachAnnouncement(
-              this.lineId,
-              upcomingStation.name,
-              upcomingStation.connections
+            const corr =
+              upcomingStation.connections.length > 0
+                ? ` Correspondance : ${upcomingStation.connections.join(', ')}.`
+                : '';
+            const side = this.getPlatformSideForActiveCab(upcomingStation);
+            const sideText =
+              side === 'LEFT'
+                ? ' Attention à la descente à gauche.'
+                : ' Attention à la descente à droite.';
+            this.triggerAnnouncement(
+              `Arrivée prochaine à ${upcomingStation.name}.${sideText}${corr}`,
+              'APPROACH'
             );
-            if (appText) {
-              this.triggerAnnouncement(appText, 'APPROACH');
-            }
           }
         }
       }
@@ -9705,7 +9069,7 @@ export class TramSimulationEngine {
                 ? ` Correspondance : ${nextStationConn(targetNext.connections)}.`
                 : '';
             this.triggerAnnouncement(
-              `Direction ${this.getPlayerDestinationInfo().label}. Prochain arrêt : ${targetNext.name}.${corr}`,
+              `Direction ${originTerm.name}. Prochain arrêt : ${targetNext.name}.${corr}`,
               'DEPARTURE'
             );
           }
@@ -9733,14 +9097,19 @@ export class TramSimulationEngine {
               'ALERT'
             );
           } else {
-            const appText = formatApproachAnnouncement(
-              this.lineId,
-              upcomingStation.name,
-              upcomingStation.connections
+            const corr =
+              upcomingStation.connections.length > 0
+                ? ` Correspondance : ${upcomingStation.connections.join(', ')}.`
+                : '';
+            const side = this.getPlatformSideForActiveCab(upcomingStation);
+            const sideText =
+              side === 'LEFT'
+                ? ' Attention à la descente à gauche.'
+                : ' Attention à la descente à droite.';
+            this.triggerAnnouncement(
+              `Arrivée prochaine à ${upcomingStation.name}.${sideText}${corr}`,
+              'APPROACH'
             );
-            if (appText) {
-              this.triggerAnnouncement(appText, 'APPROACH');
-            }
           }
         }
       }
@@ -9823,7 +9192,7 @@ export class TramSimulationEngine {
 
         if (branch === 2 && this.tram.s <= -102 && !this.tram.onDepartureTrack) {
           this.tram.lateralX = evaluateOriginTiroirBranchX(this.tram.s, 0, 2);
-          this.tram.tailLateralX = evaluateOriginTiroirBranchX(this.tram.s + this.getTramLengthM(), 0, 2);
+          this.tram.tailLateralX = evaluateOriginTiroirBranchX(this.tram.s + TRAM_LENGTH_M, 0, 2);
         }
 
         if (
@@ -9875,7 +9244,7 @@ export class TramSimulationEngine {
 
         if (branch === 2 && this.tram.s >= activeTermS + 48 && !this.tram.onDepartureTrack) {
           this.tram.lateralX = evaluateTerminusTiroirBranchX(this.tram.s, activeTermS, 2);
-          this.tram.tailLateralX = evaluateTerminusTiroirBranchX(this.tram.s - this.getTramLengthM(), activeTermS, 2);
+          this.tram.tailLateralX = evaluateTerminusTiroirBranchX(this.tram.s - TRAM_LENGTH_M, activeTermS, 2);
         }
 
         if (
@@ -10223,12 +9592,10 @@ export class TramSimulationEngine {
     let collisionTriggered = false;
 
     // 1. Joueur vs AheadTrams (Voie 1 / aiguilles) — barrière anti-traversée systématique + choc
-    const tramLen = this.getTramLengthM();
-    const oppDefaultX = this.getOppTrackOffsetAt(this.tram.s);
     for (let i = 0; i < this.aheadTrams.length; i++) {
       const a = this.aheadTrams[i];
       if (a.turnaroundPhase === 'TO_DEPOT' || a.turnaroundPhase === 'FROM_DEPOT') continue;
-      const aMinS = a.s - tramLen;
+      const aMinS = a.s - TRAM_LENGTH_M;
       const aMaxS = a.s;
       const overlapS = Math.min(playerMaxS, aMaxS) - Math.max(playerMinS, aMinS);
       if (overlapS <= 0.005) continue;
@@ -10288,10 +9655,10 @@ export class TramSimulationEngine {
       const o = this.oppositeTrams[i];
       if (o.turnaroundPhase === 'TO_DEPOT' || o.turnaroundPhase === 'FROM_DEPOT') continue;
       const oMinS = o.s;
-      const oMaxS = o.s + tramLen;
+      const oMaxS = o.s + TRAM_LENGTH_M;
       const overlapS = Math.min(playerMaxS, oMaxS) - Math.max(playerMinS, oMinS);
       if (overlapS <= 0.005) continue;
-      const oMidX = ((o.lateralX ?? oppDefaultX) + (o.tailLateralX ?? oppDefaultX)) * 0.5;
+      const oMidX = ((o.lateralX ?? -3.6) + (o.tailLateralX ?? -3.6)) * 0.5;
       if (Math.abs(playerMidX - oMidX) >= 1.75) continue;
 
       const playerMidS = (playerMinS + playerMaxS) * 0.5;
@@ -10357,13 +9724,13 @@ export class TramSimulationEngine {
         const o = this.oppositeTrams[j];
         if (o.turnaroundPhase === 'TO_DEPOT' || o.turnaroundPhase === 'FROM_DEPOT') continue;
         if (deleteOppIds?.has(o.id)) continue;
-        const aMinS = a.s - tramLen;
+        const aMinS = a.s - TRAM_LENGTH_M;
         const aMaxS = a.s;
         const oMinS = o.s;
-        const oMaxS = o.s + tramLen;
+        const oMaxS = o.s + TRAM_LENGTH_M;
         const overlapS = Math.min(aMaxS, oMaxS) - Math.max(aMinS, oMinS);
         if (overlapS <= 0.005) continue;
-        const oMidX = ((o.lateralX ?? oppDefaultX) + (o.tailLateralX ?? oppDefaultX)) * 0.5;
+        const oMidX = ((o.lateralX ?? -3.6) + (o.tailLateralX ?? -3.6)) * 0.5;
         if (Math.abs(aMidX - oMidX) >= 1.75) continue;
 
         // Anti-bug face-à-face hors manœuvre de retournement : supprimer la rame en contresens
@@ -10372,7 +9739,7 @@ export class TramSimulationEngine {
           (o.turnaroundPhase ?? 'NONE') === 'NONE'
         ) {
           const aWrong = Math.abs(a.lateralX ?? 0) > 1.8;
-          const oWrong = Math.abs((o.lateralX ?? oppDefaultX) - oppDefaultX) > 1.8;
+          const oWrong = Math.abs((o.lateralX ?? -3.6) + 3.6) > 1.8;
           const removeAhead = aWrong && !oWrong ? true : oWrong && !aWrong ? false : a.speedMs <= o.speedMs;
           if (removeAhead) {
             if (!deleteAheadIds) deleteAheadIds = new Set<string>();
@@ -10460,9 +9827,9 @@ export class TramSimulationEngine {
       for (let j = i + 1; j < this.aheadTrams.length; j++) {
         const b = this.aheadTrams[j];
         if (b.turnaroundPhase === 'TO_DEPOT' || b.turnaroundPhase === 'FROM_DEPOT') continue;
-        const aMinS = a.s - tramLen;
+        const aMinS = a.s - TRAM_LENGTH_M;
         const aMaxS = a.s;
-        const bMinS = b.s - tramLen;
+        const bMinS = b.s - TRAM_LENGTH_M;
         const bMaxS = b.s;
         const overlapS = Math.min(aMaxS, bMaxS) - Math.max(aMinS, bMinS);
         if (overlapS <= 0.005) continue;
@@ -10472,7 +9839,7 @@ export class TramSimulationEngine {
         const aIsRear = aMaxS <= bMaxS;
         const rear = aIsRear ? a : b;
         const front = aIsRear ? b : a;
-        const contactS = front.s - tramLen;
+        const contactS = front.s - TRAM_LENGTH_M;
         const combinedSpeed = Math.abs(a.speedMs) + Math.abs(b.speedMs);
         const isFreshHit =
           !collisionTriggered &&
@@ -10482,7 +9849,7 @@ export class TramSimulationEngine {
           !(a.damaged && b.damaged);
 
         // Immobilisation immédiate du tram arrière au contact exact du pare-chocs du tram avant
-        rear.s = front.s - tramLen;
+        rear.s = front.s - TRAM_LENGTH_M;
         rear.speedMs = 0;
         rear.braking = true;
         front.speedMs = 0;
@@ -10509,24 +9876,24 @@ export class TramSimulationEngine {
     for (let i = 0; i < this.oppositeTrams.length; i++) {
       const a = this.oppositeTrams[i];
       if (a.turnaroundPhase === 'TO_DEPOT' || a.turnaroundPhase === 'FROM_DEPOT') continue;
-      const aMidX = ((a.lateralX ?? oppDefaultX) + (a.tailLateralX ?? oppDefaultX)) * 0.5;
+      const aMidX = ((a.lateralX ?? -3.6) + (a.tailLateralX ?? -3.6)) * 0.5;
       for (let j = i + 1; j < this.oppositeTrams.length; j++) {
         const b = this.oppositeTrams[j];
         if (b.turnaroundPhase === 'TO_DEPOT' || b.turnaroundPhase === 'FROM_DEPOT') continue;
         const aMinS = a.s;
-        const aMaxS = a.s + tramLen;
+        const aMaxS = a.s + TRAM_LENGTH_M;
         const bMinS = b.s;
-        const bMaxS = b.s + tramLen;
+        const bMaxS = b.s + TRAM_LENGTH_M;
         const overlapS = Math.min(aMaxS, bMaxS) - Math.max(aMinS, bMinS);
         if (overlapS <= 0.005) continue;
-        const bMidX = ((b.lateralX ?? oppDefaultX) + (b.tailLateralX ?? oppDefaultX)) * 0.5;
+        const bMidX = ((b.lateralX ?? -3.6) + (b.tailLateralX ?? -3.6)) * 0.5;
         if (Math.abs(aMidX - bMidX) >= 1.75) continue;
 
-        // Sur Voie 2 (-s), la rame arrière est celle avec le s le plus grand (son nez a.s heurte b.s + tramLen)
+        // Sur Voie 2 (-s), la rame arrière est celle avec le s le plus grand (son nez a.s heurte b.s + TRAM_LENGTH_M)
         const aIsRear = aMinS >= bMinS;
         const rear = aIsRear ? a : b;
         const front = aIsRear ? b : a;
-        const contactS = front.s + tramLen;
+        const contactS = front.s + TRAM_LENGTH_M;
         const combinedSpeed = Math.abs(a.speedMs) + Math.abs(b.speedMs);
         const isFreshHit =
           !collisionTriggered &&
@@ -10535,7 +9902,7 @@ export class TramSimulationEngine {
           combinedSpeed > 0.6 &&
           !(a.damaged && b.damaged);
 
-        rear.s = front.s + tramLen;
+        rear.s = front.s + TRAM_LENGTH_M;
         rear.speedMs = 0;
         rear.braking = true;
         front.speedMs = 0;
@@ -10587,7 +9954,7 @@ export class TramSimulationEngine {
       ix.sacDiamondRev = true;
     }
     if (fromBot) {
-      const gAudio = this.getPointSpatialAudio(ix.s, isCabA ? 0 : this.getOppTrackOffsetAt(ix.s), 110);
+      const gAudio = this.getPointSpatialAudio(ix.s, isCabA ? 0 : -3.6, 110);
       if (gAudio.gain > 0.03) audioEngine.playGong(gAudio.gain, gAudio.pan);
       this.logPccDecision(
         'RECOVERY',
@@ -11108,7 +10475,7 @@ export class TramSimulationEngine {
         const o = this.oppositeTrams[i];
         if (o.id === selfId) continue;
         const gap = isAhead ? o.s - s : s - o.s;
-        if (gap > 0 && gap < 68 && Math.abs((o.lateralX ?? this.getOppTrackOffsetAt(o.s)) - x) < 2.2) return true;
+        if (gap > 0 && gap < 68 && Math.abs((o.lateralX ?? -3.6) - x) < 2.2) return true;
       }
       return false;
     };
@@ -11160,7 +10527,7 @@ export class TramSimulationEngine {
       }
       if (
         isBlockedBySignalAhead(o.s, false) ||
-        isBlockedByTramAhead(o.s, o.lateralX ?? this.getOppTrackOffsetAt(o.s), o.id, false)
+        isBlockedByTramAhead(o.s, o.lateralX ?? -3.6, o.id, false)
       ) {
         o.antiBugStuckSec = 0;
         continue;
@@ -11239,16 +10606,15 @@ export class TramSimulationEngine {
       (cabPos.cabAX + cabPos.cabBX) * 0.5,
       this.tram.speedMs
     );
-    const tramLen = this.getTramLengthM();
     for (let i = 0; i < this.aheadTrams.length; i++) {
       const a = this.aheadTrams[i];
       if (Math.abs(a.s - listener.s) > 95) continue;
-      checkWhooshTram(a.id, a.s, a.s - tramLen, a.lateralX ?? 0, a.speedMs);
+      checkWhooshTram(a.id, a.s, a.s - TRAM_LENGTH_M, a.lateralX ?? 0, a.speedMs);
     }
     for (let i = 0; i < this.oppositeTrams.length; i++) {
       const o = this.oppositeTrams[i];
       if (Math.abs(o.s - listener.s) > 95) continue;
-      checkWhooshTram(o.id, o.s + tramLen, o.s, o.lateralX ?? this.getOppTrackOffsetAt(o.s), o.speedMs);
+      checkWhooshTram(o.id, o.s + TRAM_LENGTH_M, o.s, o.lateralX ?? -3.6, o.speedMs);
     }
   }
 
@@ -11498,7 +10864,7 @@ export class TramSimulationEngine {
         (isCabA
           ? this.isOriginTiroirBranchExitOpen(branch, 'PLAYER')
           : this.isTerminusTiroirBranchExitOpen(this.getLineTerminusS(), branch, 'PLAYER'));
-      const depStopS = isCabA ? 0 : this.getLineTerminusS() - this.getTramLengthM();
+      const depStopS = isCabA ? 0 : this.getLineTerminusS() - 45;
       const depDist = isCabA ? depStopS - this.tram.s : this.tram.s - depStopS;
       if (!this.tram.tiroirShuntOpen || depDist <= 1.2) {
         this.tram.speedMs = 0;
@@ -11603,7 +10969,7 @@ export class TramSimulationEngine {
 
       if (
         !isCabA &&
-        ((personalTpSt && Math.abs(this.tram.s - (personalTpSt.s - this.getTramLengthM())) <= 22) ||
+        ((personalTpSt && Math.abs(this.tram.s - (personalTpSt.s - 45)) <= 22) ||
           (this.tram.onDepartureTrack && this.tram.s <= 15))
       ) {
         const platHere = this.findPlatformAtTram();
@@ -11831,7 +11197,7 @@ export class TramSimulationEngine {
       );
       if (intSt) {
         nextStopSt = intSt;
-        nextStopS = isCabA ? intSt.s : intSt.s - tramLenAuto;
+        nextStopS = isCabA ? intSt.s : intSt.s - 45;
       }
     }
 
@@ -11984,17 +11350,17 @@ export class TramSimulationEngine {
           a.s > this.tram.s &&
           a.s - this.tram.s < autoLookaheadM
         ) {
-          redStopS = Math.min(redStopS ?? Infinity, Math.max(this.tram.s, a.s - tramLenAuto - 18));
+          redStopS = Math.min(redStopS ?? Infinity, Math.max(this.tram.s, a.s - TRAM_LENGTH_M - 18));
         }
       }
     } else {
       for (const o of this.oppositeTrams) {
         if (
-          Math.abs((o.lateralX ?? this.getOppTrackOffsetAt(o.s)) - this.tram.lateralX) < 1.8 &&
+          Math.abs((o.lateralX ?? -3.6) - this.tram.lateralX) < 1.8 &&
           o.s < this.tram.s &&
           this.tram.s - o.s < autoLookaheadM
         ) {
-          redStopS = Math.max(redStopS ?? -Infinity, Math.min(this.tram.s, o.s + tramLenAuto + 18));
+          redStopS = Math.max(redStopS ?? -Infinity, Math.min(this.tram.s, o.s + TRAM_LENGTH_M + 18));
         }
       }
     }
@@ -12415,59 +11781,35 @@ export class TramSimulationEngine {
     this.cabMotion.rollRad += this.rollVel * motionDt;
 
     // 4. Micro-rebond vertical des bogies (joints rail 18m + irrégularités voie + roulage rapide)
-    const isM7 = this.lineId === 'M7';
-    const m7NearTurnout =
-      isM7 &&
-      this.m7Bifurcation !== null &&
-      Math.abs(this.tram.s - this.m7Bifurcation.bifurcationS) < 95;
     if (nextSpeed > 2.2 && Math.abs(this.tram.s - this.lastCamJointS) >= 18) {
       this.lastCamJointS = this.tram.s;
-      const jointBoost = isM7 ? (m7NearTurnout ? 1.85 : 1.48) : 1.0;
-      this.bounceVel -= Math.min(0.19, (0.036 + speedRatio * 0.085) * jointBoost);
-      if (isM7) {
-        this.trackJoltTimer = 0.16;
-        this.trackJoltAmp = Math.min(1.65, (0.48 + speedRatio * 0.68) * (m7NearTurnout ? 1.55 : 1.0));
-        this.trackJoltDir = Math.sin(this.tram.s * 0.73) >= 0 ? 1 : -1;
-        audioEngine.playM7RailJoint(speedRatio, m7NearTurnout);
-      }
+      this.bounceVel -= Math.min(0.145, 0.036 + speedRatio * 0.085);
     }
     const trackIrregularityForce =
-      nextSpeed > 3
-        ? trackMicroWave * (isM7 ? 0.068 + speedRatio * 0.115 : 0.032 + speedRatio * 0.065)
-        : 0;
+      nextSpeed > 3 ? trackMicroWave * (0.032 + speedRatio * 0.065) : 0;
     const bounceSpring =
       -this.cabMotion.bounceY * 92 - this.bounceVel * 11.2 + trackIrregularityForce;
     this.bounceVel += bounceSpring * motionDt;
-    this.cabMotion.bounceY = Math.max(-0.125, Math.min(0.125, this.cabMotion.bounceY + this.bounceVel * motionDt));
+    this.cabMotion.bounceY = Math.max(-0.105, Math.min(0.105, this.cabMotion.bounceY + this.bounceVel * motionDt));
 
     // 5. Vibration cabine dynamique : roulage + légère vibration continue en virage + brefs à-coups secs sur aiguilles/croisements
     const slideTremor = this.tram.isSliding ? 2.8 : 0;
     const slipTremor = this.tram.isSlipping ? 2.1 : 0;
     const trackBrakeTremor = this.tram.trackBrakesActive && nextSpeed > 0.6 ? 2.4 : 0;
-    const turnoutTremor =
-      (Math.abs(turnoutSlope) > 0.015 || m7NearTurnout) && nextSpeed > 0.8
-        ? m7NearTurnout
-          ? 2.4
-          : 1.65
-        : 0;
+    const turnoutTremor = Math.abs(turnoutSlope) > 0.015 && nextSpeed > 0.8 ? 1.65 : 0;
     const passByTremor = this.oppPassShakeTimer > 0 ? this.oppPassShakeTimer * 4.5 : 0;
     const absCurv = Math.abs(seg.curvature) + Math.abs(turnoutCurvature) * 0.45;
     const curveVib =
       absCurv > 0.0005 && nextSpeed > 1.2
         ? Math.min(1, (absCurv - 0.0005) / 0.003) * Math.min(1, nextSpeed / 13.5)
         : 0;
-    if (isM7 && absCurv > 0.0021 && nextSpeed > 5.5) {
-      audioEngine.playM7FlangeSqueal(Math.min(1, (absCurv - 0.002) / 0.0018) * speedRatio);
-    }
     const roadHarmonic =
       speedRatio > 0.1
-        ? speedRatio *
-          (isM7 ? 1.55 : 1.1) *
-          (1 + 0.34 * Math.sin(this.tram.s * 0.35) + 0.28 * Math.abs(trackMicroWave))
+        ? speedRatio * (1.1 + 0.3 * Math.sin(this.tram.s * 0.35) + 0.2 * Math.abs(trackMicroWave))
         : 0;
     const shake =
       roadHarmonic +
-      curveVib * (isM7 ? 2.0 : 1.35) +
+      curveVib * 1.35 +
       slideTremor +
       slipTremor +
       trackBrakeTremor +
@@ -12649,7 +11991,6 @@ export class TramSimulationEngine {
     ) {
       return false;
     }
-    const tramLen = this.getTramLengthM();
     if (
       this.aheadTrams.some(
         (a) =>
@@ -12657,7 +11998,7 @@ export class TramSimulationEngine {
           (((a.turnaroundPhase === 'SHUNT_TO_DEPARTURE' ||
             a.turnaroundPhase === 'AT_DEPARTURE_PLATFORM') &&
             a.s <= 40) ||
-            (a.s >= -58 && a.s - tramLen <= 28))
+            (a.s >= -58 && a.s - TRAM_LENGTH_M <= 28))
       )
     ) {
       return false;
@@ -12680,7 +12021,6 @@ export class TramSimulationEngine {
 
   private isOriginTiroirBranchOccupied(branch: 1 | 2, excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       excludeTramId !== 'PLAYER' &&
       !this.tram.onDepartureTrack &&
@@ -12697,7 +12037,7 @@ export class TramSimulationEngine {
         o.turnaroundPhase !== 'TO_DEPOT' &&
         (o.tiroirBranch ?? 1) === branch &&
         o.s <= -55 &&
-        o.s + tramLen >= -208
+        o.s + TRAM_LENGTH_M >= -208
     ) || this.aheadTrams.some(
       (a) =>
         a.id !== excludeTramId &&
@@ -12705,7 +12045,7 @@ export class TramSimulationEngine {
           a.turnaroundPhase === 'IN_TIROIR' ||
           (branch === 1 && a.turnaroundPhase === 'FROM_DEPOT' && a.s >= -275)) &&
         (a.tiroirBranch ?? 1) === branch &&
-        a.s - tramLen <= -55 &&
+        a.s - TRAM_LENGTH_M <= -55 &&
         a.s >= -275
     );
   }
@@ -12720,7 +12060,6 @@ export class TramSimulationEngine {
 
   private isOriginThroatBusy(excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (excludeTramId !== 'PLAYER' && !this.tram.onDepartureTrack && this.tram.terminusPhase !== 'TO_DEPOT') {
       const enteringThroat = cabPos.cabBS < -57 && cabPos.cabAS > -142;
       const exitingThroat =
@@ -12736,7 +12075,7 @@ export class TramSimulationEngine {
           o.turnaroundPhase !== 'TO_DEPOT' &&
           !o.useDiagonalTurnout &&
           o.s < -57 &&
-          o.s + tramLen > -142
+          o.s + TRAM_LENGTH_M > -142
       )
     ) {
       return true;
@@ -12747,7 +12086,7 @@ export class TramSimulationEngine {
           a.id !== excludeTramId &&
           a.turnaroundPhase === 'SHUNT_TO_DEPARTURE' &&
           a.s <= 4 &&
-          a.s - tramLen < -58
+          a.s - TRAM_LENGTH_M < -58
       )
     ) {
       return true;
@@ -12757,7 +12096,6 @@ export class TramSimulationEngine {
 
   private isTerminusTiroirBranchOccupied(branch: 1 | 2, termS: number, excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       excludeTramId !== 'PLAYER' &&
       !this.tram.onDepartureTrack &&
@@ -12775,7 +12113,7 @@ export class TramSimulationEngine {
         a.turnaroundPhase !== 'TO_DEPOT' &&
         (a.tiroirBranch ?? 1) === branch &&
         a.s >= termS + 10 &&
-        a.s - tramLen <= termS + 166
+        a.s - TRAM_LENGTH_M <= termS + 166
     ) || this.oppositeTrams.some(
       (o) =>
         o.id !== excludeTramId &&
@@ -12783,14 +12121,13 @@ export class TramSimulationEngine {
           o.turnaroundPhase === 'IN_TIROIR' ||
           (branch === 1 && o.turnaroundPhase === 'FROM_DEPOT' && o.s <= termS + 225)) &&
         (o.tiroirBranch ?? 1) === branch &&
-        o.s + tramLen >= termS + 10 &&
+        o.s + TRAM_LENGTH_M >= termS + 10 &&
         o.s <= termS + 225
     );
   }
 
   public getTerminusTiroirOccupant(termS: number, branch: 1 | 2): { id: string; entrySimSec: number } | null {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       !this.tram.onDepartureTrack &&
       this.tram.terminusPhase !== 'TO_DEPOT' &&
@@ -12806,7 +12143,7 @@ export class TramSimulationEngine {
         a.turnaroundPhase !== 'TO_DEPOT' &&
         (a.tiroirBranch ?? 1) === branch &&
         a.s >= termS + 10 &&
-        a.s - tramLen <= termS + 166
+        a.s - TRAM_LENGTH_M <= termS + 166
       ) {
         return { id: a.id, entrySimSec: a.tiroirEntrySimSec ?? 0 };
       }
@@ -12817,7 +12154,7 @@ export class TramSimulationEngine {
           o.turnaroundPhase === 'IN_TIROIR' ||
           (branch === 1 && o.turnaroundPhase === 'FROM_DEPOT' && o.s <= termS + 225)) &&
         (o.tiroirBranch ?? 1) === branch &&
-        o.s + tramLen >= termS + 10 &&
+        o.s + TRAM_LENGTH_M >= termS + 10 &&
         o.s <= termS + 225
       ) {
         return { id: o.id, entrySimSec: o.tiroirEntrySimSec ?? 0 };
@@ -12828,7 +12165,6 @@ export class TramSimulationEngine {
 
   public getOriginTiroirOccupant(branch: 1 | 2): { id: string; entrySimSec: number } | null {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       !this.tram.onDepartureTrack &&
       this.tram.terminusPhase !== 'TO_DEPOT' &&
@@ -12843,7 +12179,7 @@ export class TramSimulationEngine {
         o.turnaroundPhase !== 'TO_DEPOT' &&
         (o.tiroirBranch ?? 1) === branch &&
         o.s <= -55 &&
-        o.s + tramLen >= -208
+        o.s + TRAM_LENGTH_M >= -208
       ) {
         return { id: o.id, entrySimSec: o.tiroirEntrySimSec ?? 0 };
       }
@@ -12854,7 +12190,7 @@ export class TramSimulationEngine {
           a.turnaroundPhase === 'IN_TIROIR' ||
           (branch === 1 && a.turnaroundPhase === 'FROM_DEPOT' && a.s >= -275)) &&
         (a.tiroirBranch ?? 1) === branch &&
-        a.s - tramLen <= -55 &&
+        a.s - TRAM_LENGTH_M <= -55 &&
         a.s >= -275
       ) {
         return { id: a.id, entrySimSec: a.tiroirEntrySimSec ?? 0 };
@@ -12873,7 +12209,6 @@ export class TramSimulationEngine {
 
   private isTerminusThroatBusy(termS: number, excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (excludeTramId !== 'PLAYER' && !this.tram.onDepartureTrack && this.tram.terminusPhase !== 'TO_DEPOT') {
       const enteringThroat = cabPos.cabAS > termS + 11 && cabPos.cabBS < termS + 88;
       const exitingThroat =
@@ -12889,7 +12224,7 @@ export class TramSimulationEngine {
           a.turnaroundPhase !== 'TO_DEPOT' &&
           !a.useDiagonalTurnout &&
           a.s > termS + 11 &&
-          a.s - tramLen < termS + 88
+          a.s - TRAM_LENGTH_M < termS + 88
       )
     ) {
       return true;
@@ -12899,8 +12234,8 @@ export class TramSimulationEngine {
         (o) =>
           o.id !== excludeTramId &&
           o.turnaroundPhase === 'SHUNT_TO_DEPARTURE' &&
-          o.s >= termS - tramLen &&
-          o.s + tramLen > termS + 4
+          o.s >= termS - 45 &&
+          o.s + TRAM_LENGTH_M > termS + 4
       )
     ) {
       return true;
@@ -12922,7 +12257,6 @@ export class TramSimulationEngine {
       return false;
     }
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       excludeTramId !== 'PLAYER' &&
       this.tram.terminusPhase !== 'TO_DEPOT' &&
@@ -12937,7 +12271,7 @@ export class TramSimulationEngine {
           o.id !== excludeTramId &&
           o.turnaroundPhase !== 'TO_DEPOT' &&
           o.s <= 10 &&
-          o.s + tramLen >= -58
+          o.s + TRAM_LENGTH_M >= -58
       )
     ) {
       return false;
@@ -12967,7 +12301,6 @@ export class TramSimulationEngine {
 
   public isCrossoverDiagonalBusy(sCenter: number, excludeTramId?: string): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (excludeTramId !== 'PLAYER') {
       const playerMinS = Math.min(cabPos.cabAS, cabPos.cabBS);
       const playerMaxS = Math.max(cabPos.cabAS, cabPos.cabBS);
@@ -12992,7 +12325,7 @@ export class TramSimulationEngine {
         this.originSwitch?.aspect === 'ORANGE_DIAGONAL' &&
         Math.abs(this.originSwitch.switchEndS - sCenter) < 12 &&
         this.tram.s <= sCenter + 76 &&
-        this.tram.s >= sCenter - tramLen
+        this.tram.s >= sCenter - 45
       ) {
         return true;
       }
@@ -13004,7 +12337,7 @@ export class TramSimulationEngine {
         return (
           Math.abs(targetS - sCenter) < 12 &&
           a.s >= sCenter - 96 &&
-          a.s - tramLen <= sCenter + 15
+          a.s - TRAM_LENGTH_M <= sCenter + 15
         );
       })
     ) {
@@ -13017,7 +12350,7 @@ export class TramSimulationEngine {
         return (
           Math.abs(targetS - sCenter) < 12 &&
           o.s <= sCenter + 76 &&
-          o.s + tramLen >= sCenter - tramLen
+          o.s + TRAM_LENGTH_M >= sCenter - 45
         );
       })
     ) {
@@ -13027,8 +12360,7 @@ export class TramSimulationEngine {
   }
 
   public isTrack1ProvisionalTurnClear(tpS: number, excludeTramId?: string): boolean {
-    const tramLen = this.getTramLengthM();
-    if (this.isTrafficInterruptedAt(tpS - tramLen)) return false;
+    if (this.isTrafficInterruptedAt(tpS - 45)) return false;
     if (this.isCrossoverDiagonalBusy(tpS, excludeTramId)) return false;
     const cabPos = this.getCabWorldPositions();
     if (
@@ -13047,7 +12379,7 @@ export class TramSimulationEngine {
           a.id !== excludeTramId &&
           Math.abs(this.getAheadTramCenterX(a, a.s)) < 1.8 &&
           a.s >= tpS - 62 &&
-          a.s - tramLen <= tpS + 25
+          a.s - TRAM_LENGTH_M <= tpS + 25
       )
     ) {
       return false;
@@ -13058,7 +12390,7 @@ export class TramSimulationEngine {
           o.id !== excludeTramId &&
           (o.turnaroundPhase === 'AT_DEPARTURE_PLATFORM' ||
             o.useDiagonalTurnout ||
-            Math.abs(o.lateralX ?? this.getOppTrackOffsetAt(o.s)) < 1.8) &&
+            Math.abs(o.lateralX ?? -3.6) < 1.8) &&
           o.s >= tpS - 62 &&
           o.s <= tpS + 25
       )
@@ -13092,7 +12424,7 @@ export class TramSimulationEngine {
             o.s <= termS + 166) ||
             ((o.turnaroundPhase === 'AT_DEPARTURE_PLATFORM' ||
               o.useDiagonalTurnout ||
-              (o.lateralX ?? this.getOppTrackOffsetAt(o.s)) < -1.8) &&
+              (o.lateralX ?? -3.6) < -1.8) &&
               o.s >= termS - 60 &&
               o.s <= termS + 45))
       )
@@ -13117,8 +12449,7 @@ export class TramSimulationEngine {
 
   public getCrossoverSignals(): CrossoverSignalInfo[] {
     if (this.isSingleTrack) return [];
-    const crossoverSet = new Set<string>(this.getCrossoverStationIds());
-    const tramLen = this.getTramLengthM();
+    const crossoverSet = new Set<string>(PROVISIONAL_CROSSOVER_STATION_IDS);
     const termS = this.getLineTerminusS();
     const list: CrossoverSignalInfo[] = [];
 
@@ -13155,7 +12486,7 @@ export class TramSimulationEngine {
         Math.abs(this.originSwitch.switchEndS - st.s) < 12 &&
         this.originSwitch.aspect === 'ORANGE_DIAGONAL' &&
         this.tram.s <= st.s + 220 &&
-        this.tram.s >= st.s - tramLen
+        this.tram.s >= st.s - 45
       ) {
         vo2ActiveId = 'PLAYER';
       } else {
@@ -13164,7 +12495,7 @@ export class TramSimulationEngine {
             o.useDiagonalTurnout &&
             Math.abs((o.provisionalShortTurnS ?? o.turnoutTargetS ?? 0) - st.s) < 12 &&
             o.s <= st.s + 220 &&
-            o.s >= st.s - tramLen
+            o.s >= st.s - 45
         );
         if (oDiag) vo2ActiveId = oDiag.id;
       }
@@ -13173,11 +12504,11 @@ export class TramSimulationEngine {
       const vo2DiagActive = vo2ActiveId !== undefined;
 
       const vo1Blocked =
-        (this.isTrafficInterruptedAt(st.s - tramLen) &&
+        (this.isTrafficInterruptedAt(st.s - 45) &&
           this.interruptionUpstreamTpId !== st.id) ||
         (vo1DiagActive && !this.isTrack2TerminusDepartureClear(st.s, vo1ActiveId));
       const vo2Blocked =
-        (this.isTrafficInterruptedAt(st.s - tramLen) &&
+        (this.isTrafficInterruptedAt(st.s - 45) &&
           this.interruptionDownstreamTpId !== st.id) ||
         (vo2DiagActive && !this.isTrack1ProvisionalTurnClear(st.s, vo2ActiveId));
 
@@ -13221,7 +12552,6 @@ export class TramSimulationEngine {
       return false;
     }
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (
       excludeTramId !== 'PLAYER' &&
       this.tram.terminusPhase !== 'TO_DEPOT' &&
@@ -13236,7 +12566,7 @@ export class TramSimulationEngine {
           a.id !== excludeTramId &&
           a.turnaroundPhase !== 'TO_DEPOT' &&
           a.s >= termS - 55 &&
-          a.s - tramLen <= termS + 220
+          a.s - TRAM_LENGTH_M <= termS + 220
       )
     ) {
       return false;
@@ -13264,7 +12594,6 @@ export class TramSimulationEngine {
     excludeTramId?: string
   ): boolean {
     const cabPos = this.getCabWorldPositions();
-    const tramLen = this.getTramLengthM();
     if (forDirection === 'TRACK2_FROM_TERMINUS') {
       if (!this.isTrack2TerminusDepartureClear(termS, excludeTramId)) return false;
       const sw = this.terminusSwitch;
@@ -13275,7 +12604,7 @@ export class TramSimulationEngine {
               a.id !== excludeTramId &&
               (a.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT' &&
               a.s > sw.s - 2 &&
-              a.s - tramLen < sw.switchEndS + 2
+              a.s - TRAM_LENGTH_M < sw.switchEndS + 2
           ) ||
           (excludeTramId !== 'PLAYER' &&
             this.tram.terminusPhase !== 'TO_DEPOT' &&
@@ -13320,7 +12649,7 @@ export class TramSimulationEngine {
             o.id !== excludeTramId &&
             (o.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT' &&
             o.s < sw.s + 2 &&
-            o.s + tramLen > sw.switchEndS - 2
+            o.s + TRAM_LENGTH_M > sw.switchEndS - 2
         ) ||
         (excludeTramId !== 'PLAYER' &&
           this.tram.terminusPhase !== 'TO_DEPOT' &&
@@ -13575,10 +12904,9 @@ export class TramSimulationEngine {
       if (cabPos.cabAS > termS + 2) inThroat = true;
       else onPlatform = true;
     }
-    const tramLenBlock = this.getTramLengthM();
     for (const a of this.aheadTrams) {
       if (a.id === excludeTramId || a.useDiagonalTurnout || a.turnaroundPhase === 'TO_DEPOT') continue;
-      if (a.s >= termS - (tramLenBlock + 2) && a.s - tramLenBlock <= termS + 10) {
+      if (a.s >= termS - 46 && a.s - TRAM_LENGTH_M <= termS + 10) {
         if (a.s > termS + 2 && a.s <= termS + 12) inThroat = true;
         else if (a.s <= termS + 2) onPlatform = true;
       }
@@ -13588,7 +12916,6 @@ export class TramSimulationEngine {
 
   private hasOriginArrivalBlockage(excludeTramId?: string): { onPlatform: boolean; inThroat: boolean } {
     const cabPos = this.getCabWorldPositions();
-    const tramLenBlock = this.getTramLengthM();
     let onPlatform = false;
     let inThroat = false;
     if (
@@ -13596,16 +12923,16 @@ export class TramSimulationEngine {
       !this.tram.onDepartureTrack &&
       cabPos.cabBX < -1.8 &&
       cabPos.cabBS <= 2 &&
-      cabPos.cabAS >= -(tramLenBlock + 11)
+      cabPos.cabAS >= -56
     ) {
-      if (cabPos.cabBS < -(tramLenBlock + 2)) inThroat = true;
+      if (cabPos.cabBS < -47) inThroat = true;
       else onPlatform = true;
     }
     for (const o of this.oppositeTrams) {
       if (o.id === excludeTramId || o.useDiagonalTurnout || o.turnaroundPhase === 'TO_DEPOT') continue;
-      if (o.s <= 2 && o.s + tramLenBlock >= -(tramLenBlock + 11)) {
-        if (o.s < -(tramLenBlock + 2) && o.s >= -(tramLenBlock + 13)) inThroat = true;
-        else if (o.s >= -(tramLenBlock + 2)) onPlatform = true;
+      if (o.s <= 2 && o.s + TRAM_LENGTH_M >= -56) {
+        if (o.s < -47 && o.s >= -58) inThroat = true;
+        else if (o.s >= -47) onPlatform = true;
       }
     }
     return { onPlatform, inThroat };
@@ -13741,7 +13068,7 @@ export class TramSimulationEngine {
         ? `Terminus provisoire ${provisionalLabel}, prochain train dans ${minText}.`
         : isTerminus
           ? `Départ direction ${label} dans ${minText}.`
-          : `Direction ${label}, prochain ${this.lineId === 'M7' ? 'train' : 'tramway'} dans ${minText}.`;
+          : `Direction ${label}, prochain tramway dans ${minText}.`;
       audioEngine.speakAnnouncement(phrase, true, false, 0.9, stationSource);
     };
     if (this.isSingleTrack) {
@@ -13767,11 +13094,10 @@ export class TramSimulationEngine {
 
   private updateAiWalkingSpatialAudio() {
     if (this.tram.controlMode !== 'WALKING') return;
-    const tramLen = this.getTramLengthM();
     for (const opp of this.oppositeTrams) {
       const isMoving = opp.speedMs > 0.4;
       const wasMoving = this.aiTramWasMoving.get(opp.id) ?? false;
-      const oppAudio = this.getTramSpatialAudio(opp.s + tramLen, opp.s, opp.lateralX ?? this.getOppTrackOffsetAt(opp.s), 85);
+      const oppAudio = this.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 85);
       if (oppAudio.gain > 0.03) {
         if (!wasMoving && isMoving) {
           audioEngine.playParkingBrakeRelease(oppAudio.gain, oppAudio.pan);
@@ -13784,7 +13110,7 @@ export class TramSimulationEngine {
     for (const ahead of this.aheadTrams) {
       const isMoving = ahead.speedMs > 0.4;
       const wasMoving = this.aiTramWasMoving.get(ahead.id) ?? false;
-      const aheadAudio = this.getTramSpatialAudio(ahead.s, ahead.s - tramLen, ahead.lateralX ?? 0, 85);
+      const aheadAudio = this.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 85);
       if (aheadAudio.gain > 0.03) {
         if (!wasMoving && isMoving) {
           audioEngine.playParkingBrakeRelease(aheadAudio.gain, aheadAudio.pan);
@@ -13810,19 +13136,11 @@ export class TramSimulationEngine {
       if (this.lineId === 'T14') {
         return this.direction === 'SOUTHBOUND' ? 'Crécy-la-Chapelle' : 'Esbly';
       }
-      if (this.lineId === 'M7') {
-        return this.direction === 'SOUTHBOUND'
-          ? getM7BranchDestinationName(this.m7Branch)
-          : 'La Courneuve';
-      }
       return this.direction === 'SOUTHBOUND' ? 'Orly T4' : "Place d'Italie";
     }
     if (st.id === 'aeroport-orly-t4') return 'Orly T4';
     if (st.id === 'place-ditalie') return "Place d'Italie";
     if (st.id === 'porte-de-choisy') return 'Porte de Choisy';
-    if (st.id === 'm7-la-courneuve') return 'La Courneuve';
-    if (st.id === 'm7-villejuif-louis-aragon') return 'Villejuif';
-    if (st.id === 'm7-mairie-ivry') return 'Ivry';
     return st.name;
   }
 
@@ -13876,11 +13194,10 @@ export class TramSimulationEngine {
         ? this.lastTrack1DepartSimSec
         : this.lastTrack2DepartSimSec;
 
-    const tramLen = this.getTramLengthM();
     if (forDirection === 'TRACK1_FROM_ORIGIN') {
       for (const a of this.aheadTrams) {
         if ((a.turnaroundPhase ?? 'NONE') === 'NONE' && a.s > 25) {
-          gapM = Math.min(gapM, a.s - tramLen);
+          gapM = Math.min(gapM, a.s - TRAM_LENGTH_M);
         }
         if (a.returnDepartureSimSec && a.s <= 40) {
           latestReservedSlotSec = Math.max(latestReservedSlotSec, a.returnDepartureSimSec);
@@ -13900,7 +13217,7 @@ export class TramSimulationEngine {
     } else {
       for (const o of this.oppositeTrams) {
         if ((o.turnaroundPhase ?? 'NONE') === 'NONE' && o.s < termS - 65) {
-          gapM = Math.min(gapM, termS - tramLen - (o.s + tramLen));
+          gapM = Math.min(gapM, termS - 45 - (o.s + TRAM_LENGTH_M));
         }
         if (o.returnDepartureSimSec && o.s >= termS - 65) {
           latestReservedSlotSec = Math.max(latestReservedSlotSec, o.returnDepartureSimSec);
@@ -13912,7 +13229,7 @@ export class TramSimulationEngine {
         }
       }
       if (this.tram.activeCab === 'B' && cabPos.cabBX < -1.8 && this.tram.s < termS - 65) {
-        gapM = Math.min(gapM, termS - tramLen - cabPos.cabAS);
+        gapM = Math.min(gapM, termS - 45 - cabPos.cabAS);
       }
       if (this.tram.returnDepartureSimSec && this.tram.s >= termS - 65) {
         latestReservedSlotSec = Math.max(latestReservedSlotSec, this.tram.returnDepartureSimSec);
@@ -14098,8 +13415,6 @@ export class TramSimulationEngine {
     }
 
     // Espacement temporel exact par 1×headway (décalé d'un demi-intervalle du sens Voie 1) sur toute la ligne
-    const tramLen = this.getTramLengthM();
-    const maxPax = this.getMaxPassengers();
     for (let k = 0; k < 22; k++) {
       const elapsedSec = (k + 0.5) * headwaySec;
       if (elapsedSec > totalRunSec - 35) break;
@@ -14129,23 +13444,22 @@ export class TramSimulationEngine {
         returnDepartureSimSec: null,
         useDiagonalTurnout: false,
         turnoutTargetS: null,
-        lateralX: this.getOppTrackOffsetAt(s),
-        tailLateralX: this.getOppTrackOffsetAt(s + tramLen),
-        passengerCount: Math.min(Math.round(maxPax * 0.85), Math.round(45 + progressFrac * (maxPax * 0.55) + (k % 3) * 12)),
-        maxPassengers: maxPax,
+        lateralX: getOppositeTrackCenterOffsetAt(this.stations, s),
+        tailLateralX: getOppositeTrackCenterOffsetAt(this.stations, s + TRAM_LENGTH_M),
+        passengerCount: Math.min(265, Math.round(45 + progressFrac * 165 + (k % 3) * 12)),
+        maxPassengers: 300,
         scheduleLeadSec: elapsedSec,
         scheduleDelaySec: 0,
       });
     }
 
     // Une rame prête au quai de départ Voie 2 au terminus aval pour assurer le tout premier créneau
-    const termPlatS = this.routeLengthM - tramLen;
+    const termPlatS = this.routeLengthM - TRAM_LENGTH_M;
     if (
       playerStartS < this.routeLengthM - 140 &&
       !this.oppositeTrams.some((o) => o.s >= termPlatS - 85)
     ) {
       const firstDep2 = Math.max(25, Math.round(headwaySec * 0.5));
-      const termOppX = this.getOppTrackOffsetAt(termPlatS);
       this.oppositeTrams.push({
         id: `opp-${this.aiSeq++}`,
         s: termPlatS,
@@ -14167,10 +13481,10 @@ export class TramSimulationEngine {
         returnDepartureSimSec: firstDep2,
         useDiagonalTurnout: false,
         turnoutTargetS: this.routeLengthM,
-        lateralX: termOppX,
-        tailLateralX: termOppX,
+        lateralX: -3.6,
+        tailLateralX: -3.6,
         passengerCount: 28,
-        maxPassengers: maxPax,
+        maxPassengers: 300,
         scheduleLeadSec: 0,
         scheduleDelaySec: 0,
       });
@@ -14473,12 +13787,11 @@ export class TramSimulationEngine {
       // Souffle Doppler & onde aérodynamique cabine au croisement d'une rame opposée (en poste de conduite)
       const relDistS = Math.abs(opp.s - this.tram.s);
       if (this.tram.controlMode === 'DRIVING') {
-        const oppLat = opp.lateralX ?? this.getOppTrackOffsetAt(opp.s);
         if (relDistS < 12 && !this.passedOppWhooshIds.has(opp.id)) {
           const combinedKmh = opp.speedMs * 3.6 + this.tram.speedKmh;
-          if (combinedKmh > 24 && Math.abs(oppLat - this.tram.lateralX) > 1.5) {
+          if (combinedKmh > 24 && Math.abs((opp.lateralX ?? -3.6) - this.tram.lateralX) > 1.5) {
             this.passedOppWhooshIds.add(opp.id);
-            const oppLateral = oppLat;
+            const oppLateral = opp.lateralX ?? -3.6;
             const pushSign = oppLateral < this.tram.lateralX ? 1 : -1;
             const cabPan = Math.max(
               -0.9,
@@ -14552,14 +13865,11 @@ export class TramSimulationEngine {
         continue;
       }
 
-      const tramLen = this.getTramLengthM();
-      const maxPax = this.getMaxPassengers();
-      const oppTrackX = this.getOppTrackOffsetAt(opp.s);
       // Gestion du retournement physique au terminus opposé (sortie tiroir ou départ), TP individuel et à l'origine (s = 0)
       if (phase !== 'NONE') {
         if (phase === 'SHUNT_TO_DEPARTURE') {
-          // Rame convertie au terminus : sort du tiroir en reculant (-s) sur la diagonale de sortie jusqu'au quai de départ (termS - tramLen)
-          const targetDepS = activeTermS - tramLen;
+          // Rame convertie au terminus : sort du tiroir en reculant (-s) sur la diagonale de sortie jusqu'au quai de départ (termS - 45)
+          const targetDepS = activeTermS - 45;
           const dist = Math.max(0, opp.s - targetDepS);
           const shuntMaxMs = 5.6;
           if (dist <= 0.6) {
@@ -14623,7 +13933,7 @@ export class TramSimulationEngine {
             opp.s = Math.max(targetDepS, opp.s - opp.speedMs * dt);
           }
           opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
           continue;
         }
 
@@ -14632,7 +13942,7 @@ export class TramSimulationEngine {
           opp.speedMs = 0;
           opp.braking = false;
           opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
           if (!opp.damaged && (opp.delayTimer ?? 0) > 0) {
             opp.delayTimer = Math.max(0, (opp.delayTimer ?? 0) - dt);
             if (opp.delayTimer <= 0) {
@@ -14657,7 +13967,7 @@ export class TramSimulationEngine {
             if (opp.dwellTimer <= 8.5) {
               opp.doorState = 'OPEN';
               if (!opp.alightBeforeBoardPending) {
-                const freeCap = opp.maxPassengers ?? maxPax;
+                const freeCap = opp.maxPassengers ?? 300;
                 const fromPlat = Math.min(freeCap, boardTermSt.platformPassengers);
                 boardTermSt.platformPassengers = Math.max(0, boardTermSt.platformPassengers - fromPlat);
                 this.refreshStationDynamicMeta(boardTermSt);
@@ -14677,7 +13987,7 @@ export class TramSimulationEngine {
                 continue;
               }
               opp.alightBeforeBoardPending = false;
-              const freeCap = opp.maxPassengers ?? maxPax;
+              const freeCap = opp.maxPassengers ?? 300;
               const fromPlat = Math.min(freeCap, boardTermSt.platformPassengers);
               boardTermSt.platformPassengers = Math.max(0, boardTermSt.platformPassengers - fromPlat);
               this.refreshStationDynamicMeta(boardTermSt);
@@ -14696,7 +14006,7 @@ export class TramSimulationEngine {
             opp.doorState = 'CLOSING';
             opp.dwellTimer = 6.0;
             if (this.sandbox.timeScale <= 20) {
-              const sa = this.getTramSpatialAudio(opp.s + tramLen, opp.s, opp.lateralX ?? oppTrackX, 75);
+              const sa = this.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
               if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, this.sandbox.timeScale, sa.pan);
             }
             continue;
@@ -14729,11 +14039,11 @@ export class TramSimulationEngine {
         }
 
         if (phase === 'AT_ARRIVAL_PLATFORM') {
-          // Arrêt d'arrivée au terminus origine (s = -tramLen) ou TP individuel Voie 2 : dépose complète de tous les voyageurs
+          // Arrêt d'arrivée au terminus origine (s = -45) ou TP individuel Voie 2 : dépose complète de tous les voyageurs
           opp.speedMs = 0;
           opp.braking = false;
           opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
           if (opp.returnDepartureSimSec === null || opp.returnDepartureSimSec === undefined) {
             if (opp.retiringToOrlyDepot && this.direction === 'NORTHBOUND') {
               opp.returnDepartureSimSec = null;
@@ -14760,7 +14070,7 @@ export class TramSimulationEngine {
               opp.doorState = 'CLOSING';
               opp.dwellTimer = 6.0;
               if (this.sandbox.timeScale <= 20) {
-                const sa = this.getTramSpatialAudio(opp.s + tramLen, opp.s, opp.lateralX ?? oppTrackX, 75);
+                const sa = this.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
                 if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, this.sandbox.timeScale, sa.pan);
               }
             } else if (opp.doorState === 'CLOSING' && opp.dwellTimer <= 0) {
@@ -14770,12 +14080,12 @@ export class TramSimulationEngine {
             continue;
           }
           if (opp.useDiagonalTurnout || oppHasPersonalTp) {
-            // Déjà sur la voie de départ Voie 1 à [tpS - tramLen, tpS] ou [-tramLen, 0] : conversion directe en rame montante
+            // Déjà sur la voie de départ Voie 1 à [tpS - 45, tpS] ou [-45, 0] : conversion directe en rame montante
             const newId = `ahead-${this.aiSeq++}`;
             if (this.walk.insideTram && this.walk.ridingTramId === opp.id) {
               this.walk.ridingTramId = newId;
             }
-            const nextNoseS = opp.s + tramLen;
+            const nextNoseS = opp.s + TRAM_LENGTH_M;
             const depSec = oppHasPersonalTp
               ? this.telemetry.simTimeSec + 14
               : opp.returnDepartureSimSec ??
@@ -14805,7 +14115,7 @@ export class TramSimulationEngine {
                 ? getScheduledTimeAtPosition(this.stations, nextNoseS) - this.telemetry.simTimeSec
                 : 0,
               passengerCount: 0,
-              maxPassengers: opp.maxPassengers ?? maxPax,
+              maxPassengers: opp.maxPassengers ?? 300,
               turnaroundPhase: 'AT_DEPARTURE_PLATFORM',
               turnaroundTimer: 8.5,
               returnDepartureSimSec: depSec,
@@ -14893,7 +14203,7 @@ export class TramSimulationEngine {
             opp.s = Math.max(effTargetS, opp.s - opp.speedMs * dt);
           }
           opp.lateralX = evaluateOrlyDepotBranchX(opp.s, this.routeLengthM, 'SOUTHBOUND');
-          opp.tailLateralX = evaluateOrlyDepotBranchX(opp.s + tramLen, this.routeLengthM, 'SOUTHBOUND');
+          opp.tailLateralX = evaluateOrlyDepotBranchX(opp.s + TRAM_LENGTH_M, this.routeLengthM, 'SOUTHBOUND');
           continue;
         }
 
@@ -14931,7 +14241,7 @@ export class TramSimulationEngine {
             opp.s = Math.max(effStopS, opp.s - opp.speedMs * dt);
           }
           opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
           continue;
         }
 
@@ -14941,7 +14251,7 @@ export class TramSimulationEngine {
           opp.braking = false;
           opp.passengerCount = 0;
           opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
           opp.turnaroundTimer = Math.max(0, (opp.turnaroundTimer ?? 0) - dt);
 
           // Si la rame est au terminus Orly (ex: issue du dépôt d'Orly en SOUTHBOUND)
@@ -15018,7 +14328,7 @@ export class TramSimulationEngine {
             const recStopsTir1 = isRecTir1 ? 2 + (this.recoveryAssignSeq % 2) : 0;
             const convAhead: AheadTram = {
               id: newId,
-              s: opp.s + tramLen,
+              s: opp.s + TRAM_LENGTH_M,
               speedMs: 0,
               doorState: 'CLOSED',
               dwellTimer: 0,
@@ -15029,15 +14339,15 @@ export class TramSimulationEngine {
               destinationLabel: track1DestLabel,
               scheduleLeadSec: opp.scheduleLeadSec ?? 0,
               passengerCount: 0,
-              maxPassengers: opp.maxPassengers ?? maxPax,
+              maxPassengers: opp.maxPassengers ?? 300,
               turnaroundPhase: 'SHUNT_TO_DEPARTURE',
               turnaroundTimer: 0,
               returnDepartureSimSec: retDep1,
               useDiagonalTurnout: false,
               turnoutTargetS: 0,
               tiroirBranch: branch,
-              lateralX: branch === 2 ? 0 : oppTrackX,
-              tailLateralX: branch === 2 ? 0 : oppTrackX,
+              lateralX: branch === 2 ? 0 : -3.6,
+              tailLateralX: branch === 2 ? 0 : -3.6,
               recoveryRegulationMode: recModeTir1,
               recoveryHoldStopsLeft: recStopsTir1,
             };
@@ -15070,7 +14380,7 @@ export class TramSimulationEngine {
           }
           opp.s = Math.max(depotTargetS, opp.s - opp.speedMs * dt);
           opp.lateralX = evaluateOrlyDepotBranchX(opp.s, 0, 'NORTHBOUND');
-          opp.tailLateralX = evaluateOrlyDepotBranchX(opp.s + tramLen, 0, 'NORTHBOUND');
+          opp.tailLateralX = evaluateOrlyDepotBranchX(opp.s + TRAM_LENGTH_M, 0, 'NORTHBOUND');
           continue;
         }
       }
@@ -15106,7 +14416,7 @@ export class TramSimulationEngine {
         if (opp.doorState === 'OPENING' && opp.dwellTimer <= 4.6) {
           opp.doorState = 'OPEN';
         } else if (opp.doorState === 'OPEN' && opp.dwellTimer <= 0) {
-          const oppLoadRatio = (opp.passengerCount ?? 95) / Math.max(1, opp.maxPassengers ?? maxPax);
+          const oppLoadRatio = (opp.passengerCount ?? 95) / Math.max(1, opp.maxPassengers ?? 300);
           if (
             this.sandbox.autoIncidentsEnabled &&
             (this.sandbox.incidentFrequency ?? 'NORMAL') !== 'OFF' &&
@@ -15118,7 +14428,7 @@ export class TramSimulationEngine {
             opp.dwellTimer = 4.5 + Math.random() * 4.0;
             opp.delayedReason = 'Forte affluence : blocage porte';
             if (this.sandbox.timeScale <= 20) {
-              const sa = this.getTramSpatialAudio(opp.s + tramLen, opp.s, opp.lateralX ?? oppTrackX, 75);
+              const sa = this.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
               if (sa.gain > 0.04) audioEngine.playDoorBlockedBeep(sa.gain, this.sandbox.timeScale, sa.pan);
             }
             continue;
@@ -15126,7 +14436,7 @@ export class TramSimulationEngine {
           opp.doorState = 'CLOSING';
           opp.dwellTimer = 6.0;
           if (this.sandbox.timeScale <= 20) {
-            const sa = this.getTramSpatialAudio(opp.s + tramLen, opp.s, opp.lateralX ?? oppTrackX, 75);
+            const sa = this.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
             if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, this.sandbox.timeScale, sa.pan);
           }
         } else if (opp.doorState === 'CLOSING' && opp.dwellTimer <= 0) {
@@ -15157,7 +14467,7 @@ export class TramSimulationEngine {
         opp.s -= opp.speedMs * dt;
         opp.delayedReason = 'Trafic interrompu (PCC)';
         opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-        opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+        opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
         continue;
       } else if (!interruptionStaging && opp.delayedReason?.startsWith('Trafic interrompu')) {
         opp.delayedReason = null;
@@ -15193,7 +14503,7 @@ export class TramSimulationEngine {
             opp.s = Math.max(provTermS + 8, opp.s - opp.speedMs * dt);
             opp.delayedReason = 'Zone interrompue · Sans voyageurs';
             opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-            opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+            opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
             continue;
           }
           opp.delayedReason = 'Réacheminement HLP vers zone active';
@@ -15220,7 +14530,7 @@ export class TramSimulationEngine {
       } else if (this.originSwitch && opp.s <= this.originSwitch.s + 210 && opp.s > this.originSwitch.switchStartS + 4) {
         opp.turnoutTargetS = 0;
         const estArrSec =
-          this.telemetry.simTimeSec + Math.max(0, (opp.s + tramLen) / Math.max(4, opp.speedMs || 7));
+          this.telemetry.simTimeSec + Math.max(0, (opp.s + 45) / Math.max(4, opp.speedMs || 7));
         opp.useDiagonalTurnout = this.shouldUseTerminusFastDiagonal(
           'TRACK1_FROM_ORIGIN',
           0,
@@ -15233,7 +14543,7 @@ export class TramSimulationEngine {
       // Auto-nettoyage du saut d'arrêt une fois la station dépassée (> 14 m)
       if (opp.skipNextStop && opp.skipTargetStationId) {
         const skipSt = this.stationById.get(opp.skipTargetStationId);
-        if (skipSt && opp.s < skipSt.s - tramLen - 14) {
+        if (skipSt && opp.s < skipSt.s - 45 - 14) {
           opp.skipNextStop = false;
           opp.skipTargetStationId = null;
           opp.skipTargetStationName = null;
@@ -15247,7 +14557,7 @@ export class TramSimulationEngine {
       const oppAccelRate = Math.max(0.68, Math.min(0.95, 0.58 + oppMu * 1.6));
       const oppLookaheadM = 420;
 
-      // Find next opposite station stop point ahead in decreasing s (nose stops at st.s - tramLen)
+      // Find next opposite station stop point ahead in decreasing s (nose stops at st.s - 45, donc -45 à l'origine)
       let targetStopS: number | null = null;
       let targetStationId: string | null = null;
       let targetStationObj: RouteStation | null = null;
@@ -15262,14 +14572,14 @@ export class TramSimulationEngine {
           opp.provisionalShortTurnS ?? undefined
         );
         if (nearestIntSt) {
-          targetStopS = nearestIntSt.s - tramLen;
+          targetStopS = nearestIntSt.s - 45;
           targetStationId = nearestIntSt.id;
           targetStationObj = nearestIntSt;
         }
       } else {
         for (let i = this.stations.length - 1; i >= 0; i--) {
           const st = this.stations[i];
-          const stopNoseS = st.s - tramLen;
+          const stopNoseS = st.s - 45;
           const isOppPersonalTp =
             opp.provisionalShortTurnS != null &&
             Math.abs(st.s - opp.provisionalShortTurnS) < 12;
@@ -15376,7 +14686,7 @@ export class TramSimulationEngine {
         }
       } else if (this.originSwitch && opp.s > this.originSwitch.s + 2.5 && opp.s - this.originSwitch.s < oppLookaheadM) {
         const diagBlocked = Boolean(opp.useDiagonalTurnout) && !this.isTrack1OriginDepartureClear(opp.id);
-          const arrivalPlatBusy =
+        const arrivalPlatBusy =
           !opp.useDiagonalTurnout &&
           (this.oppositeTrams.some(
             (other) =>
@@ -15384,7 +14694,7 @@ export class TramSimulationEngine {
               !other.useDiagonalTurnout &&
               other.turnaroundPhase !== 'TO_DEPOT' &&
               other.s <= 10 &&
-              other.s + tramLen >= -48
+              other.s + TRAM_LENGTH_M >= -48
           ) ||
             (!this.tram.onDepartureTrack &&
               cabPos.cabBX < -1.8 &&
@@ -15448,11 +14758,11 @@ export class TramSimulationEngine {
         if (j === idx) continue;
         const other = this.oppositeTrams[j];
         if (
-          Math.abs((other.lateralX ?? this.getOppTrackOffsetAt(other.s)) - (opp.lateralX ?? oppTrackX)) < 1.8 &&
+          Math.abs((other.lateralX ?? -3.6) - (opp.lateralX ?? -3.6)) < 1.8 &&
           other.s < opp.s &&
           opp.s - other.s < oppLookaheadM
         ) {
-          const candStop = Math.min(opp.s, other.s + tramLen + 18);
+          const candStop = Math.min(opp.s, other.s + TRAM_LENGTH_M + 18);
           gapStopS = gapStopS === null ? candStop : Math.max(gapStopS, candStop);
         }
       }
@@ -15504,7 +14814,7 @@ export class TramSimulationEngine {
         const other = this.oppositeTrams[j];
         if ((other.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
         if (other.s < opp.s) {
-          const gM = Math.max(0, opp.s - (other.s + tramLen));
+          const gM = Math.max(0, opp.s - (other.s + TRAM_LENGTH_M));
           if (gM < oppLeaderGapM) oppLeaderGapM = gM;
           if (opp.s - other.s <= 2600) {
             const otherDelay =
@@ -15633,7 +14943,7 @@ export class TramSimulationEngine {
             opp.speedMs = Math.max(0, opp.speedMs - (oppMaxBrakeDecel + 0.55) * dt);
             opp.s -= opp.speedMs * dt;
             opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-            opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+            opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
             continue;
           }
           const prevSpdMs = opp.speedMs;
@@ -15643,7 +14953,7 @@ export class TramSimulationEngine {
           opp.doorState = 'OPENING';
           opp.lastServedStationId = targetStationId;
           if (this.sandbox.timeScale <= 20) {
-            const sa = this.getTramSpatialAudio(opp.s + tramLen, opp.s, opp.lateralX ?? oppTrackX, 75);
+            const sa = this.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
             if (sa.gain > 0.04) {
               if (prevSpdMs > 0.3 && this.sandbox.timeScale <= 8) audioEngine.playBrakeStopSqueak(sa.gain * 0.7, sa.pan);
               audioEngine.playDoorChime(false, sa.gain, this.sandbox.timeScale, sa.pan);
@@ -15668,7 +14978,7 @@ export class TramSimulationEngine {
               if (this.walk.insideTram && this.walk.ridingTramId === opp.id) {
                 this.walk.ridingTramId = newId;
               }
-              const nextNoseS = opp.s + tramLen;
+              const nextNoseS = opp.s + TRAM_LENGTH_M;
               const depSec = isOppTpHere
                 ? this.telemetry.simTimeSec + 16
                 : this.computeRegulatedDepartureSec(
@@ -15697,7 +15007,7 @@ export class TramSimulationEngine {
                   ? getScheduledTimeAtPosition(this.stations, nextNoseS) - this.telemetry.simTimeSec
                   : 0,
                 passengerCount: opp.passengerCount ?? 0,
-                maxPassengers: opp.maxPassengers ?? maxPax,
+                maxPassengers: opp.maxPassengers ?? 300,
                 alightBeforeBoardPending: (opp.passengerCount ?? 0) > 0,
                 turnaroundPhase: 'AT_DEPARTURE_PLATFORM',
                 turnaroundTimer: 7.5,
@@ -15719,7 +15029,7 @@ export class TramSimulationEngine {
               convertedToAheadIds.add(opp.id);
               continue;
             }
-            // Arrivée au terminus origine : dépose voyageurs avant garage/tiroir
+            // Arrivée au terminus origine (s = -45) : dépose voyageurs avant garage/tiroir
             opp.turnaroundPhase = 'AT_ARRIVAL_PLATFORM';
             opp.turnoutTargetS = targetStationObj!.s;
             opp.useDiagonalTurnout = isOppTpHere ? true : opp.useDiagonalTurnout;
@@ -15808,7 +15118,7 @@ export class TramSimulationEngine {
             }
           }
           opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+          opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
           continue;
         } else if (!isStationArrival && dist <= 1.5) {
           // Arrêt net sans aucun rampement au rouge ou derrière une rame
@@ -15835,7 +15145,7 @@ export class TramSimulationEngine {
 
       opp.s -= opp.speedMs * dt;
       opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-      opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLen);
+      opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
     }
 
     if (convertedToAheadIds.size > 0) {
@@ -17658,9 +16968,9 @@ export class TramSimulationEngine {
           turnoutTargetS: orlyS,
           tiroirBranch: 1,
           lateralX: evaluateOrlyDepotBranchX(spawnS, orlyS, 'SOUTHBOUND'),
-          tailLateralX: evaluateOrlyDepotBranchX(spawnS + this.getTramLengthM(), orlyS, 'SOUTHBOUND'),
+          tailLateralX: evaluateOrlyDepotBranchX(spawnS + TRAM_LENGTH_M, orlyS, 'SOUTHBOUND'),
           passengerCount: 0,
-          maxPassengers: this.getMaxPassengers(),
+          maxPassengers: 300,
           scheduleLeadSec: 0,
           scheduleDelaySec: 0,
         });
@@ -17715,7 +17025,7 @@ export class TramSimulationEngine {
           scheduleLeadSec: 0,
           scheduleDelaySec: 0,
           passengerCount: 0,
-          maxPassengers: this.getMaxPassengers(),
+          maxPassengers: 300,
           turnaroundPhase: 'FROM_DEPOT',
           turnaroundTimer: 0,
           returnDepartureSimSec: depSec,
@@ -17723,7 +17033,7 @@ export class TramSimulationEngine {
           turnoutTargetS: 0,
           tiroirBranch: 1,
           lateralX: evaluateOrlyDepotBranchX(spawnS, 0, 'NORTHBOUND'),
-          tailLateralX: evaluateOrlyDepotBranchX(spawnS - this.getTramLengthM(), 0, 'NORTHBOUND'),
+          tailLateralX: evaluateOrlyDepotBranchX(spawnS - TRAM_LENGTH_M, 0, 'NORTHBOUND'),
         });
         const msg = `PCC Régulation T9 : Rame de réserve sortie du dépôt d’Orly via le tiroir 1 (départ ${this.formatClockHhMm(depSec)}).`;
         this.pccMessage = { id: this.bannerSeq++, text: msg, expiresAt: now + 9 };
@@ -17755,8 +17065,7 @@ export class TramSimulationEngine {
     const now = this.telemetry.simTimeSec;
     const hwSec = this.getEffectiveHeadwayPhysicalSec();
     const delayThresh = Math.max(210, hwSec * 1.2);
-    const tramLen = this.getTramLengthM();
-    const crossoverIds = this.getCrossoverStationIds();
+    const crossoverIds = ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules'];
 
     for (const a of this.aheadTrams) {
       if ((a.turnaroundPhase ?? 'NONE') !== 'NONE' || a.provisionalShortTurnS != null) continue;
@@ -17773,9 +17082,9 @@ export class TramSimulationEngine {
 
       // Vérifie un trou marqué dans le sens opposé en aval de cette station
       const oppGapSec = this.oppositeTrams
-        .filter((o) => (o.turnaroundPhase ?? 'NONE') === 'NONE' && o.s >= candidate.s - tramLen)
+        .filter((o) => (o.turnaroundPhase ?? 'NONE') === 'NONE' && o.s >= candidate.s - 45)
         .reduce((minSec, o) => {
-          const dt = this.getOppScheduleElapsedAt(o.s) - this.getOppScheduleElapsedAt(candidate.s - tramLen);
+          const dt = this.getOppScheduleElapsedAt(o.s) - this.getOppScheduleElapsedAt(candidate.s - 45);
           return Math.min(minSec, Math.max(0, dt));
         }, 9999);
       if (oppGapSec >= Math.max(hwSec * 1.65, 420) && this.isTrack2TerminusDepartureClear(candidate.s, a.id)) {
@@ -17804,7 +17113,6 @@ export class TramSimulationEngine {
     const destLabel = this.getCanonicalForwardDest();
     const headwaySec = this.getEffectiveHeadwayPhysicalSec();
     const origDep = this.stations[0]?.scheduledDepartureSec ?? 0;
-    const maxPax = this.getMaxPassengers();
 
     // 1. Rames précédentes devant (+1×H .. +20×H) espacées exactement de headwaySec
     for (let k = 1; k <= 20; k++) {
@@ -17815,7 +17123,7 @@ export class TramSimulationEngine {
       }
       if (this.aheadTrams.some((a) => Math.abs(a.s - schedS) < 110)) continue;
       const progressFrac = Math.max(0, Math.min(1, schedS / this.routeLengthM));
-      const initPax = Math.min(Math.round(maxPax * 0.88), Math.round(92 + progressFrac * (maxPax * 0.55) + (k % 3) * 8));
+      const initPax = Math.min(278, Math.round(92 + progressFrac * 172 + (k % 3) * 8));
       this.aheadTrams.push({
         id: `ahead-${this.aiSeq++}`,
         s: schedS,
@@ -17829,7 +17137,7 @@ export class TramSimulationEngine {
         destinationLabel: destLabel,
         scheduleLeadSec: leadSec,
         passengerCount: initPax,
-        maxPassengers: maxPax,
+        maxPassengers: 300,
         turnaroundPhase: 'NONE',
         turnaroundTimer: 0,
         returnDepartureSimSec: null,
@@ -17870,8 +17178,8 @@ export class TramSimulationEngine {
         delayTimer: 0,
         destinationLabel: destLabel,
         scheduleLeadSec: leadSec,
-        passengerCount: Math.max(24, Math.round(40 + progressFrac * (maxPax * 0.45))),
-        maxPassengers: maxPax,
+        passengerCount: Math.max(24, Math.round(40 + progressFrac * 140)),
+        maxPassengers: 300,
         turnaroundPhase: 'NONE',
         turnaroundTimer: 0,
         returnDepartureSimSec: null,
@@ -17907,7 +17215,7 @@ export class TramSimulationEngine {
           destinationLabel: destLabel,
           scheduleLeadSec: origDep,
           passengerCount: 22,
-          maxPassengers: maxPax,
+          maxPassengers: 300,
           turnaroundPhase: 'AT_DEPARTURE_PLATFORM',
           turnaroundTimer: 8,
           returnDepartureSimSec: nextDep1,
@@ -17946,8 +17254,6 @@ export class TramSimulationEngine {
     const convertedToOppIds = new Set<string>();
     const newlyConvertedOpp: OppositeTram[] = [];
 
-    const tramLen = this.getTramLengthM();
-    const maxPax = this.getMaxPassengers();
     for (let idx = 0; idx < this.aheadTrams.length; idx++) {
       const ahead = this.aheadTrams[idx];
       const aheadSchedTime = this.telemetry.simTimeSec + ahead.scheduleLeadSec;
@@ -18102,7 +17408,7 @@ export class TramSimulationEngine {
             ahead.s = Math.min(targetDepS, ahead.s + ahead.speedMs * dt);
           }
           ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
           continue;
         }
 
@@ -18181,7 +17487,7 @@ export class TramSimulationEngine {
             ahead.doorState = 'CLOSING';
             ahead.dwellTimer = 6.0;
             if (this.sandbox.timeScale <= 20) {
-              const sa = this.getTramSpatialAudio(ahead.s, ahead.s - tramLen, ahead.lateralX ?? 0, 75);
+              const sa = this.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
               if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, this.sandbox.timeScale, sa.pan);
             }
             continue;
@@ -18219,7 +17525,7 @@ export class TramSimulationEngine {
           ahead.speedMs = 0;
           ahead.braking = false;
           ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
           if (ahead.returnDepartureSimSec === null || ahead.returnDepartureSimSec === undefined) {
             if (ahead.retiringToOrlyDepot && this.direction === 'SOUTHBOUND') {
               ahead.returnDepartureSimSec = null;
@@ -18245,7 +17551,7 @@ export class TramSimulationEngine {
               ahead.doorState = 'CLOSING';
               ahead.dwellTimer = 6.0;
               if (this.sandbox.timeScale <= 20) {
-                const sa = this.getTramSpatialAudio(ahead.s, ahead.s - tramLen, ahead.lateralX ?? 0, 75);
+                const sa = this.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
                 if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, this.sandbox.timeScale, sa.pan);
               }
             } else if (ahead.doorState === 'CLOSING' && ahead.dwellTimer <= 0) {
@@ -18276,10 +17582,9 @@ export class TramSimulationEngine {
               ? (this.recoveryAssignSeq++ % 2 === 0 ? 'RECOVER_HOLD' : 'RECOVER_SLOW')
               : 'NONE';
             const recStops2 = isRec2 ? 2 + (this.recoveryAssignSeq % 2) : 0;
-            const oppX = this.getOppTrackOffsetAt(ahead.s - tramLen);
             newlyConvertedOpp.push({
               id: newId,
-              s: ahead.s - tramLen,
+              s: ahead.s - TRAM_LENGTH_M,
               speedMs: 0,
               doorState: 'OPENING',
               dwellTimer: 10,
@@ -18305,8 +17610,8 @@ export class TramSimulationEngine {
               skipNextStop: false,
               skipTargetStationId: null,
               skipTargetStationName: null,
-              lateralX: oppX,
-              tailLateralX: oppX,
+              lateralX: -3.6,
+              tailLateralX: -3.6,
               passengerCount: 0,
               maxPassengers: ahead.maxPassengers,
               scheduleLeadSec: delayEst,
@@ -18384,7 +17689,7 @@ export class TramSimulationEngine {
             ahead.s = Math.min(effTargetS, ahead.s + ahead.speedMs * dt);
           }
           ahead.lateralX = evaluateOrlyDepotBranchX(ahead.s, 0, 'NORTHBOUND');
-          ahead.tailLateralX = evaluateOrlyDepotBranchX(ahead.s - tramLen, 0, 'NORTHBOUND');
+          ahead.tailLateralX = evaluateOrlyDepotBranchX(ahead.s - TRAM_LENGTH_M, 0, 'NORTHBOUND');
           continue;
         }
 
@@ -18421,7 +17726,7 @@ export class TramSimulationEngine {
             ahead.s = Math.min(effStopS, ahead.s + ahead.speedMs * dt);
           }
           ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
           continue;
         }
 
@@ -18431,7 +17736,7 @@ export class TramSimulationEngine {
           ahead.braking = false;
           ahead.passengerCount = 0;
           ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
           ahead.turnaroundTimer = Math.max(0, (ahead.turnaroundTimer ?? 0) - dt);
 
           // Si la rame est au tiroir origine (ex: issue du dépôt en NORTHBOUND)
@@ -18508,10 +17813,9 @@ export class TramSimulationEngine {
               ? (this.recoveryAssignSeq++ % 2 === 0 ? 'RECOVER_HOLD' : 'RECOVER_SLOW')
               : 'NONE';
             const recStopsTir2 = isRecTir2 ? 2 + (this.recoveryAssignSeq % 2) : 0;
-            const oppX = this.getOppTrackOffsetAt(ahead.s - tramLen);
             newlyConvertedOpp.push({
               id: newId,
-              s: ahead.s - tramLen,
+              s: ahead.s - TRAM_LENGTH_M,
               speedMs: 0,
               doorState: 'CLOSED',
               dwellTimer: 0,
@@ -18538,8 +17842,8 @@ export class TramSimulationEngine {
               skipNextStop: false,
               skipTargetStationId: null,
               skipTargetStationName: null,
-              lateralX: branch === 2 ? oppX : 0,
-              tailLateralX: branch === 2 ? oppX : 0,
+              lateralX: branch === 2 ? -3.6 : 0,
+              tailLateralX: branch === 2 ? -3.6 : 0,
               passengerCount: 0,
               maxPassengers: ahead.maxPassengers,
               scheduleLeadSec: delayEst,
@@ -18575,7 +17879,7 @@ export class TramSimulationEngine {
           ahead.s = Math.min(depotTargetS, ahead.s + ahead.speedMs * dt);
           ahead.lateralX = evaluateOrlyDepotBranchX(ahead.s, this.routeLengthM, 'SOUTHBOUND');
           ahead.tailLateralX = evaluateOrlyDepotBranchX(
-            ahead.s - tramLen,
+            ahead.s - TRAM_LENGTH_M,
             this.routeLengthM,
             'SOUTHBOUND'
           );
@@ -18617,7 +17921,7 @@ export class TramSimulationEngine {
         if (ahead.doorState === 'OPENING' && ahead.dwellTimer <= 4.8) {
           ahead.doorState = 'OPEN';
         } else if (ahead.doorState === 'OPEN' && ahead.dwellTimer <= 0) {
-          const aheadLoadRatio = (ahead.passengerCount ?? 95) / Math.max(1, ahead.maxPassengers ?? maxPax);
+          const aheadLoadRatio = (ahead.passengerCount ?? 95) / Math.max(1, ahead.maxPassengers ?? 300);
           if (
             this.sandbox.autoIncidentsEnabled &&
             (this.sandbox.incidentFrequency ?? 'NORMAL') !== 'OFF' &&
@@ -18629,7 +17933,7 @@ export class TramSimulationEngine {
             ahead.dwellTimer = 4.5 + Math.random() * 4.0;
             ahead.delayedReason = 'Forte affluence : blocage porte';
             if (this.sandbox.timeScale <= 20) {
-              const sa = this.getTramSpatialAudio(ahead.s, ahead.s - tramLen, ahead.lateralX ?? 0, 75);
+              const sa = this.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
               if (sa.gain > 0.04) audioEngine.playDoorBlockedBeep(sa.gain, this.sandbox.timeScale, sa.pan);
             }
             continue;
@@ -18637,7 +17941,7 @@ export class TramSimulationEngine {
           ahead.doorState = 'CLOSING';
           ahead.dwellTimer = 6.0;
           if (this.sandbox.timeScale <= 20) {
-            const sa = this.getTramSpatialAudio(ahead.s, ahead.s - tramLen, ahead.lateralX ?? 0, 75);
+            const sa = this.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
             if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, this.sandbox.timeScale, sa.pan);
           }
         } else if (ahead.doorState === 'CLOSING' && ahead.dwellTimer <= 0) {
@@ -18668,7 +17972,7 @@ export class TramSimulationEngine {
         ahead.s += ahead.speedMs * dt;
         ahead.delayedReason = 'Trafic interrompu (PCC)';
         ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-        ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+        ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
         continue;
       } else if (!interruptionStaging && ahead.delayedReason?.startsWith('Trafic interrompu')) {
         ahead.delayedReason = null;
@@ -18690,7 +17994,7 @@ export class TramSimulationEngine {
           ahead.speedMs = Math.max(0, ahead.speedMs - 1.4 * dt);
           ahead.s += ahead.speedMs * dt;
           ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
           continue;
         }
       }
@@ -18822,7 +18126,7 @@ export class TramSimulationEngine {
       }
       if (ahead.s < swS - 2.2 && swS - ahead.s < aheadLookaheadM) {
         const diagBlocked = Boolean(ahead.useDiagonalTurnout) && !this.isTrack2TerminusDepartureClear(targetTermS, ahead.id);
-          const arrivalPlatBusy =
+        const arrivalPlatBusy =
           !ahead.useDiagonalTurnout &&
           (this.aheadTrams.some(
             (other) =>
@@ -18830,7 +18134,7 @@ export class TramSimulationEngine {
               !other.useDiagonalTurnout &&
               other.turnaroundPhase !== 'TO_DEPOT' &&
               other.s >= targetTermS - 48 &&
-              other.s - tramLen <= targetTermS + 2
+              other.s - TRAM_LENGTH_M <= targetTermS + 2
           ) ||
             (!this.tram.onDepartureTrack &&
               Math.abs(cabPos.cabAX) < 1.8 &&
@@ -18901,7 +18205,7 @@ export class TramSimulationEngine {
           other.s > ahead.s &&
           other.s - ahead.s < aheadLookaheadM
         ) {
-          const candStop = Math.max(ahead.s, other.s - tramLen - 18);
+          const candStop = Math.max(ahead.s, other.s - TRAM_LENGTH_M - 18);
           aheadGapStopS = aheadGapStopS === null ? candStop : Math.min(aheadGapStopS, candStop);
         }
       }
@@ -18949,7 +18253,7 @@ export class TramSimulationEngine {
         const other = this.aheadTrams[j];
         if ((other.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
         if (other.s > ahead.s) {
-          const gM = Math.max(0, other.s - tramLen - ahead.s);
+          const gM = Math.max(0, other.s - TRAM_LENGTH_M - ahead.s);
           if (gM < aheadLeaderGapM) aheadLeaderGapM = gM;
           if (other.s - ahead.s <= 2600) {
             const otherDelay =
@@ -19079,7 +18383,7 @@ export class TramSimulationEngine {
             ahead.speedMs = Math.max(0, ahead.speedMs - (aheadMaxBrakeDecel + 0.55) * dt);
             ahead.s += ahead.speedMs * dt;
             ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-            ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+            ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
             continue;
           }
           const prevSpdMs = ahead.speedMs;
@@ -19089,7 +18393,7 @@ export class TramSimulationEngine {
           ahead.doorState = 'OPENING';
           ahead.lastServedStationId = targetStation!.id;
           if (this.sandbox.timeScale <= 20) {
-            const sa = this.getTramSpatialAudio(ahead.s, ahead.s - tramLen, ahead.lateralX ?? 0, 75);
+            const sa = this.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
             if (sa.gain > 0.04) {
               if (prevSpdMs > 0.3 && this.sandbox.timeScale <= 8) audioEngine.playBrakeStopSqueak(sa.gain * 0.7, sa.pan);
               audioEngine.playDoorChime(false, sa.gain, this.sandbox.timeScale, sa.pan);
@@ -19126,10 +18430,9 @@ export class TramSimulationEngine {
                 ? (this.recoveryAssignSeq++ % 2 === 0 ? 'RECOVER_HOLD' : 'RECOVER_SLOW')
                 : 'NONE';
               const recStops2 = isRec2 ? 2 + (this.recoveryAssignSeq % 2) : 0;
-              const oppX = this.getOppTrackOffsetAt(ahead.s - tramLen);
               newlyConvertedOpp.push({
                 id: newId,
-                s: ahead.s - tramLen,
+                s: ahead.s - TRAM_LENGTH_M,
                 speedMs: 0,
                 doorState: 'OPENING',
                 dwellTimer: 10.5,
@@ -19155,8 +18458,8 @@ export class TramSimulationEngine {
                 skipNextStop: false,
                 skipTargetStationId: null,
                 skipTargetStationName: null,
-                lateralX: oppX,
-                tailLateralX: oppX,
+                lateralX: -3.6,
+                tailLateralX: -3.6,
                 passengerCount: ahead.passengerCount,
                 maxPassengers: ahead.maxPassengers,
                 alightBeforeBoardPending: ahead.passengerCount > 0,
@@ -19265,7 +18568,7 @@ export class TramSimulationEngine {
             }
           }
           ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+          ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
           continue;
         } else if (!isStationArrival && dist <= 1.5) {
           // Arrêt ferme sans aucun rampement au signal ou en file
@@ -19292,7 +18595,7 @@ export class TramSimulationEngine {
 
       ahead.s += ahead.speedMs * dt;
       ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-      ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLen);
+      ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
     }
 
     if (convertedToOppIds.size > 0) {
@@ -19312,7 +18615,7 @@ export class TramSimulationEngine {
           Math.abs((ahead.lateralX ?? 0) - this.tram.lateralX) < 1.8 &&
           ahead.s > this.tram.s
         ) {
-          const gap = ahead.s - tramLen - this.tram.s;
+          const gap = ahead.s - TRAM_LENGTH_M - this.tram.s;
           if (closestGap === null || gap < closestGap) {
             closestGap = gap;
             closestReason = ahead.delayedReason;
@@ -20791,7 +20094,7 @@ export class TramSimulationEngine {
         for (let ai = 0; ai < this.aheadTrams.length; ai++) {
           const a = this.aheadTrams[ai];
           const ad = ix.s - a.s;
-          if (ad < (roadIsGreen ? halfSpanS : 62) && ad > -(tramLenVeh + halfSpanS)) {
+          if (ad < (roadIsGreen ? halfSpanS : 62) && ad > -(TRAM_LENGTH_M + halfSpanS)) {
             tramNearRing = true;
             break;
           }
@@ -20801,7 +20104,7 @@ export class TramSimulationEngine {
         for (let oi = 0; oi < this.oppositeTrams.length; oi++) {
           const o = this.oppositeTrams[oi];
           const od = o.s - ix.s;
-          if (od < (roadIsGreen ? halfSpanS : 62) && od > -(tramLenVeh + halfSpanS)) {
+          if (od < (roadIsGreen ? halfSpanS : 62) && od > -(TRAM_LENGTH_M + halfSpanS)) {
             tramNearRing = true;
             break;
           }
@@ -21158,7 +20461,7 @@ export class TramSimulationEngine {
         if (!tramNearBox) {
           for (let ai = 0; ai < this.aheadTrams.length; ai++) {
             const ad = ix.s - this.aheadTrams[ai].s;
-            if (ad < halfBoxClear && ad > -(tramLenVeh + halfBoxClear)) {
+            if (ad < halfBoxClear && ad > -(TRAM_LENGTH_M + halfBoxClear)) {
               tramNearBox = true;
               break;
             }
@@ -21167,7 +20470,7 @@ export class TramSimulationEngine {
         if (!tramNearBox) {
           for (let oi = 0; oi < this.oppositeTrams.length; oi++) {
             const od = this.oppositeTrams[oi].s - ix.s;
-            if (od < halfBoxClear && od > -(tramLenVeh + halfBoxClear)) {
+            if (od < halfBoxClear && od > -(TRAM_LENGTH_M + halfBoxClear)) {
               tramNearBox = true;
               break;
             }
@@ -21317,13 +20620,12 @@ export class TramSimulationEngine {
     const approachExcludeId = playerApproaching ? 'PLAYER' : aheadApproaching?.id;
     const cabPos = this.getCabWorldPositions();
 
-    const tramLen = this.getTramLengthM();
     const bladesBusy =
       this.aheadTrams.some(
         (a) =>
           (a.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT' &&
           a.s > sw.s + 1 &&
-          a.s - tramLen < sw.switchEndS - 1
+          a.s - TRAM_LENGTH_M < sw.switchEndS - 1
       ) ||
       (!playerApproaching &&
         this.tram.s > sw.s + 1 &&
@@ -21337,14 +20639,14 @@ export class TramSimulationEngine {
           a.id !== approachExcludeId &&
           !a.useDiagonalTurnout &&
           (a.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT' &&
-          a.s >= activeTermS - (tramLen + 2) &&
-          a.s - tramLen < activeTermS + 2
+          a.s >= activeTermS - 46 &&
+          a.s - TRAM_LENGTH_M < activeTermS + 2
       ) ||
         (!playerApproaching &&
           !this.tram.onDepartureTrack &&
           this.tram.terminusPhase !== 'TO_DEPOT' &&
           Math.abs(cabPos.cabAX) < 1.8 &&
-          cabPos.cabAS >= activeTermS - (tramLen + 2) &&
+          cabPos.cabAS >= activeTermS - 46 &&
           cabPos.cabBS < activeTermS + 2));
 
     const diagTargetBusy =
@@ -21459,13 +20761,12 @@ export class TramSimulationEngine {
     }
 
     const approachExcludeId = playerApproachingOrigin ? 'PLAYER' : oppApproaching?.id;
-    const tramLen = this.getTramLengthM();
     const bladesBusy =
       this.oppositeTrams.some(
         (o) =>
           (o.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT' &&
           o.s <= sw.s - 1 &&
-          o.s + tramLen >= sw.switchEndS + 1
+          o.s + TRAM_LENGTH_M >= sw.switchEndS + 1
       ) ||
       (!playerApproachingOrigin &&
         this.tram.s < sw.s - 1 &&
@@ -21480,14 +20781,14 @@ export class TramSimulationEngine {
           (o.turnaroundPhase ?? 'NONE') !== 'TO_DEPOT' &&
           !o.useDiagonalTurnout &&
           o.s <= anchorS + 2 &&
-          o.s + tramLen >= anchorS - (tramLen + 2)
+          o.s + TRAM_LENGTH_M >= anchorS - 47
       ) ||
         (!playerApproachingOrigin &&
           !this.tram.onDepartureTrack &&
           this.tram.terminusPhase !== 'TO_DEPOT' &&
           cabPos.cabBX < -1.8 &&
           Math.min(cabPos.cabAS, cabPos.cabBS) <= anchorS + 2 &&
-          Math.max(cabPos.cabAS, cabPos.cabBS) >= anchorS - (tramLen + 2)));
+          Math.max(cabPos.cabAS, cabPos.cabBS) >= anchorS - 47));
 
     const prevAspect = sw.aspect;
     const diagBusy =
@@ -21555,13 +20856,12 @@ export class TramSimulationEngine {
                 a.turnaroundPhase === 'TO_DEPOT' ||
                 a.s >= orlyS - 20)
           ));
-      const tramLenDep = this.getTramLengthM();
       const depotThroatBusy =
         this.aheadTrams.some(
           (a) =>
             a.turnaroundPhase === 'TO_DEPOT' &&
             a.s > orlyS + 158 &&
-            a.s - tramLenDep < orlyS + 230
+            a.s - TRAM_LENGTH_M < orlyS + 230
         ) ||
         this.oppositeTrams.some(
           (o) =>
@@ -21588,13 +20888,12 @@ export class TramSimulationEngine {
               o.turnaroundPhase === 'TO_DEPOT' ||
               o.s <= 20)
         );
-      const tramLenDep = this.getTramLengthM();
       const depotThroatBusy =
         this.oppositeTrams.some(
           (o) =>
             o.turnaroundPhase === 'TO_DEPOT' &&
             o.s < -210 &&
-            o.s + tramLenDep > -285
+            o.s + TRAM_LENGTH_M > -285
         ) ||
         this.aheadTrams.some(
           (a) =>
@@ -21826,9 +21125,8 @@ export class TramSimulationEngine {
           platformSide: this.getPlatformSideForActiveCab(rawAtPlatform),
         }
       : null;
-    const tramLenSnap = this.getTramLengthM();
     const platformErr = atPlatform
-      ? Math.round((this.tram.s - (this.tram.activeCab === 'B' ? atPlatform.s - tramLenSnap : atPlatform.s)) * 10) / 10
+      ? Math.round((this.tram.s - (this.tram.activeCab === 'B' ? atPlatform.s - 45 : atPlatform.s)) * 10) / 10
       : null;
 
     const delaySeconds = this.computeCurrentDelaySeconds();
@@ -21837,7 +21135,7 @@ export class TramSimulationEngine {
     if (this.tram.activeCab === 'A') {
       for (const ahead of this.aheadTrams) {
         if (Math.abs((ahead.lateralX ?? 0) - this.tram.lateralX) < 1.8 && ahead.s > this.tram.s) {
-          const gap = Math.max(0, Math.round(ahead.s - tramLenSnap - this.tram.s));
+          const gap = Math.max(0, Math.round(ahead.s - TRAM_LENGTH_M - this.tram.s));
           if (aheadTramDistanceM === null || gap < aheadTramDistanceM) {
             aheadTramDistanceM = gap;
           }
@@ -21845,8 +21143,8 @@ export class TramSimulationEngine {
       }
     } else {
       for (const opp of this.oppositeTrams) {
-        if (Math.abs((opp.lateralX ?? this.getOppTrackOffsetAt(opp.s)) - this.tram.lateralX) < 1.8 && opp.s < this.tram.s) {
-          const gap = Math.max(0, Math.round(this.tram.s - (opp.s + tramLenSnap)));
+        if (Math.abs((opp.lateralX ?? -3.6) - this.tram.lateralX) < 1.8 && opp.s < this.tram.s) {
+          const gap = Math.max(0, Math.round(this.tram.s - (opp.s + TRAM_LENGTH_M)));
           if (aheadTramDistanceM === null || gap < aheadTramDistanceM) {
             aheadTramDistanceM = gap;
           }
@@ -21891,7 +21189,7 @@ export class TramSimulationEngine {
       }
     } else {
       for (const opp of this.oppositeTrams) {
-        if (Math.abs((opp.lateralX ?? this.getOppTrackOffsetAt(opp.s)) - this.tram.lateralX) < 1.8 && opp.s > cabPos.cabAS) {
+        if (Math.abs((opp.lateralX ?? -3.6) - this.tram.lateralX) < 1.8 && opp.s > cabPos.cabAS) {
           const gap = Math.max(0, Math.round(opp.s - cabPos.cabAS));
           if (closestBehindDistanceM === null || gap < closestBehindDistanceM) {
             closestBehindDistanceM = gap;
@@ -22010,49 +21308,6 @@ export class TramSimulationEngine {
         }
         return this.cachedPccLogSnapshot;
       })(),
-      m7Branch: this.lineId === 'M7' ? this.m7Branch : undefined,
-      m7BranchMode: this.lineId === 'M7' ? this.m7BranchMode : undefined,
-      m7ActiveDepot: this.lineId === 'M7' ? this.m7ActiveDepot : undefined,
-      m7Bifurcation: this.lineId === 'M7' && this.m7Bifurcation ? { ...this.m7Bifurcation } : null,
-      m7InterruptedBranch: this.lineId === 'M7' ? this.m7InterruptedBranch : 'NONE',
-      m7DepotStatusLabel: this.lineId === 'M7' ? this.m7DepotStatusLabel : null,
-      m7SecondaryBranch: this.lineId === 'M7' ? this.m7SecondaryBranch : undefined,
-      m7SecondaryBranchTrains:
-        this.lineId === 'M7'
-          ? this.m7SecondaryBranchTrains.map((t) => ({ ...t }))
-          : undefined,
-      m7SecondaryBranchStations:
-        this.lineId === 'M7'
-          ? this.m7SecondaryBranchStations.map((st) => ({ ...st }))
-          : undefined,
-      epeLog: this.lineId === 'M7' ? this.epeLog.slice(-40) : undefined,
-      epeSummary: this.lineId === 'M7' ? this.getEpeSummary() : null,
-      brakeAssistAutoEnabled: this.brakeAssistAutoEnabled,
-      brakingAssist: (() => {
-        const targetSt = this.stations[this.nextStationIndex];
-        if (!targetSt) return null;
-        const atPlat = Boolean(
-          this.stations.find(
-            (st) =>
-              Math.abs(st.s - this.tram.s) <= 4.2 &&
-              Math.abs(this.tram.speedKmh) < 1.2 &&
-              !st.served
-          ) ||
-            (this.tram.doorState !== 'CLOSED' &&
-              this.stations.some((st) => Math.abs(st.s - this.tram.s) <= 5.5))
-        );
-        const rawDist = targetSt.s - this.tram.s;
-        return computeBrakingAssist({
-          distToStopM: rawDist,
-          speedKmh: Math.abs(this.tram.speedKmh),
-          speedLimitKmh: limitKmh,
-          gradePerMille: getSmoothGradePerMilleAt(this.segments, this.tram.s),
-          lineId: this.lineId,
-          atPlatform: atPlat,
-          platformErrorM: atPlat ? -rawDist : undefined,
-          autoBrakeEnabled: this.brakeAssistAutoEnabled,
-        });
-      })(),
       playerPaceMode: this.playerPaceMode,
       pendingPlayerPaceMode: this.pendingPlayerPaceMode,
       pendingPlayerPaceApplyAtSimSec: this.pendingPlayerPaceApplyAtSimSec,
@@ -22170,7 +21425,7 @@ export class TramSimulationEngine {
     const interruptedZone = isBeyondProvisional || isTrafficInterrupted || isClosedStation;
     const svcMin = this.getCurrentServiceMinuteContinuous();
     const isEndOfServiceTime = svcMin >= 1500;
-    const sielKey = `${this.m7Branch}|${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.interruptionZoneMinS ?? 'none'}|${this.interruptionZoneMaxS ?? 'none'}|${interruptedZone ? 1 : 0}|${isClosedStation ? 1 : 0}|${stationIncidentLabel ?? ''}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${isEndOfServiceTime ? 1 : 0}|${this.playerLockedToOrlyDepot ? 1 : 0}|${Math.round(this.tram.s / 35)}`;
+    const sielKey = `${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.interruptionZoneMinS ?? 'none'}|${this.interruptionZoneMaxS ?? 'none'}|${interruptedZone ? 1 : 0}|${isClosedStation ? 1 : 0}|${stationIncidentLabel ?? ''}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${isEndOfServiceTime ? 1 : 0}|${this.playerLockedToOrlyDepot ? 1 : 0}|${Math.round(this.tram.s / 35)}`;
     const cachedSiel = this.sielCache.get(stationId);
     if (cachedSiel && cachedSiel.bucket === sielBucket && cachedSiel.key === sielKey) {
       return cachedSiel.data;
@@ -23007,7 +22262,7 @@ export class TramSimulationEngine {
     }
 
     const dir2Raw: RawSielEntry[] = [];
-    const oppStopS = st.s - this.getTramLengthM();
+    const oppStopS = st.s - 45;
     const isTermDepPlatform = st.id === activeTerm.id;
     if (!isBeyondProvisional) {
       for (const opp of this.oppositeTrams) {
@@ -23373,23 +22628,6 @@ export class TramSimulationEngine {
           ? 'DERNIER TRAM · FIN DE SERVICE'
           : null;
 
-    const m7BranchDest =
-      this.lineId === 'M7' && (st.m7Branch === 'VILLEJUIF' || st.m7Branch === 'IVRY')
-        ? getM7BranchDestinationName(st.m7Branch)
-        : null;
-    const finalDir1Label =
-      m7BranchDest && this.direction === 'SOUTHBOUND' ? m7BranchDest : dir1Label;
-    const finalDir2Label =
-      m7BranchDest && this.direction === 'NORTHBOUND' ? m7BranchDest : dir2Label;
-    const finalDir1Arrivals =
-      m7BranchDest && this.direction === 'SOUTHBOUND'
-        ? dir1Arrivals.map((e) => ({ ...e, destinationLabel: m7BranchDest }))
-        : dir1Arrivals;
-    const finalDir2Arrivals =
-      m7BranchDest && this.direction === 'NORTHBOUND'
-        ? dir2Arrivals.map((e) => ({ ...e, destinationLabel: m7BranchDest }))
-        : dir2Arrivals;
-
     const sielResult: StationSielInfo = {
       stationId: st.id,
       stationName: st.name,
@@ -23403,12 +22641,12 @@ export class TramSimulationEngine {
             ? this.lineDisruption.message
             : null,
       interruptedZone,
-      dir1Label: finalDir1Label,
-      dir1Arrivals: finalDir1Arrivals,
+      dir1Label,
+      dir1Arrivals,
       dir1Stops: this.stations.map((s) => s.name),
       dir1EndOfService,
-      dir2Label: finalDir2Label,
-      dir2Arrivals: finalDir2Arrivals,
+      dir2Label,
+      dir2Arrivals,
       dir2Stops: [...this.stations].reverse().map((s) => s.name),
       dir2EndOfService,
       endOfService: sielEndOfService,
@@ -23516,10 +22754,9 @@ export class TramSimulationEngine {
     } else {
       const passTol = this.tram.doorState === 'CLOSED' ? 0.5 : 3.5;
       let bestIdx = this.stations.length - 1;
-      const tramLenB = this.getTramLengthM();
       for (let i = this.stations.length - 1; i >= 0; i--) {
         const st = this.stations[i];
-        const stopS = st.s - tramLenB;
+        const stopS = st.s - 45;
         const isFinalB = st.id === origSt.id || st.id === personalTpSt?.id;
         if (stopS > this.tram.s + passTol && !isFinalB) {
           this.returnServedIds.add(st.id);
@@ -23729,110 +22966,12 @@ export class TramSimulationEngine {
     this.walk.seatKind = null;
     this.walk.ridingTramId = null;
     this.walk.s = st.s - 22;
-    this.walk.x = st.platformSide === 'RIGHT' ? 2.6 : this.getOppTrackOffsetAt(st.s) - 2.6;
-    this.walk.y = this.getGroundElevationAt(this.walk.s, this.walk.x);
+    this.walk.x = st.platformSide === 'RIGHT' ? 2.6 : -6.2;
+    this.walk.y = 2.03;
     this.walk.yaw = 0;
     this.walk.pitch = 0;
     this.syncAudioStateNow(true);
     this.pushToast(`Téléporté à pied sur le quai de ${st.name}.`, 'INFO');
-  }
-
-  /**
-   * Téléporte le joueur à pied dans n'importe quelle station de la Ligne 7,
-   * y compris sur l'autre branche sud (Villejuif ↔ Ivry) tout en conservant
-   * les deux branches actives en simultané.
-   */
-  public teleportWalkToM7BranchStation(branch: M7Branch, stationId: string) {
-    if (this.lineId !== 'M7') return;
-    const existingIdx = this.stations.findIndex((s) => s.id === stationId);
-    if (existingIdx >= 0) {
-      this.teleportWalkToStation(existingIdx);
-      return;
-    }
-
-    // Reconstruire l'itinéraire actif sur la branche demandée en gardant l'autre branche simulée en direct
-    const savedMode = this.m7BranchMode;
-    this.m7Branch = branch;
-    const built = buildRouteForLine('M7', this.direction, 0, branch);
-    this.stations = built.stations;
-    this.stationById = new Map(this.stations.map((s) => [s.id, s]));
-    this.intersections = built.intersections;
-    this.signs = built.signs;
-    this.speedZones = built.speedZones;
-    this.segments = built.segments;
-    this.structures = built.structures ?? [];
-    this.terminusSwitch = built.terminusSwitch;
-    this.originSwitch = built.originSwitch;
-    this.routeLengthM = built.routeLengthM;
-
-    const bifS =
-      this.direction === 'SOUTHBOUND'
-        ? M7_BIFURCATION_WORLD_S
-        : built.routeLengthM - M7_BIFURCATION_WORLD_S;
-    this.m7Bifurcation = {
-      stationId: 'm7-maison-blanche',
-      bifurcationS: bifS,
-      activeBranchSouth: branch,
-      lockedByTramId: null,
-      villejuifAspect: branch === 'VILLEJUIF' ? 'GREEN' : 'RED',
-      ivryAspect: branch === 'IVRY' ? 'GREEN' : 'RED',
-      trunkMergeAspect: 'GREEN',
-      lastPassedBranch: null,
-      autoAlternate: savedMode === 'AUTO',
-    };
-
-    const secBranch: M7Branch = branch === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
-    this.m7SecondaryBranch = secBranch;
-    const secDefs = getM7OtherBranchDefs(branch);
-    this.m7SecondaryBranchStations = secDefs.map((d) => ({
-      id: d.id,
-      name: d.name,
-      distanceM: d.distanceM,
-      branch: secBranch,
-    }));
-    this.m7SecondaryBranchTrains = createInitialM7SecondaryTrains(
-      secBranch,
-      secDefs,
-      this.getHeadwayMinutes()
-    );
-
-    this.tram.m7Branch = branch;
-    const newFwdLabel = this.getCanonicalForwardDest();
-    const newRevLabel = this.getCanonicalReverseDest();
-    for (const a of this.aheadTrams) {
-      if (a.provisionalShortTurnS == null) {
-        a.destinationLabel = newFwdLabel;
-      }
-    }
-    for (const o of this.oppositeTrams) {
-      if (o.provisionalShortTurnS == null) {
-        o.destinationLabel = newRevLabel;
-      }
-    }
-    this.sielCache.clear();
-    const targetIdx = Math.max(
-      0,
-      this.stations.findIndex((s) => s.id === stationId)
-    );
-    const st = this.stations[targetIdx];
-    this.nextStationIndex = Math.min(this.stations.length - 1, targetIdx + 1);
-    if (this.tram.controlMode === 'DRIVING') {
-      this.tram.controlMode = 'WALKING';
-    }
-    this.walk.insideTram = false;
-    this.walk.seated = false;
-    this.walk.seatKind = null;
-    this.walk.ridingTramId = null;
-    this.walk.s = st.s - 22;
-    this.walk.x = 2.6;
-    this.walk.y = this.getGroundElevationAt(this.walk.s, this.walk.x);
-    this.walk.yaw = 0;
-    this.walk.pitch = 0;
-    this.syncAudioStateNow(true);
-    this.pushToast(
-      `Téléporté à pied sur le quai de ${st.name} (branche ${getM7BranchDestinationName(branch)}).`,
-      'INFO'
-    );
   }
 
   public switchActiveCabFree(targetCab: 'A' | 'B') {
@@ -23844,8 +22983,6 @@ export class TramSimulationEngine {
   }
 
   public spawnExtraAiTram(kind: 'BEHIND' | 'OPPOSITE') {
-    const tramLen = this.getTramLengthM();
-    const maxPax = this.getMaxPassengers();
     if (kind === 'BEHIND') {
       const destLabel = this.getCanonicalForwardDest();
       const cabPos = this.getCabWorldPositions();
@@ -23856,8 +22993,8 @@ export class TramSimulationEngine {
         changed = false;
         guard += 1;
         for (const a of this.aheadTrams) {
-          if (Math.abs(a.s - anchorS) < tramLen + 18) {
-            anchorS = a.s - (tramLen + 20);
+          if (Math.abs(a.s - anchorS) < TRAM_LENGTH_M + 18) {
+            anchorS = a.s - (TRAM_LENGTH_M + 20);
             changed = true;
           }
         }
@@ -23878,7 +23015,7 @@ export class TramSimulationEngine {
         destinationLabel: destLabel,
         scheduleLeadSec: leadSec,
         passengerCount: 54,
-        maxPassengers: maxPax,
+        maxPassengers: 300,
         turnaroundPhase: 'NONE',
         lateralX: 0,
         tailLateralX: 0,
@@ -23887,14 +23024,13 @@ export class TramSimulationEngine {
       this.pushToast('Rame IA ajoutée en amont (file derrière votre rame).', 'INFO');
     } else {
       const destLabel = this.getCanonicalReverseDest();
-      const maxTermS = (this.pccRegulation.provisionalTerminusS ?? this.routeLengthM) - tramLen;
+      const maxTermS = (this.pccRegulation.provisionalTerminusS ?? this.routeLengthM) - 45;
       let spawnS = Math.min(maxTermS, Math.max(80, Math.min(maxTermS - 20, this.tram.s + 260)));
       for (const o of this.oppositeTrams) {
-        if (Math.abs(o.s - spawnS) < tramLen + 20) {
-          spawnS = Math.min(maxTermS, o.s + tramLen + 24);
+        if (Math.abs(o.s - spawnS) < TRAM_LENGTH_M + 20) {
+          spawnS = Math.min(maxTermS, o.s + TRAM_LENGTH_M + 24);
         }
       }
-      const oppOffset = this.getOppTrackOffsetAt(spawnS);
       this.oppositeTrams.push({
         id: `opp-${this.aiSeq++}`,
         s: spawnS,
@@ -23906,10 +23042,10 @@ export class TramSimulationEngine {
         braking: false,
         destinationLabel: destLabel,
         turnaroundPhase: 'NONE',
-        lateralX: oppOffset,
-        tailLateralX: oppOffset,
+        lateralX: -3.6,
+        tailLateralX: -3.6,
         passengerCount: 72,
-        maxPassengers: maxPax,
+        maxPassengers: 300,
         scheduleDelaySec: 0,
       });
       this.pushToast('Rame IA en sens opposé injectée à ~260 m devant vous.', 'INFO');
@@ -24092,12 +23228,11 @@ export class TramSimulationEngine {
 
     const T3A_LEN = 32;
     const cabPos = this.getCabWorldPositions();
-    const tramLenBox = this.getTramLengthM();
     const boxPad = ix.widthM * 0.5 + 4;
     const t9OccupiesBox =
       (cabPos.cabAS > ix.s - boxPad && cabPos.cabBS < ix.s + boxPad) ||
-      this.aheadTrams.some((a) => a.s > ix.s - boxPad && a.s - tramLenBox < ix.s + boxPad) ||
-      this.oppositeTrams.some((o) => o.s + tramLenBox > ix.s - boxPad && o.s < ix.s + boxPad);
+      this.aheadTrams.some((a) => a.s > ix.s - boxPad && a.s - TRAM_LENGTH_M < ix.s + boxPad) ||
+      this.oppositeTrams.some((o) => o.s + TRAM_LENGTH_M > ix.s - boxPad && o.s < ix.s + boxPad);
 
     const t3aOpen =
       !t9OccupiesBox && (ix.phase === 'ROAD_GREEN' || this.isTrafficInterruptedAt(ix.s));
@@ -24200,8 +23335,6 @@ export class TramSimulationEngine {
       this.pushToast("Voie de sortie du dépôt d'Orly déjà engagée — patientez avant la prochaine injection.", 'WARNING');
       return;
     }
-    const tramLenDep = this.getTramLengthM();
-    const maxPaxDep = this.getMaxPassengers();
     if (this.direction === 'SOUTHBOUND') {
       const orlyS = this.routeLengthM;
       const depSec = this.computeOrlyDepotDepartureSlot('TRACK2_FROM_TERMINUS');
@@ -24210,7 +23343,7 @@ export class TramSimulationEngine {
       // Apparition physique au faisceau du dépôt d'Orly (s = orlyS + 440)
       const spawnS = orlyS + 440;
       const initX = evaluateOrlyDepotBranchX(spawnS, orlyS, 'SOUTHBOUND');
-      const tailX = evaluateOrlyDepotBranchX(spawnS + tramLenDep, orlyS, 'SOUTHBOUND');
+      const tailX = evaluateOrlyDepotBranchX(spawnS + TRAM_LENGTH_M, orlyS, 'SOUTHBOUND');
       this.oppositeTrams.push({
         id: newId,
         s: spawnS,
@@ -24232,7 +23365,7 @@ export class TramSimulationEngine {
         lateralX: initX,
         tailLateralX: tailX,
         passengerCount: 0,
-        maxPassengers: maxPaxDep,
+        maxPassengers: 300,
         scheduleLeadSec: 0,
         scheduleDelaySec: 0,
       });
@@ -24252,7 +23385,7 @@ export class TramSimulationEngine {
       // En NORTHBOUND, le dépôt d'Orly est au raccordement origine (s = -480)
       const spawnS = -480;
       const initX = evaluateOrlyDepotBranchX(spawnS, 0, 'NORTHBOUND');
-      const tailX = evaluateOrlyDepotBranchX(spawnS - tramLenDep, 0, 'NORTHBOUND');
+      const tailX = evaluateOrlyDepotBranchX(spawnS - TRAM_LENGTH_M, 0, 'NORTHBOUND');
       this.aheadTrams.push({
         id: newId,
         s: spawnS,
@@ -24267,7 +23400,7 @@ export class TramSimulationEngine {
         scheduleLeadSec: 0,
         scheduleDelaySec: 0,
         passengerCount: 0,
-        maxPassengers: maxPaxDep,
+        maxPassengers: 300,
         turnaroundPhase: 'FROM_DEPOT',
         turnaroundTimer: 0,
         returnDepartureSimSec: depSec,
@@ -24514,33 +23647,6 @@ export class TramSimulationEngine {
         this.logPccDecision('MANUAL', `Libération · ${opp.id}`, 'Retenue et temporisation levées sur Voie 2.');
         this.pushToast(`Rame ${opp.id} libérée immédiatement.`, 'INFO');
       }
-      return;
-    }
-
-    const sec = this.m7SecondaryBranchTrains.find((t) => t.id === tramId);
-    if (sec) {
-      if (action === 'HOLD_60') {
-        sec.dwellTimer = Math.max(sec.dwellTimer, 0) + 60;
-        sec.plannedHoldSec = (sec.plannedHoldSec ?? 0) + 60;
-        sec.speedMs = 0;
-        sec.doorState = 'OPEN';
-        this.logPccDecision(
-          'MANUAL',
-          `Retenue +60 s · ${sec.id}`,
-          `Maintien appliqué sur la branche ${sec.branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry'}.`
-        );
-        this.pushToast(`Rame ${sec.id} retenue +60 s par le PCC.`, 'INFO');
-      } else {
-        sec.plannedHoldSec = 0;
-        sec.dwellTimer = Math.min(sec.dwellTimer, 0.5);
-        this.logPccDecision(
-          'MANUAL',
-          `Libération · ${sec.id}`,
-          `Retenue levée sur la branche ${sec.branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry'}.`
-        );
-        this.pushToast(`Rame ${sec.id} libérée immédiatement.`, 'INFO');
-      }
-      audioEngine.playRadioChirp(action === 'HOLD_60');
     }
   }
 
@@ -24733,24 +23839,7 @@ export class TramSimulationEngine {
     const tram =
       this.aheadTrams.find((a) => a.id === tramId) ??
       this.oppositeTrams.find((o) => o.id === tramId);
-    if (!tram) {
-      const sec = this.m7SecondaryBranchTrains.find((t) => t.id === tramId);
-      if (!sec) return;
-      sec.paceMode = mode;
-      if (mode === 'CATCHUP') {
-        sec.plannedHoldSec = 0;
-        sec.dwellTimer = Math.min(sec.dwellTimer, 1.5);
-        this.logPccDecision('MANUAL', `Rattrapage · ${tramId}`, 'Marche tendue et arrêts réduits ordonnés.');
-        this.pushToast(`Consigne de rattrapage horaire appliquée à ${tramId}.`, 'INFO');
-      } else if (mode === 'SLOW') {
-        this.logPccDecision('MANUAL', `Ralentissement · ${tramId}`, 'Marche lente (30 km/h max) appliquée sur la branche.');
-        this.pushToast(`Consigne marche lente appliquée à ${tramId}.`, 'INFO');
-      } else {
-        this.logPccDecision('MANUAL', `Allure normale · ${tramId}`, 'Rame replacée en marche nominale.');
-        this.pushToast(`Allure nominale rétablie pour ${tramId}.`, 'INFO');
-      }
-      return;
-    }
+    if (!tram) return;
 
     tram.paceMode = mode;
     this.paceAssignedAtSec.set(tramId, this.telemetry.simTimeSec);
@@ -24791,22 +23880,17 @@ export class TramSimulationEngine {
     const isPlayer = tramId === 'PLAYER';
     const ahead = !isPlayer ? this.aheadTrams.find((a) => a.id === tramId) : undefined;
     const opp = !isPlayer && !ahead ? this.oppositeTrams.find((o) => o.id === tramId) : undefined;
-    const sec =
-      !isPlayer && !ahead && !opp
-        ? this.m7SecondaryBranchTrains.find((t) => t.id === tramId)
-        : undefined;
-    if (!isPlayer && !ahead && !opp && !sec) return;
+    if (!isPlayer && !ahead && !opp) return;
 
     const resetPlayerDoorsClosedLocked = () => {
-      const dc = this.getDoorCount();
-      this.tram.doorLeftStates = Array.from({ length: dc }, () => 'CLOSED' as const);
-      this.tram.doorRightStates = Array.from({ length: dc }, () => 'CLOSED' as const);
-      this.tram.doorLeftOpenings = Array(dc).fill(0);
-      this.tram.doorRightOpenings = Array(dc).fill(0);
-      this.tram.doorLeftRequests = Array(dc).fill(false);
-      this.tram.doorRightRequests = Array(dc).fill(false);
-      this.tram.isolatedLeftDoors = Array(dc).fill(false);
-      this.tram.isolatedRightDoors = Array(dc).fill(false);
+      this.tram.doorLeftStates = ['CLOSED', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED'];
+      this.tram.doorRightStates = ['CLOSED', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED', 'CLOSED'];
+      this.tram.doorLeftOpenings = [0, 0, 0, 0, 0, 0];
+      this.tram.doorRightOpenings = [0, 0, 0, 0, 0, 0];
+      this.tram.doorLeftRequests = [false, false, false, false, false, false];
+      this.tram.doorRightRequests = [false, false, false, false, false, false];
+      this.tram.isolatedLeftDoors = [false, false, false, false, false, false];
+      this.tram.isolatedRightDoors = [false, false, false, false, false, false];
       this.tram.doorState = 'CLOSED';
       this.tram.openSide = null;
       this.tram.authorizedSide = null;
@@ -24831,17 +23915,15 @@ export class TramSimulationEngine {
           this.walk.seated = false;
           this.walk.seatKind = null;
           this.walk.ridingTramId = null;
-          const ws = ahead ? ahead.s - 10 : opp ? opp.s + 10 : this.walk.s;
+          const ws = ahead ? ahead.s - 10 : (opp ? opp.s + 10 : this.walk.s);
           this.walk.s = ws;
-          this.walk.x = ahead ? 2.4 : this.getOppTrackOffsetAt(ws) - 2.6;
-          this.walk.y = this.getGroundElevationAt(this.walk.s, this.walk.x);
+          this.walk.x = ahead ? 2.4 : -6.2;
+          this.walk.y = this.isPointOnConcretePlatform(this.walk.s, this.walk.x) ? 2.03 : 1.79;
         }
         if (ahead) {
           this.aheadTrams = this.aheadTrams.filter((a) => a.id !== tramId);
         } else if (opp) {
           this.oppositeTrams = this.oppositeTrams.filter((o) => o.id !== tramId);
-        } else if (sec) {
-          this.m7SecondaryBranchTrains = this.m7SecondaryBranchTrains.filter((t) => t.id !== tramId);
         }
         this.pccFastTramIds.delete(tramId);
         this.sielCache.clear();
@@ -24898,17 +23980,6 @@ export class TramSimulationEngine {
         return;
       }
 
-      if (sec) {
-        sec.speedMs = 0;
-        sec.doorState = 'CLOSED';
-        sec.dwellTimer = 0;
-        sec.plannedHoldSec = 0;
-        sec.waitingAtBifurcation = false;
-        this.logPccDecision('MANUAL', `Debug · Réinit. IA ${tramId}`, 'Timers et arrêts réinitialisés sur branche secondaire.');
-        this.pushToast(`Debug : IA de ${tramId} réinitialisée.`, 'INFO');
-        return;
-      }
-
       const ai = (ahead ?? opp)!;
       ai.speedMs = Math.min(ai.speedMs, 0);
       ai.braking = false;
@@ -24958,7 +24029,7 @@ export class TramSimulationEngine {
         this.tram.returnDepartureSimSec = null;
         this.tram.departureCountdownSec = null;
         this.tram.departureAuthorized = true;
-        this.tram.lateralX = this.tram.activeCab === 'B' ? this.getOppTrackOffsetAt(this.tram.s) : 0;
+        this.tram.lateralX = this.tram.activeCab === 'B' ? -3.6 : 0;
         this.tram.tailLateralX = this.tram.lateralX;
         this.activeIncident = null;
         this.activeRadioIncident = null;
@@ -24989,22 +24060,6 @@ export class TramSimulationEngine {
           'Rame et toutes consignes de régulation remises à zéro.'
         );
         this.pushToast('Debug : rame et régulations réinitialisées intégralement.', 'INFO');
-        return;
-      }
-
-      if (sec) {
-        sec.speedMs = 0;
-        sec.doorState = 'CLOSED';
-        sec.dwellTimer = 0;
-        sec.plannedHoldSec = 0;
-        sec.waitingAtBifurcation = false;
-        sec.paceMode = 'NORMAL';
-        sec.skipNextStop = false;
-        sec.skipTargetStationId = null;
-        sec.skipTargetStationName = null;
-        sec.scheduleDelaySec = 0;
-        this.logPccDecision('MANUAL', `Debug · Réinit. complète ${tramId}`, 'Rame et régulations de branche réinitialisées.');
-        this.pushToast(`Debug : ${tramId} + régulations réinitialisées à zéro.`, 'INFO');
         return;
       }
 
@@ -25046,9 +24101,8 @@ export class TramSimulationEngine {
         ahead.destinationLabel = this.getCanonicalForwardDest();
         ahead.scheduleLeadSec = getScheduledTimeAtPosition(this.stations, ahead.s) - now;
       } else if (opp) {
-        const oppOff = this.getOppTrackOffsetAt(opp.s);
-        opp.lateralX = oppOff;
-        opp.tailLateralX = oppOff;
+        opp.lateralX = -3.6;
+        opp.tailLateralX = -3.6;
         opp.destinationLabel = this.getCanonicalReverseDest();
         opp.scheduleLeadSec = this.getOppScheduleElapsedAt(opp.s) - now;
       }
@@ -25092,15 +24146,6 @@ export class TramSimulationEngine {
         return;
       }
 
-      if (sec) {
-        sec.doorState = 'CLOSED';
-        sec.dwellTimer = 0;
-        sec.plannedHoldSec = 0;
-        sec.waitingAtBifurcation = false;
-        this.pushToast(`Debug : départ immédiat forcé pour ${tramId}.`, 'INFO');
-        return;
-      }
-
       const ai = (ahead ?? opp)!;
       ai.doorState = 'CLOSED';
       ai.dwellTimer = 0;
@@ -25118,9 +24163,8 @@ export class TramSimulationEngine {
         ahead.lateralX = 0;
         ahead.tailLateralX = 0;
       } else if (opp) {
-        const oppOff = this.getOppTrackOffsetAt(opp.s);
-        opp.lateralX = oppOff;
-        opp.tailLateralX = oppOff;
+        opp.lateralX = -3.6;
+        opp.tailLateralX = -3.6;
       }
       this.sielCache.clear();
       this.pushToast(`Debug : départ immédiat forcé pour ${tramId}.`, 'INFO');
@@ -25135,12 +24179,6 @@ export class TramSimulationEngine {
         this.tram.passengerAlarmActive = false;
         this.activeIncident = null;
         this.pushToast('Debug : caisse et toutes les portes réparées & verrouillées.', 'INFO');
-        return;
-      }
-      if (sec) {
-        sec.doorState = 'CLOSED';
-        sec.dwellTimer = 0;
-        this.pushToast(`Debug : portes de ${tramId} fermées et verrouillées.`, 'INFO');
         return;
       }
       const ai = (ahead ?? opp)!;
@@ -25166,9 +24204,8 @@ export class TramSimulationEngine {
             this.tram.terminusPhase = 'NONE';
           }
         } else {
-          const oppOff = this.getOppTrackOffsetAt(this.tram.s);
-          this.tram.lateralX = oppOff;
-          this.tram.tailLateralX = oppOff;
+          this.tram.lateralX = -3.6;
+          this.tram.tailLateralX = -3.6;
           if (this.tram.s > 45 && this.tram.s < this.getActiveTerminusS() - 60) {
             this.tram.terminusPhase = 'RETURN_READY';
           }
@@ -25176,20 +24213,14 @@ export class TramSimulationEngine {
         this.pushToast('Debug : géométrie voie de votre rame réalignée.', 'INFO');
         return;
       }
-      if (sec) {
-        sec.waitingAtBifurcation = false;
-        this.pushToast(`Debug : ${tramId} réalignée sur sa branche.`, 'INFO');
-        return;
-      }
-      const tramLenRealign = this.getTramLengthM();
       if (ahead) {
         ahead.useDiagonalTurnout = false;
         ahead.lateralX = this.getAheadTramCenterX(ahead, ahead.s);
-        ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - tramLenRealign);
+        ahead.tailLateralX = this.getAheadTramCenterX(ahead, ahead.s - TRAM_LENGTH_M);
       } else if (opp) {
         opp.useDiagonalTurnout = false;
         opp.lateralX = this.getOppositeTramCenterX(opp, opp.s);
-        opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + tramLenRealign);
+        opp.tailLateralX = this.getOppositeTramCenterX(opp, opp.s + TRAM_LENGTH_M);
       }
       this.pushToast(`Debug : trajectoire de ${tramId} réalignée sur voie.`, 'INFO');
       return;
@@ -25270,30 +24301,6 @@ export class TramSimulationEngine {
           yaw: Math.PI,
           pitch: 0,
         };
-      } else if (sec) {
-        const mbSt = this.stationById.get('m7-maison-blanche') ?? this.stations[0];
-        const ws = mbSt ? mbSt.s - 18 : this.walk.s;
-        const wx = 2.6;
-        this.walk = {
-          ...this.walk,
-          insideTram: false,
-          seated: false,
-          seatKind: null,
-          ridingTramId: null,
-          moveForward: 0,
-          moveStrafe: 0,
-          s: ws,
-          x: wx,
-          y: this.getGroundElevationAt(ws, wx),
-          yaw: this.direction === 'SOUTHBOUND' ? 0 : Math.PI,
-          pitch: 0,
-        };
-        this.syncAudioStateNow(true);
-        this.pushToast(
-          `Caméra placée à Maison Blanche (${sec.id} en ligne sur branche ${sec.branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry'} — ${sec.currentStationName}).`,
-          'INFO'
-        );
-        return;
       }
       this.syncAudioStateNow(true);
       this.pushToast(`Debug : caméra / joueur téléporté dans la rame ${tramId}.`, 'INFO');
@@ -25378,12 +24385,11 @@ export class TramSimulationEngine {
               st.order < this.stations.length
           ) ?? null;
       } else {
-        const tramLenSkip = this.getTramLengthM();
         for (let i = this.stations.length - 1; i >= 0; i--) {
           const st = this.stations[i];
           if (
             !this.returnServedIds.has(st.id) &&
-            st.s - tramLenSkip < this.tram.s + 2 &&
+            st.s - 45 < this.tram.s + 2 &&
             st.id !== activeTermSt.id &&
             st.order > 1
           ) {
@@ -25471,13 +24477,12 @@ export class TramSimulationEngine {
         return;
       }
       const termS = opp.provisionalShortTurnS ?? 0;
-      const tramLenSkipOpp = this.getTramLengthM();
       let nextSt: RouteStation | null = null;
       for (let i = this.stations.length - 1; i >= 0; i--) {
         const st = this.stations[i];
         if (
           st.id !== opp.lastServedStationId &&
-          st.s - tramLenSkipOpp <= opp.s + 2 &&
+          st.s - 45 <= opp.s + 2 &&
           st.s > termS + 12 &&
           st.order > 1
         ) {
@@ -25499,44 +24504,6 @@ export class TramSimulationEngine {
         `Passage sans arrêt à ${nextSt.name} ordonné sur Voie 2.`
       );
       this.pushToast(`${tramId} ne marquera pas l’arrêt à ${nextSt.name}.`, 'INFO');
-      audioEngine.playRadioChirp(false);
-      return;
-    }
-
-    const sec = this.m7SecondaryBranchTrains.find((t) => t.id === tramId);
-    if (sec) {
-      if (sec.skipNextStop) {
-        sec.skipNextStop = false;
-        sec.skipTargetStationId = null;
-        sec.skipTargetStationName = null;
-        this.logPccDecision('MANUAL', `Annulation saut arrêt · ${tramId}`, 'Desserte normale rétablie sur branche secondaire.');
-        this.pushToast(`Saut d’arrêt annulé sur ${tramId}.`, 'INFO');
-        return;
-      }
-      const secDefs = getM7OtherBranchDefs(this.m7Branch);
-      const candidates = secDefs
-        .filter((d) =>
-          sec.direction === 'SOUTHBOUND'
-            ? d.distanceM > sec.worldS + 10
-            : d.distanceM < sec.worldS - 10
-        )
-        .sort((x, y) =>
-          sec.direction === 'SOUTHBOUND' ? x.distanceM - y.distanceM : y.distanceM - x.distanceM
-        );
-      const nextSec = candidates[0] ?? null;
-      if (!nextSec || candidates.length <= 1) {
-        this.pushToast(`Aucun arrêt intermédiaire à sauter devant ${tramId}.`, 'WARNING');
-        return;
-      }
-      sec.skipNextStop = true;
-      sec.skipTargetStationId = nextSec.id;
-      sec.skipTargetStationName = nextSec.name;
-      this.logPccDecision(
-        'MANUAL',
-        `Saut arrêt · ${tramId} (${nextSec.name})`,
-        `Passage sans arrêt à ${nextSec.name} ordonné sur branche ${sec.branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry'}.`
-      );
-      this.pushToast(`${tramId} ne marquera pas l’arrêt à ${nextSec.name}.`, 'INFO');
       audioEngine.playRadioChirp(false);
     }
   }
@@ -25587,7 +24554,7 @@ export class TramSimulationEngine {
           return;
         }
       } else {
-        if (target.s - this.getTramLengthM() >= this.tram.s - 35 || target.order <= 1) {
+        if (target.s - 45 >= this.tram.s - 35 || target.order <= 1) {
           this.pushToast(
             `Impossible de placer un terminus provisoire derrière votre rame (${target.name}).`,
             'WARNING'
@@ -25700,7 +24667,7 @@ export class TramSimulationEngine {
         return;
       }
       const target = this.stationById.get(stationId);
-      if (!target || target.s - this.getTramLengthM() >= opp.s - 25 || target.order <= 1) {
+      if (!target || target.s - 45 >= opp.s - 25 || target.order <= 1) {
         this.pushToast(
           `Impossible : ${target?.name ?? 'station'} se trouve déjà derrière ou au niveau de ${tramId}.`,
           'WARNING'
@@ -25874,8 +24841,7 @@ export class TramSimulationEngine {
     if (!st) return;
     let count = 0;
 
-    const tramLenHold = this.getTramLengthM();
-    if (Math.abs(this.tram.s - st.s) <= 65 || Math.abs(this.tram.s - (st.s - tramLenHold)) <= 65) {
+    if (Math.abs(this.tram.s - st.s) <= 65 || Math.abs(this.tram.s - (st.s - 45)) <= 65) {
       this.pccManualHoldOrReleaseTram('PLAYER', action);
       count++;
     }
@@ -25886,7 +24852,7 @@ export class TramSimulationEngine {
       }
     }
     for (const o of this.oppositeTrams) {
-      if (Math.abs(o.s - (st.s - tramLenHold)) <= 65 || Math.abs(o.s - st.s) <= 65) {
+      if (Math.abs(o.s - (st.s - 45)) <= 65 || Math.abs(o.s - st.s) <= 65) {
         this.pccManualHoldOrReleaseTram(o.id, action);
         count++;
       }
@@ -26120,15 +25086,6 @@ export class TramSimulationEngine {
           ai.delayedReason = 'Régulation PCC : retenue +30 s';
           this.logPccDecision('MANUAL', `Retenue +30 s · ${tramId}`, 'Temporisation courte appliquée.');
           this.pushToast(`Rame ${tramId} retenue +30 s par le PCC.`, 'INFO');
-        } else {
-          const sec = this.m7SecondaryBranchTrains.find((t) => t.id === tramId);
-          if (sec) {
-            sec.dwellTimer = Math.max(sec.dwellTimer, 0) + 30;
-            sec.plannedHoldSec = (sec.plannedHoldSec ?? 0) + 30;
-            sec.speedMs = 0;
-            this.logPccDecision('MANUAL', `Retenue +30 s · ${tramId}`, 'Temporisation courte appliquée sur branche.');
-            this.pushToast(`Rame ${tramId} retenue +30 s par le PCC.`, 'INFO');
-          }
         }
       }
       audioEngine.playRadioChirp(true);
@@ -26169,25 +25126,6 @@ export class TramSimulationEngine {
             ai.delayedReason = null;
             this.logPccDecision('MANUAL', `Reprise commerciale · ${tramId}`, 'Rame remise en service voyageurs.');
             this.pushToast(`${tramId} remise en service voyageurs.`, 'INFO');
-          }
-        } else {
-          const sec = this.m7SecondaryBranchTrains.find((t) => t.id === tramId);
-          if (sec) {
-            const makeHlp = sec.destinationLabel !== 'HLP · Sans voyageurs';
-            sec.destinationLabel = makeHlp
-              ? 'HLP · Sans voyageurs'
-              : sec.direction === 'SOUTHBOUND'
-                ? getM7BranchDestinationName(sec.branch)
-                : 'La Courneuve';
-            this.logPccDecision(
-              'MANUAL',
-              makeHlp ? `Évacuation HLP · ${tramId}` : `Reprise commerciale · ${tramId}`,
-              makeHlp ? 'Rame secondaire passée sans voyageurs.' : 'Rame secondaire remise en service.'
-            );
-            this.pushToast(
-              makeHlp ? `${tramId} évacuée en HLP.` : `${tramId} remise en service voyageurs.`,
-              makeHlp ? 'WARNING' : 'INFO'
-            );
           }
         }
       }

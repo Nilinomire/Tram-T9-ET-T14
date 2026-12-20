@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  Ban,
   Camera,
   Check,
   Clock,
   FastForward,
   Gauge,
+  MapPin,
+  Megaphone,
   PauseCircle,
   PlayCircle,
   PlusCircle,
@@ -17,16 +20,16 @@ import {
   ShieldCheck,
   SkipForward,
   Sliders,
+  TrafficCone,
   TrainFront,
   Trash2,
   User,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
+import { PROVISIONAL_CROSSOVER_STATION_IDS } from '../sim/t9LineData';
 import {
-  M7Branch,
-  M7BranchMode,
-  M7DepotId,
   PccDecisionCategory,
   PccTramDebugAction,
   PlayerRole,
@@ -35,17 +38,11 @@ import {
   StationSielInfo,
   TerminusSwitchAspect,
 } from '../sim/types';
-import {
-  M7_BIFURCATION_WORLD_S,
-  M7_IVRY_STATIONS,
-  M7_TRUNK_STATIONS,
-  M7_VILLEJUIF_STATIONS,
-} from '../sim/m7LineData';
 
 interface PccControlModalProps {
   snapshot: SimulationSnapshot;
-  onClose: () => void;
   getStationSiel?: (stationId: string) => StationSielInfo;
+  onClose: () => void;
   onSetPlayerRole: (role: PlayerRole) => void;
   onSetHeadwayOverride: (headwayMin: number | null) => void;
   onDispatchOrly: () => void;
@@ -66,14 +63,23 @@ interface PccControlModalProps {
   onToggleStationSectionInterruption?: (stationId: string) => void;
   onSetStationClosed?: (stationId: string, closed?: boolean) => void;
   onStationHoldAction?: (stationId: string, action: 'HOLD_60' | 'RELEASE') => void;
-  onStationSignalControl?: (stationId: string, mode: 'AUTO' | 'FORCE_OPEN' | 'HOLD_RED') => void;
+  onStationSignalControl?: (
+    stationId: string,
+    mode: 'AUTO' | 'FORCE_OPEN' | 'HOLD_RED'
+  ) => void;
   onStationCrowdAction?: (stationId: string, action: 'EVACUATE' | 'SURGE') => void;
-  onStationAnnouncement?: (stationId: string, preset: 'PERTURBATION' | 'RETARD' | 'EVACUATION' | 'NORMAL') => void;
-  onStationIncidentAction?: (stationId: string, kind: 'BAGAGE_OUBLIE' | 'MALAISE_VOYAGEUR' | 'DEFAUT_SIGNAL' | 'CLEAR') => void;
-  onTramExtraAction?: (tramId: string, action: 'HOLD_30' | 'EVACUATE_HLP' | 'RADIO_CALL') => void;
-  onSetM7BranchMode?: (mode: M7BranchMode) => void;
-  onSetM7InterruptedBranch?: (target: 'NONE' | 'TRUNK' | 'VILLEJUIF' | 'IVRY') => void;
-  onSendM7ToDepot?: (depot: M7DepotId) => void;
+  onStationAnnouncement?: (
+    stationId: string,
+    preset: 'PERTURBATION' | 'RETARD' | 'EVACUATION' | 'NORMAL'
+  ) => void;
+  onStationIncidentAction?: (
+    stationId: string,
+    kind: 'BAGAGE_OUBLIE' | 'MALAISE_VOYAGEUR' | 'DEFAUT_SIGNAL' | 'CLEAR'
+  ) => void;
+  onTramExtraAction?: (
+    tramId: string,
+    action: 'HOLD_30' | 'EVACUATE_HLP' | 'RADIO_CALL'
+  ) => void;
 }
 
 interface FleetEntry {
@@ -82,8 +88,6 @@ interface FleetEntry {
   track: 1 | 2;
   isPlayer: boolean;
   s: number;
-  worldS?: number;
-  branch?: M7Branch | 'TRUNK';
   speedKmh: number;
   delaySec: number;
   statusLabel: string;
@@ -101,6 +105,7 @@ interface FleetEntry {
   tiroirBranch?: 1 | 2;
   retiringToOrlyDepot?: boolean;
   inInterruptedZone?: boolean;
+  noPassengers?: boolean;
 }
 
 function formatDelayLabel(delaySec: number): {
@@ -178,8 +183,8 @@ const T14_HEADWAY_OPTIONS: { value: number | null; label: string }[] = [
 
 export const PccControlModal: React.FC<PccControlModalProps> = ({
   snapshot,
+  getStationSiel,
   onClose,
-  getStationSiel: _getStationSiel,
   onSetPlayerRole,
   onSetHeadwayOverride,
   onDispatchOrly,
@@ -191,23 +196,149 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onSkipNextStop,
   onSendToOrlyDepot,
   onToggleTrafficInterruption,
+  onToggleLocalInterruption,
   onClearDisruptions,
-  onSetM7BranchMode,
-  onSetM7InterruptedBranch,
-  onSendM7ToDepot,
   onToggleAutoRegulation,
   onUpdateSandbox,
   onDebugTramAction,
   onDebugResetAllSignals,
+  onToggleStationSectionInterruption,
+  onSetStationClosed,
+  onStationHoldAction,
+  onStationSignalControl,
+  onStationCrowdAction,
+  onStationAnnouncement,
+  onStationIncidentAction,
+  onTramExtraAction,
 }) => {
-  const isM7 = snapshot.lineId === 'M7';
+  const [selectionMode, setSelectionMode] = useState<'TRAM' | 'STATION'>('TRAM');
   const [selectedTramId, setSelectedTramId] = useState<string>('PLAYER');
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
   const [trackFilter, setTrackFilter] = useState<'ALL' | 'T1' | 'T2' | 'ALERT'>('ALL');
   const [tpSelection, setTpSelection] = useState<string>(
-    snapshot.pccRegulation.provisionalTerminusId ??
-      (snapshot.lineId === 'M7' ? 'm7-maison-blanche' : 'porte-de-choisy')
+    snapshot.pccRegulation.provisionalTerminusId ?? 'porte-de-choisy'
   );
   const [tramTpSelection, setTramTpSelection] = useState<string>('');
+  const [isMapSwiping, setIsMapSwiping] = useState(false);
+
+  const mapScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    movedPx: number;
+    lockedAxis: 'NONE' | 'X' | 'Y';
+  }>({
+    active: false,
+    pointerId: null,
+    pointerType: 'mouse',
+    startX: 0,
+    startY: 0,
+    startScrollLeft: 0,
+    movedPx: 0,
+    lockedAxis: 'NONE',
+  });
+  const suppressMapClickRef = useRef(false);
+
+  const handleMapPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const el = mapScrollRef.current;
+    if (!el) return;
+    suppressMapClickRef.current = false;
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScrollLeft: el.scrollLeft,
+      movedPx: 0,
+      lockedAxis: 'NONE',
+    };
+    if (e.pointerType !== 'touch') {
+      setIsMapSwiping(true);
+    }
+  }, []);
+
+  const handleMapPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    const el = mapScrollRef.current;
+    if (!st.active || !el) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > st.movedPx) st.movedPx = dist;
+    if (dist > 6) {
+      suppressMapClickRef.current = true;
+    }
+
+    if (st.lockedAxis === 'NONE' && dist > 5) {
+      if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+        st.lockedAxis = 'X';
+        setIsMapSwiping(true);
+      } else {
+        st.lockedAxis = 'Y';
+      }
+    }
+
+    if (st.pointerType !== 'touch' && st.lockedAxis !== 'Y') {
+      el.scrollLeft = st.startScrollLeft - dx;
+    }
+  }, []);
+
+  const handleMapPointerEnd = useCallback(() => {
+    const st = dragStateRef.current;
+    if (!st.active) return;
+    st.active = false;
+    st.pointerId = null;
+    st.lockedAxis = 'NONE';
+    setIsMapSwiping(false);
+    if (suppressMapClickRef.current) {
+      window.setTimeout(() => {
+        suppressMapClickRef.current = false;
+      }, 60);
+    }
+  }, []);
+
+  const handleMapTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const el = mapScrollRef.current;
+    if (!el) return;
+    suppressMapClickRef.current = false;
+    dragStateRef.current = {
+      active: true,
+      pointerId: null,
+      pointerType: 'touch',
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startScrollLeft: el.scrollLeft,
+      movedPx: 0,
+      lockedAxis: 'X',
+    };
+    setIsMapSwiping(true);
+  }, []);
+
+  const handleMapTouchMove = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const st = dragStateRef.current;
+    if (!st.active) return;
+    const dx = touch.clientX - st.startX;
+    const dy = touch.clientY - st.startY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > st.movedPx) st.movedPx = dist;
+    if (dist > 6) {
+      suppressMapClickRef.current = true;
+    }
+    e.stopPropagation();
+  }, []);
+
+  const handleMapTouchEnd = useCallback(() => {
+    handleMapPointerEnd();
+  }, [handleMapPointerEnd]);
 
   const {
     direction,
@@ -223,6 +354,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     t3aSignalAspect,
     terminusTiroirSignals,
     originTiroirSignals,
+    crossoverSignals = [],
     pccAutoRegulationEnabled,
     delaySeconds,
     headwayMinutes,
@@ -261,22 +393,15 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     return best ? best.name : 'En ligne';
   };
 
-  const toM7WorldS = (routeS: number): number =>
-    direction === 'SOUTHBOUND' ? routeS : routeLengthM - routeS;
-
   const fleetEntries = useMemo<FleetEntry[]>(() => {
     const entries: FleetEntry[] = [];
-    const activeM7Branch: M7Branch = snapshot.m7Branch ?? 'VILLEJUIF';
     const playerTrack: 1 | 2 =
       tram.activeCab === 'B' || tram.onDepartureTrack ? 2 : 1;
-    const playerWorldS = toM7WorldS(tram.s);
     const playerStatus =
       pccRegulation.holdUntilNotice
         ? `Retenue PCC (${Math.ceil(pccRegulation.holdRemainingSec)}s)`
         : tram.terminusPhase === 'TO_DEPOT'
-          ? isM7
-            ? 'Vers atelier'
-            : 'Vers dépôt Orly'
+          ? 'Vers dépôt Orly'
           : tram.terminusPhase !== 'NONE'
             ? tram.terminusPhase === 'AT_DEPARTURE_PLATFORM'
               ? 'Quai départ'
@@ -293,41 +418,24 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       label:
         playerRole === 'PASSENGER'
           ? 'Rame joueur · IA'
-          : isM7
-            ? 'MF 77 · JOUEUR'
-            : snapshot.lineId === 'T14'
-              ? 'Citadis Dualis · JOUEUR'
-              : 'Citadis 405 · JOUEUR',
+          : snapshot.lineId === 'T14'
+            ? 'Citadis Dualis · JOUEUR'
+            : 'Citadis 405 · JOUEUR',
       track: playerTrack,
       isPlayer: true,
       s: Math.max(-500, Math.min(routeLengthM + 460, tram.s)),
-      worldS: isM7 ? playerWorldS : undefined,
-      branch: isM7
-        ? playerWorldS > M7_BIFURCATION_WORLD_S
-          ? activeM7Branch
-          : 'TRUNK'
-        : undefined,
       speedKmh: Math.round(tram.speedKmh),
       delaySec: delaySeconds,
       statusLabel: playerStatus,
       destination: playerShortTurnStationName
         ? `TP · ${playerShortTurnStationName}`
         : tram.terminusPhase === 'TO_DEPOT'
-          ? isM7
-            ? 'Atelier · HLP'
-            : 'Dépôt Orly · HLP'
-          : isM7
-            ? (direction === 'SOUTHBOUND' && playerTrack === 1) ||
-              (direction === 'NORTHBOUND' && playerTrack === 2)
-              ? activeM7Branch === 'VILLEJUIF'
-                ? 'Villejuif'
-                : 'Ivry'
-              : 'La Courneuve'
-            : playerTrack === 1
-              ? pccRegulation.provisionalTerminusName ??
-                stations[stations.length - 1]?.name ??
-                'Terminus'
-              : stations[0]?.name ?? 'Origine',
+          ? 'Dépôt Orly · HLP'
+          : playerTrack === 1
+            ? pccRegulation.provisionalTerminusName ??
+              stations[stations.length - 1]?.name ??
+              'Terminus'
+            : stations[0]?.name ?? 'Origine',
       nearestStation: findNearestStationName(tram.s),
       heldOrDelayed: pccRegulation.holdUntilNotice || delaySeconds >= 90,
       heldManually: pccRegulation.holdUntilNotice,
@@ -343,17 +451,22 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       tiroirBranch: tram.tiroirBranch,
       retiringToOrlyDepot: tram.terminusPhase === 'TO_DEPOT',
       inInterruptedZone: false,
+      noPassengers:
+        !tram.powered ||
+        Boolean(snapshot.evacuatedEmptyRun) ||
+        Boolean(snapshot.playerLockedToOrlyDepot) ||
+        tram.terminusPhase === 'TO_DEPOT' ||
+        tram.terminusPhase === 'FROM_DEPOT' ||
+        Boolean(tram.damaged) ||
+        Boolean(snapshot.accidentRecovery?.active && snapshot.accidentRecovery.involvingPlayer),
     });
 
     for (const a of aheadTrams) {
       const dSec = a.scheduleDelaySec ?? 0;
       const phase = a.turnaroundPhase ?? 'NONE';
-      const wS = toM7WorldS(a.s);
       const status =
         phase === 'TO_DEPOT'
-          ? isM7
-            ? 'Vers atelier'
-            : 'Vers dépôt Orly'
+          ? 'Vers dépôt Orly'
           : phase === 'IN_TIROIR' || phase === 'SHUNT_TO_TIROIR'
             ? 'Tiroir'
             : phase === 'AT_DEPARTURE_PLATFORM' || phase === 'SHUNT_TO_DEPARTURE'
@@ -370,18 +483,10 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       const paceMode = a.paceMode ?? (a.aiCautionSpeedKmh === 30 ? 'SLOW' : 'NORMAL');
       entries.push({
         id: a.id,
-        label: isM7
-          ? `MF 77 V1 · #${a.id.replace('ahead-', '')}`
-          : `IA V1 · #${a.id.replace('ahead-', '').replace('orly-', 'Orly-')}`,
+        label: `IA V1 · #${a.id.replace('ahead-', '').replace('orly-', 'Orly-')}`,
         track: 1,
         isPlayer: false,
         s: Math.max(-500, Math.min(routeLengthM + 460, a.s)),
-        worldS: isM7 ? wS : undefined,
-        branch: isM7
-          ? wS > M7_BIFURCATION_WORLD_S
-            ? activeM7Branch
-            : 'TRUNK'
-          : undefined,
         speedKmh: Math.round(a.speedMs * 3.6),
         delaySec: dSec,
         statusLabel: status,
@@ -403,18 +508,22 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         tiroirBranch: a.tiroirBranch,
         retiringToOrlyDepot: Boolean(a.retiringToOrlyDepot) || phase === 'TO_DEPOT',
         inInterruptedZone: Boolean(a.inInterruptedZone),
+        noPassengers:
+          Boolean(a.retiringToOrlyDepot) ||
+          Boolean(a.inInterruptedZone) ||
+          Boolean(a.damaged) ||
+          phase === 'TO_DEPOT' ||
+          phase === 'FROM_DEPOT' ||
+          /sans voyageur|hors service|d[ée]p[ôo]t/i.test(a.destinationLabel ?? ''),
       });
     }
 
     for (const o of oppositeTrams) {
       const dSec = o.scheduleDelaySec ?? 0;
       const phase = o.turnaroundPhase ?? 'NONE';
-      const wS = toM7WorldS(o.s);
       const status =
         phase === 'TO_DEPOT'
-          ? isM7
-            ? 'Vers atelier'
-            : 'Vers dépôt Orly'
+          ? 'Vers dépôt Orly'
           : phase === 'IN_TIROIR' || phase === 'SHUNT_TO_TIROIR'
             ? 'Tiroir'
             : phase === 'AT_DEPARTURE_PLATFORM' || phase === 'SHUNT_TO_DEPARTURE'
@@ -431,18 +540,10 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       const paceMode = o.paceMode ?? (o.aiCautionSpeedKmh === 30 ? 'SLOW' : 'NORMAL');
       entries.push({
         id: o.id,
-        label: isM7
-          ? `MF 77 V2 · #${o.id.replace('opp-', '')}`
-          : `IA V2 · #${o.id.replace('opp-', '').replace('orly-', 'Orly-')}`,
+        label: `IA V2 · #${o.id.replace('opp-', '').replace('orly-', 'Orly-')}`,
         track: 2,
         isPlayer: false,
         s: Math.max(-500, Math.min(routeLengthM + 460, o.s)),
-        worldS: isM7 ? wS : undefined,
-        branch: isM7
-          ? wS > M7_BIFURCATION_WORLD_S
-            ? activeM7Branch
-            : 'TRUNK'
-          : undefined,
         speedKmh: Math.round(o.speedMs * 3.6),
         delaySec: dSec,
         statusLabel: status,
@@ -464,49 +565,14 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         tiroirBranch: o.tiroirBranch,
         retiringToOrlyDepot: Boolean(o.retiringToOrlyDepot) || phase === 'TO_DEPOT',
         inInterruptedZone: Boolean(o.inInterruptedZone),
+        noPassengers:
+          Boolean(o.retiringToOrlyDepot) ||
+          Boolean(o.inInterruptedZone) ||
+          Boolean(o.damaged) ||
+          phase === 'TO_DEPOT' ||
+          phase === 'FROM_DEPOT' ||
+          /sans voyageur|hors service|d[ée]p[ôo]t/i.test(o.destinationLabel ?? ''),
       });
-    }
-
-    if (isM7 && snapshot.m7SecondaryBranchTrains) {
-      for (const sec of snapshot.m7SecondaryBranchTrains) {
-        const dSec = sec.scheduleDelaySec ?? 0;
-        const holdSec = sec.plannedHoldSec ?? 0;
-        const trackNum: 1 | 2 = sec.direction === 'SOUTHBOUND' ? 1 : 2;
-        const status = sec.waitingAtBifurcation
-          ? 'Attente bif. MB'
-          : holdSec > 4
-            ? `Retenue ${Math.ceil(holdSec)}s`
-            : sec.doorState !== 'CLOSED'
-              ? 'À quai'
-              : sec.speedMs < 0.4
-                ? 'Arrêt'
-                : 'En ligne';
-        const shortBranch = sec.branch === 'VILLEJUIF' ? 'VJF' : 'IVR';
-        entries.push({
-          id: sec.id,
-          label: `MF 77 ${shortBranch} · #${sec.id.split('-').pop()}`,
-          track: trackNum,
-          isPlayer: false,
-          s: sec.worldS,
-          worldS: sec.worldS,
-          branch: sec.branch,
-          speedKmh: Math.round(sec.speedMs * 3.6),
-          delaySec: dSec,
-          statusLabel: status,
-          destination: sec.destinationLabel,
-          nearestStation: sec.currentStationName,
-          heldOrDelayed: dSec >= 60 || holdSec > 4 || sec.waitingAtBifurcation,
-          heldManually: holdSec > 4,
-          provisionalShortTurn: false,
-          paceMode: sec.paceMode ?? 'NORMAL',
-          skipNextStop: Boolean(sec.skipNextStop),
-          skipTargetStationName: sec.skipTargetStationName ?? null,
-          shortTurnStationId: null,
-          shortTurnStationName: null,
-          turnaroundPhase: 'NONE',
-          inInterruptedZone: snapshot.m7InterruptedBranch === sec.branch,
-        });
-      }
     }
 
     return entries.sort((x, y) => {
@@ -518,8 +584,6 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   }, [
     aheadTrams,
     delaySeconds,
-    direction,
-    isM7,
     oppositeTrams,
     pccRegulation,
     playerPaceMode,
@@ -529,10 +593,6 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     playerSkipNextStop,
     playerSkipTargetStationName,
     routeLengthM,
-    snapshot.lineId,
-    snapshot.m7Branch,
-    snapshot.m7InterruptedBranch,
-    snapshot.m7SecondaryBranchTrains,
     stations,
     tram,
   ]);
@@ -550,17 +610,17 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   const selectedDelayInfo = selectedTram ? formatDelayLabel(selectedTram.delaySec) : null;
 
   const tramTpOptions = useMemo(() => {
-    if (!selectedTram || selectedTram.id.startsWith('m7-sec-')) return [];
+    if (!selectedTram) return [];
     if (selectedTram.track === 1) {
       return stations.filter(
         (st) => st.s > selectedTram.s + 35 && st.order < stations.length
       );
     }
     return stations
-      .filter((st) => st.s - (isM7 ? 77.5 : 45) < selectedTram.s - 35 && st.order > 1)
+      .filter((st) => st.s - 45 < selectedTram.s - 35 && st.order > 1)
       .slice()
       .reverse();
-  }, [isM7, selectedTram, stations]);
+  }, [selectedTram, stations]);
 
   const effectiveTramTpId = useMemo(() => {
     if (
@@ -573,25 +633,16 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
       return tramTpSelection;
     }
     const preferred = tramTpOptions.find((st) =>
-      [
-        'porte-de-choisy',
-        'mairie-de-vitry',
-        'rouget-de-lisle',
-        'les-saules',
-        'm7-maison-blanche',
-        'm7-place-italie',
-        'm7-chatelet',
-        'm7-stalingrad',
-      ].includes(st.id)
+      ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules'].includes(st.id)
     );
     return preferred?.id ?? tramTpOptions[0]?.id ?? '';
   }, [selectedTram?.shortTurnStationId, tramTpOptions, tramTpSelection]);
 
-  // Coordonnées carte schématique SVG
-  const SVG_W = 1480;
-  const SVG_H = isM7 ? 216 : 196;
+  // Coordonnées carte schématique SVG (stations + 2 tiroirs)
+  const SVG_W = 1680;
+  const SVG_H = 196;
   const TRACK_LEFT_X = 95;
-  const TRACK_RIGHT_X = 1385;
+  const TRACK_RIGHT_X = 1585;
   const TRACK_SPAN_X = TRACK_RIGHT_X - TRACK_LEFT_X;
   const Y_TRACK1 = 62;
   const Y_TRACK2 = 118;
@@ -601,75 +652,101 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     return TRACK_LEFT_X + ratio * TRACK_SPAN_X;
   };
 
+  const centerMapOnS = useCallback(
+    (sVal: number) => {
+      const container = mapScrollRef.current;
+      if (!container) return;
+      const ratio = Math.max(-0.045, Math.min(1.045, sVal / Math.max(1, routeLengthM)));
+      const svgX = TRACK_LEFT_X + ratio * TRACK_SPAN_X;
+      const targetLeft = (svgX / SVG_W) * container.scrollWidth - container.clientWidth * 0.5;
+      container.scrollTo({
+        left: Math.max(0, Math.min(container.scrollWidth - container.clientWidth, targetLeft)),
+        behavior: 'smooth',
+      });
+    },
+    [SVG_W, TRACK_LEFT_X, TRACK_SPAN_X, routeLengthM]
+  );
+
   const crossoverCandidates = useMemo(
     () =>
       stations.filter(
         (st) =>
-          (isM7
-            ? ['m7-stalingrad', 'm7-chatelet', 'm7-place-italie', 'm7-maison-blanche']
-            : ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules']
-          ).includes(st.id) && st.order < stations.length
+          (PROVISIONAL_CROSSOVER_STATION_IDS as readonly string[]).includes(st.id) &&
+          st.order < stations.length
       ),
-    [isM7, stations]
+    [stations]
+  );
+
+  const selectedStation = useMemo(
+    () =>
+      selectedStationId
+        ? (stations.find((st) => st.id === selectedStationId) ?? null)
+        : null,
+    [selectedStationId, stations]
+  );
+
+  const selectTram = useCallback((tramId: string) => {
+    setSelectedTramId(tramId);
+    setSelectionMode('TRAM');
+  }, []);
+
+  const selectStation = useCallback(
+    (stationId: string) => {
+      setSelectedStationId(stationId);
+      setSelectionMode('STATION');
+      if (crossoverCandidates.some((c) => c.id === stationId)) {
+        setTpSelection(stationId);
+      }
+      if (tramTpOptions.some((c) => c.id === stationId)) {
+        setTramTpSelection(stationId);
+      }
+    },
+    [crossoverCandidates, tramTpOptions]
+  );
+
+  const selectedStationBounds = useMemo(() => {
+    if (!selectedStation) return null;
+    const crossoverSet = new Set<string>(PROVISIONAL_CROSSOVER_STATION_IDS);
+    const crossoverPoints = stations
+      .filter((st, idx) => idx === 0 || idx === stations.length - 1 || crossoverSet.has(st.id))
+      .sort((a, b) => a.s - b.s);
+    const upCand =
+      [...crossoverPoints].reverse().find((st) => st.s <= selectedStation.s - 95) ?? null;
+    const downCand =
+      crossoverPoints.find((st) => st.s >= selectedStation.s + 95) ?? null;
+    const upstreamTp =
+      upCand && upCand.order > 1 && upCand.order < stations.length ? upCand : stations[0] ?? null;
+    const downstreamTp =
+      downCand && downCand.order > 1 && downCand.order < stations.length
+        ? downCand
+        : stations[stations.length - 1] ?? null;
+    const isInCutSection =
+      pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+      pccRegulation.interruptionZoneMinS != null &&
+      pccRegulation.interruptionZoneMaxS != null &&
+      selectedStation.s >= pccRegulation.interruptionZoneMinS - 65 &&
+      selectedStation.s <= pccRegulation.interruptionZoneMaxS + 65;
+    return {
+      upstreamName: upstreamTp?.name ?? 'Origine',
+      downstreamName: downstreamTp?.name ?? 'Terminus',
+      isInCutSection,
+    };
+  }, [pccRegulation, selectedStation, stations]);
+
+  const selectedStationSiel = useMemo(() => {
+    if (selectionMode !== 'STATION' || !selectedStation || !getStationSiel) return null;
+    return getStationSiel(selectedStation.id);
+  }, [getStationSiel, selectedStation, selectionMode]);
+
+  const closedStationSet = useMemo(
+    () => new Set(pccRegulation.closedStationIds ?? []),
+    [pccRegulation.closedStationIds]
   );
 
   const delayedCount = fleetEntries.filter((f) => f.delaySec >= 60).length;
   const t1Count = fleetEntries.filter((f) => f.track === 1).length;
   const t2Count = fleetEntries.filter((f) => f.track === 2).length;
   const headwayForced = sandbox.headwayOverrideMin !== null;
-
-  const mapScrollRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{
-    isDown: boolean;
-    startX: number;
-    scrollLeft: number;
-    hasMoved: boolean;
-  }>({
-    isDown: false,
-    startX: 0,
-    scrollLeft: 0,
-    hasMoved: false,
-  });
-
-  const handleMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const el = mapScrollRef.current;
-    if (!el) return;
-    dragRef.current = {
-      isDown: true,
-      startX: e.clientX,
-      scrollLeft: el.scrollLeft,
-      hasMoved: false,
-    };
-  };
-
-  const handleMapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.isDown) return;
-    const el = mapScrollRef.current;
-    if (!el) return;
-    const dx = e.clientX - dragRef.current.startX;
-    if (Math.abs(dx) > 4) {
-      dragRef.current.hasMoved = true;
-    }
-    el.scrollLeft = dragRef.current.scrollLeft - dx;
-    e.stopPropagation();
-  };
-
-  const handleMapPointerUp = () => {
-    dragRef.current.isDown = false;
-  };
-
-  const handleTramSelect = (id: string) => {
-    if (dragRef.current.hasMoved) return;
-    setSelectedTramId(id);
-  };
-
-  useEffect(() => {
-    const el = mapScrollRef.current;
-    if (!el) return;
-    const playerX = sToSvgX(tram.s);
-    el.scrollLeft = Math.max(0, playerX - el.clientWidth * 0.5);
-  }, []);
 
   return (
     <div
@@ -691,12 +768,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 IA Régulation · Poste de Commandement {snapshot.lineShortCode ?? 'T9'}
               </h2>
               <p className="text-[11px] text-slate-400">
-                Supervision temps réel · {isM7 ? '38 stations (2 branches)' : `${stations.length} stations`} ·{' '}
-                {isM7
-                  ? 'La Courneuve ↔ Villejuif / Ivry'
-                  : snapshot.lineId === 'T14'
-                    ? 'Esbly ↔ Crécy-la-Chapelle (Voie unique)'
-                    : "Place d'Italie ↔ Orly T4"}
+                Supervision temps réel · {stations.length} stations · {snapshot.lineId === 'T14' ? 'Esbly ↔ Crécy-la-Chapelle (Voie unique)' : "Place d'Italie ↔ Orly T4"}
               </p>
             </div>
           </div>
@@ -746,7 +818,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         </header>
 
         {/* Scrollable Workspace */}
-        <div className="saeiv-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
+        <div
+          className={`saeiv-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4 ${
+            isMapSwiping ? 'pcc-scroll-locked' : ''
+          }`}
+        >
           {/* 1. MODE D'EXPLOITATION (RÔLE) & FRÉQUENCE CIBLE À MAINTENIR */}
           <section className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-[#0F1722] p-3 lg:grid-cols-12">
             {/* Sélecteur de rôle */}
@@ -920,11 +996,27 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
           {/* 2. CARTE SYNOPTIQUE TEMPS RÉEL DE TOUTE LA LIGNE */}
           <section className="rounded-xl border border-slate-800 bg-[#0F1722] p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Activity className="h-4 w-4 text-sky-400" />
                 <h3 className="font-display text-xs font-bold uppercase tracking-wide text-slate-200">
                   Carte temps réel · Position et retard des rames
                 </h3>
+                <span className="rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                  Glisser ↔ pour parcourir toute la ligne
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    centerMapOnS(
+                      snapshot.tram.controlMode === 'WALKING' && !snapshot.walk.insideTram
+                        ? snapshot.walk.s
+                        : tram.s
+                    )
+                  }
+                  className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[10px] font-semibold text-sky-200 transition hover:bg-sky-900/70"
+                >
+                  Centrer sur ma position
+                </button>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
                 <span className="flex items-center gap-1.5">
@@ -932,25 +1024,14 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   Votre rame
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span
-                    className={`inline-block h-2.5 w-3.5 rounded-sm ${isM7 ? 'bg-[#F3A4BA]' : 'bg-sky-500'}`}
-                  />
-                  {isM7
-                    ? 'Branche Villejuif / Tronc'
-                    : `Voie 1 (${stations[stations.length - 1]?.name.split(' ')[0]})`}
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-500" />
+                  Voie 1 ({stations[stations.length - 1]?.name.split(' ')[0]})
                 </span>
-                {isM7 ? (
-                  <span className="flex items-center gap-1.5">
-                    <span className="inline-block h-2.5 w-3.5 rounded-sm bg-[#009E73]" />
-                    Branche Ivry
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1.5">
-                    <span className="inline-block h-2.5 w-3.5 rounded-sm bg-indigo-400" />
-                    Voie 2 ({stations[0]?.name.split(' ')[0]})
-                  </span>
-                )}
-                {snapshot.lineId === 'T9' && (
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-2.5 w-3.5 rounded-sm bg-indigo-400" />
+                  Voie 2 ({stations[0]?.name.split(' ')[0]})
+                </span>
+                {snapshot.lineId !== 'T14' && (
                   <span className="flex items-center gap-1.5">
                     <span className="inline-block h-2.5 w-3.5 rounded-sm bg-teal-400" />
                     Tram T3a (Bd Masséna)
@@ -967,351 +1048,20 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               ref={mapScrollRef}
               onPointerDown={handleMapPointerDown}
               onPointerMove={handleMapPointerMove}
-              onPointerUp={handleMapPointerUp}
-              onPointerCancel={handleMapPointerUp}
-              className="saeiv-scroll overflow-x-auto rounded-lg border border-slate-800/90 bg-[#090F17] cursor-grab active:cursor-grabbing select-none"
-              style={{ touchAction: 'pan-x' }}
+              onPointerUp={handleMapPointerEnd}
+              onPointerCancel={handleMapPointerEnd}
+              onPointerLeave={handleMapPointerEnd}
+              onTouchStart={handleMapTouchStart}
+              onTouchMove={handleMapTouchMove}
+              onTouchEnd={handleMapTouchEnd}
+              onTouchCancel={handleMapTouchEnd}
+              className={`pcc-map-scroll overflow-x-auto overflow-y-hidden rounded-lg border border-slate-800/90 bg-[#090F17] ${
+                isMapSwiping ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
             >
-              {isM7 ? (
-                <svg
-                  viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                  className="h-[214px] w-[1420px] min-w-full select-none"
-                  role="img"
-                  aria-label="Carte synoptique temps réel de la ligne 7 (La Courneuve, Tronc commun, Branches Villejuif et Ivry)"
-                >
-                  {(() => {
-                    const MB_X = 1010;
-                    const TRUNK_START_X = 122;
-                    const BRANCH_END_X = 1385;
-                    const Y_TRUNK_1 = 80;
-                    const Y_TRUNK_2 = 114;
-                    const Y_VJF_1 = 36;
-                    const Y_VJF_2 = 56;
-                    const Y_IVR_1 = 138;
-                    const Y_IVR_2 = 158;
-                    const maxVjfDist = Math.max(
-                      1,
-                      ...M7_VILLEJUIF_STATIONS.map((s) => s.distanceM - M7_BIFURCATION_WORLD_S)
-                    );
-                    const maxIvrDist = Math.max(
-                      1,
-                      ...M7_IVRY_STATIONS.map((s) => s.distanceM - M7_BIFURCATION_WORLD_S)
-                    );
-                    const trunkCoord = (
-                      wS: number,
-                      track: 1 | 2,
-                      branch: M7Branch | 'TRUNK' = 'TRUNK'
-                    ): { x: number; y: number } => {
-                      if (wS <= M7_BIFURCATION_WORLD_S || branch === 'TRUNK') {
-                        const r = Math.max(-0.04, Math.min(1, wS / Math.max(1, M7_BIFURCATION_WORLD_S)));
-                        return {
-                          x: TRUNK_START_X + r * (MB_X - TRUNK_START_X),
-                          y: track === 1 ? Y_TRUNK_1 : Y_TRUNK_2,
-                        };
-                      }
-                      const d = Math.max(0, wS - M7_BIFURCATION_WORLD_S);
-                      if (branch === 'IVRY') {
-                        const r = Math.min(1.02, d / maxIvrDist);
-                        const bx = MB_X + 52 + r * (BRANCH_END_X - (MB_X + 52));
-                        return { x: bx, y: track === 1 ? Y_IVR_1 : Y_IVR_2 };
-                      }
-                      const r = Math.min(1.02, d / maxVjfDist);
-                      const bx = MB_X + 52 + r * (BRANCH_END_X - (MB_X + 52));
-                      return { x: bx, y: track === 1 ? Y_VJF_1 : Y_VJF_2 };
-                    };
-
-                    return (
-                      <>
-                        {/* Atelier La Courneuve (gauche) */}
-                        <rect
-                          x={14}
-                          y={Y_TRUNK_1 - 12}
-                          width={78}
-                          height={Y_TRUNK_2 - Y_TRUNK_1 + 24}
-                          rx={4}
-                          fill="#0E1B2A"
-                          stroke="#1E3A5F"
-                          strokeDasharray="3 3"
-                        />
-                        <text x={53} y={Y_TRUNK_1 - 20} textAnchor="middle" fill="#7DD3FC" fontSize="7.5" fontWeight="700">
-                          ATELIER COURNEUVE
-                        </text>
-                        <line x1={26} y1={Y_TRUNK_1} x2={TRUNK_START_X} y2={Y_TRUNK_1} stroke="#009E73" strokeWidth={2.4} strokeDasharray="4 2" />
-                        <line x1={26} y1={Y_TRUNK_2} x2={TRUNK_START_X} y2={Y_TRUNK_2} stroke="#F3A4BA" strokeWidth={2.4} opacity={0.5} />
-
-                        {/* Atelier Choisy (embranchement Ivry) */}
-                        <path
-                          d={`M ${MB_X + 180} ${Y_IVR_2} L ${MB_X + 212} ${Y_IVR_2 + 26} L ${MB_X + 286} ${Y_IVR_2 + 26}`}
-                          fill="none"
-                          stroke="#009E73"
-                          strokeWidth={2.2}
-                          strokeDasharray="4 2"
-                        />
-                        <text x={MB_X + 250} y={Y_IVR_2 + 37} textAnchor="middle" fill="#6EE7B7" fontSize="7.5" fontWeight="700">
-                          ATELIER CHOISY
-                        </text>
-
-                        {/* Tronc commun Voie 1 & Voie 2 */}
-                        <line
-                          x1={TRUNK_START_X}
-                          y1={Y_TRUNK_1}
-                          x2={MB_X}
-                          y2={Y_TRUNK_1}
-                          stroke={snapshot.m7InterruptedBranch === 'TRUNK' ? '#EF4444' : '#F3A4BA'}
-                          strokeWidth={3.2}
-                          opacity={0.75}
-                        />
-                        <line
-                          x1={TRUNK_START_X}
-                          y1={Y_TRUNK_2}
-                          x2={MB_X}
-                          y2={Y_TRUNK_2}
-                          stroke={snapshot.m7InterruptedBranch === 'TRUNK' ? '#EF4444' : '#F472B6'}
-                          strokeWidth={3.2}
-                          opacity={0.55}
-                        />
-
-                        {/* Bifurcation Y vers Villejuif (haut) */}
-                        <path
-                          d={`M ${MB_X} ${Y_TRUNK_1} C ${MB_X + 24} ${Y_TRUNK_1}, ${MB_X + 28} ${Y_VJF_1}, ${MB_X + 52} ${Y_VJF_1} L ${BRANCH_END_X} ${Y_VJF_1}`}
-                          fill="none"
-                          stroke={snapshot.m7InterruptedBranch === 'VILLEJUIF' ? '#EF4444' : '#F3A4BA'}
-                          strokeWidth={3}
-                          opacity={0.85}
-                        />
-                        <path
-                          d={`M ${MB_X} ${Y_TRUNK_2} C ${MB_X + 24} ${Y_TRUNK_2}, ${MB_X + 28} ${Y_VJF_2}, ${MB_X + 52} ${Y_VJF_2} L ${BRANCH_END_X} ${Y_VJF_2}`}
-                          fill="none"
-                          stroke={snapshot.m7InterruptedBranch === 'VILLEJUIF' ? '#EF4444' : '#F472B6'}
-                          strokeWidth={3}
-                          opacity={0.65}
-                        />
-
-                        {/* Bifurcation Y vers Ivry (bas) */}
-                        <path
-                          d={`M ${MB_X} ${Y_TRUNK_1} C ${MB_X + 24} ${Y_TRUNK_1}, ${MB_X + 28} ${Y_IVR_1}, ${MB_X + 52} ${Y_IVR_1} L ${BRANCH_END_X} ${Y_IVR_1}`}
-                          fill="none"
-                          stroke={snapshot.m7InterruptedBranch === 'IVRY' ? '#EF4444' : '#009E73'}
-                          strokeWidth={3}
-                          opacity={0.85}
-                        />
-                        <path
-                          d={`M ${MB_X} ${Y_TRUNK_2} C ${MB_X + 24} ${Y_TRUNK_2}, ${MB_X + 28} ${Y_IVR_2}, ${MB_X + 52} ${Y_IVR_2} L ${BRANCH_END_X} ${Y_IVR_2}`}
-                          fill="none"
-                          stroke={snapshot.m7InterruptedBranch === 'IVRY' ? '#EF4444' : '#10B981'}
-                          strokeWidth={3}
-                          opacity={0.65}
-                        />
-
-                        {/* Badge Maison Blanche */}
-                        <rect
-                          x={MB_X - 42}
-                          y={8}
-                          width={84}
-                          height={16}
-                          rx={4}
-                          fill="#1E293B"
-                          stroke="#F3A4BA"
-                          strokeWidth={1}
-                        />
-                        <text x={MB_X} y={19} textAnchor="middle" fill="#FBCFE8" fontSize="8" fontWeight="800">
-                          BIF. MB · {snapshot.m7Branch === 'VILLEJUIF' ? 'VJF' : 'IVR'}
-                        </text>
-
-                        {/* Stations du Tronc commun */}
-                        {M7_TRUNK_STATIONS.map((st, idx) => {
-                          const x = TRUNK_START_X + (st.distanceM / Math.max(1, M7_BIFURCATION_WORLD_S)) * (MB_X - TRUNK_START_X);
-                          const isMajor =
-                            idx === 0 ||
-                            idx === M7_TRUNK_STATIONS.length - 1 ||
-                            ['Gare de l’Est', 'Châtelet', 'Opéra', "Place d'Italie", 'Stalingrad'].includes(st.name) ||
-                            st.id === 'm7-maison-blanche';
-                          const shortLabel =
-                            idx === 0
-                              ? 'La Courneuve'
-                              : st.name.length > 13
-                                ? `${st.name.slice(0, 12)}…`
-                                : st.name;
-                          return (
-                            <g key={st.id}>
-                              <line x1={x} y1={Y_TRUNK_1 - 4} x2={x} y2={Y_TRUNK_2 + 4} stroke="#475569" strokeWidth={1} />
-                              <circle cx={x} cy={Y_TRUNK_1} r={isMajor ? 3.8 : 2.6} fill="#F3A4BA" stroke="#090F17" strokeWidth={1} />
-                              <circle cx={x} cy={Y_TRUNK_2} r={isMajor ? 3.8 : 2.6} fill="#F472B6" stroke="#090F17" strokeWidth={1} />
-                              {(isMajor || idx % 2 === 0) && (
-                                <text
-                                  x={x}
-                                  y={idx % 2 === 0 ? Y_TRUNK_2 + 19 : Y_TRUNK_1 - 14}
-                                  textAnchor="middle"
-                                  fill={isMajor ? '#FBCFE8' : '#94A3B8'}
-                                  fontSize={isMajor ? '7.8' : '6.8'}
-                                  fontWeight={isMajor ? '700' : '500'}
-                                >
-                                  {shortLabel}
-                                </text>
-                              )}
-                            </g>
-                          );
-                        })}
-
-                        {/* Stations Branche Villejuif */}
-                        {M7_VILLEJUIF_STATIONS.map((st, idx) => {
-                          const p1 = trunkCoord(st.distanceM, 1, 'VILLEJUIF');
-                          const isLast = idx === M7_VILLEJUIF_STATIONS.length - 1;
-                          const shortLabel = isLast
-                            ? 'Villejuif'
-                            : st.name.replace('Villejuif – ', '').slice(0, 13);
-                          return (
-                            <g key={st.id}>
-                              <line x1={p1.x} y1={Y_VJF_1 - 3} x2={p1.x} y2={Y_VJF_2 + 3} stroke="#F3A4BA" strokeWidth={1} opacity={0.5} />
-                              <circle cx={p1.x} cy={Y_VJF_1} r={3.2} fill="#F3A4BA" stroke="#090F17" strokeWidth={1} />
-                              <circle cx={p1.x} cy={Y_VJF_2} r={3.2} fill="#F472B6" stroke="#090F17" strokeWidth={1} />
-                              <text
-                                x={p1.x}
-                                y={idx % 2 === 0 ? Y_VJF_1 - 16 : Y_VJF_2 + 18}
-                                textAnchor="middle"
-                                fill="#FBCFE8"
-                                fontSize="7.2"
-                                fontWeight="700"
-                              >
-                                {shortLabel}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        {/* Stations Branche Ivry */}
-                        {M7_IVRY_STATIONS.map((st, idx) => {
-                          const p1 = trunkCoord(st.distanceM, 1, 'IVRY');
-                          const isLast = idx === M7_IVRY_STATIONS.length - 1;
-                          const shortLabel = isLast ? 'Ivry' : st.name.slice(0, 13);
-                          return (
-                            <g key={st.id}>
-                              <line x1={p1.x} y1={Y_IVR_1 - 3} x2={p1.x} y2={Y_IVR_2 + 3} stroke="#009E73" strokeWidth={1} opacity={0.5} />
-                              <circle cx={p1.x} cy={Y_IVR_1} r={3.2} fill="#009E73" stroke="#090F17" strokeWidth={1} />
-                              <circle cx={p1.x} cy={Y_IVR_2} r={3.2} fill="#10B981" stroke="#090F17" strokeWidth={1} />
-                              <text
-                                x={p1.x}
-                                y={idx % 2 === 0 ? Y_IVR_1 - 15 : Y_IVR_2 + 19}
-                                textAnchor="middle"
-                                fill="#A7F3D0"
-                                fontSize="7.2"
-                                fontWeight="700"
-                              >
-                                {shortLabel}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        {/* Rames sur Tronc + Branches Villejuif & Ivry */}
-                        {fleetEntries.map((entry) => {
-                          const pos = trunkCoord(
-                            entry.worldS ?? entry.s,
-                            entry.track,
-                            entry.branch ?? 'TRUNK'
-                          );
-                          const isSel = selectedTram?.id === entry.id;
-                          const delayInfo = formatDelayLabel(entry.delaySec);
-                          const fillColor = entry.inInterruptedZone
-                            ? '#090D14'
-                            : entry.isPlayer
-                              ? '#22D3EE'
-                              : delayInfo.tone === 'CRITICAL'
-                                ? '#EF4444'
-                                : delayInfo.tone === 'LATE'
-                                  ? '#F59E0B'
-                                  : entry.branch === 'IVRY'
-                                    ? '#009E73'
-                                    : '#EC4899';
-                          const headingRight =
-                            entry.track === 1 ? direction === 'SOUTHBOUND' : direction === 'NORTHBOUND';
-                          const effectiveRight = entry.id.startsWith('m7-sec-')
-                            ? entry.track === 1
-                            : headingRight;
-                          const badgeText = entry.isPlayer
-                            ? 'VOUS'
-                            : entry.branch === 'IVRY'
-                              ? 'IVR'
-                              : entry.branch === 'VILLEJUIF'
-                                ? 'VJF'
-                                : '';
-                          return (
-                            <g
-                              key={entry.id}
-                              className="cursor-pointer"
-                              onClick={() => handleTramSelect(entry.id)}
-                            >
-                              {isSel && (
-                                <rect
-                                  x={pos.x - 18}
-                                  y={pos.y - 9}
-                                  width={36}
-                                  height={18}
-                                  rx={4}
-                                  fill="none"
-                                  stroke="#FFFFFF"
-                                  strokeWidth={1.8}
-                                />
-                              )}
-                              <rect
-                                x={pos.x - 14}
-                                y={pos.y - 6}
-                                width={28}
-                                height={12}
-                                rx={3}
-                                fill={fillColor}
-                                stroke={entry.isPlayer ? '#ECFEFF' : '#090F17'}
-                                strokeWidth={entry.isPlayer ? 1.8 : 1.1}
-                              />
-                              <polygon
-                                points={
-                                  effectiveRight
-                                    ? `${pos.x + 11.5},${pos.y - 2.6} ${pos.x + 16},${pos.y} ${pos.x + 11.5},${pos.y + 2.6}`
-                                    : `${pos.x - 11.5},${pos.y - 2.6} ${pos.x - 16},${pos.y} ${pos.x - 11.5},${pos.y + 2.6}`
-                                }
-                                fill="#FFFFFF"
-                                opacity={0.95}
-                              />
-                              {badgeText && (
-                                <text
-                                  x={pos.x}
-                                  y={pos.y + 2.5}
-                                  textAnchor="middle"
-                                  fill={entry.isPlayer ? '#082F49' : '#FFFFFF'}
-                                  fontSize="6.6"
-                                  fontWeight="900"
-                                >
-                                  {badgeText}
-                                </text>
-                              )}
-                            </g>
-                          );
-                        })}
-
-                        {/* Position marcheur Ligne 7 */}
-                        {snapshot.tram.controlMode === 'WALKING' &&
-                          (!snapshot.walk.insideTram || snapshot.walk.ridingTramId !== 'PLAYER') &&
-                          (() => {
-                            const wS = toM7WorldS(snapshot.walk.s);
-                            const pos = trunkCoord(
-                              wS,
-                              snapshot.walk.x < -1.8 ? 2 : 1,
-                              wS > M7_BIFURCATION_WORLD_S ? snapshot.m7Branch ?? 'VILLEJUIF' : 'TRUNK'
-                            );
-                            return (
-                              <g pointerEvents="none">
-                                <circle cx={pos.x} cy={pos.y} r={5} fill="#FBBF24" stroke="#FFFBEB" strokeWidth={1.6} />
-                              </g>
-                            );
-                          })()}
-                      </>
-                    );
-                  })()}
-                </svg>
-              ) : (
               <svg
                 viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                className="h-[190px] w-[1420px] min-w-full select-none"
+                className="block h-[196px] w-[1680px] shrink-0 select-none"
                 role="img"
                 aria-label={`Carte synoptique temps réel de la ligne ${snapshot.lineShortCode ?? 'T9'}`}
               >
@@ -1428,6 +1178,96 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   strokeWidth={3}
                   opacity={0.45}
                 />
+
+                {/* Bretelles diagonales fixes & feux d'aiguillage aux terminus provisoires */}
+                {crossoverSignals.map((co) => {
+                  const aspColor = (asp: TerminusSwitchAspect) =>
+                    asp === 'GREEN_VERTICAL' ? '#22C55E' : asp === 'ORANGE_DIAGONAL' ? '#F97316' : '#EF4444';
+                  const showLeftDiag = co.s > 10;
+                  const x1a = sToSvgX(co.s - 76);
+                  const x1b = sToSvgX(co.s - 46);
+                  const x2a = sToSvgX(co.s + 54);
+                  const x2b = sToSvgX(co.s + 24);
+                  return (
+                    <g key={`pcc-co-${co.stationId}`}>
+                      {showLeftDiag && (
+                        <>
+                          <line
+                            x1={x1a}
+                            y1={Y_TRACK1}
+                            x2={x1b}
+                            y2={Y_TRACK2}
+                            stroke={co.vo1DiagActive ? '#F97316' : '#64748B'}
+                            strokeWidth={co.vo1DiagActive ? 2.4 : 1.3}
+                            opacity={co.vo1DiagActive ? 0.95 : 0.72}
+                          />
+                          <circle
+                            cx={sToSvgX(co.vo1SignalS)}
+                            cy={Y_TRACK1 - 7}
+                            r={2.5}
+                            fill={aspColor(co.vo1Aspect)}
+                            stroke="#090F17"
+                            strokeWidth={0.8}
+                          />
+                        </>
+                      )}
+                      <line
+                        x1={x2a}
+                        y1={Y_TRACK2}
+                        x2={x2b}
+                        y2={Y_TRACK1}
+                        stroke={co.vo2DiagActive ? '#F97316' : '#64748B'}
+                        strokeWidth={co.vo2DiagActive ? 2.4 : 1.3}
+                        opacity={co.vo2DiagActive ? 0.95 : 0.72}
+                      />
+                      {showLeftDiag && (
+                        <circle
+                          cx={sToSvgX(co.vo2SignalS)}
+                          cy={Y_TRACK2 + 7}
+                          r={2.5}
+                          fill={aspColor(co.vo2Aspect)}
+                          stroke="#090F17"
+                          strokeWidth={0.8}
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* Zone d'interruption locale de parcelle (coupure bagage / incident) */}
+                {pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+                  pccRegulation.interruptionZoneMinS != null &&
+                  pccRegulation.interruptionZoneMaxS != null &&
+                  (() => {
+                    const xMin = sToSvgX(pccRegulation.interruptionZoneMinS);
+                    const xMax = sToSvgX(pccRegulation.interruptionZoneMaxS);
+                    const w = Math.max(12, xMax - xMin);
+                    return (
+                      <g>
+                        <rect
+                          x={xMin}
+                          y={Y_TRACK1 - 15}
+                          width={w}
+                          height={Y_TRACK2 - Y_TRACK1 + 30}
+                          rx={3}
+                          fill="rgba(239, 68, 68, 0.16)"
+                          stroke="#EF4444"
+                          strokeWidth={1.5}
+                          strokeDasharray="4 3"
+                        />
+                        <text
+                          x={xMin + w * 0.5}
+                          y={Y_TRACK1 - 20}
+                          textAnchor="middle"
+                          fill="#FCA5A5"
+                          fontSize="8.5"
+                          fontWeight="800"
+                        >
+                          PARCELLE COUPÉE
+                        </text>
+                      </g>
+                    );
+                  })()}
 
                 {/* Géométrie Terminus Gauche (Origine) : Noir (entrée directe conservée), Jaune (arrivée V2), Rouge (départ V1), Bleu (2 tiroirs parallèles Y + bretelle) */}
                 {(() => {
@@ -1576,48 +1416,129 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   );
                 })()}
 
-                {/* Marqueurs des 27 stations */}
+                {/* Marqueurs des stations */}
                 {stations.map((st, idx) => {
                   const x = sToSvgX(st.s);
                   const isMajor =
                     idx === 0 ||
                     idx === stations.length - 1 ||
                     st.connections.length > 0;
+                  const isStationSelected =
+                    selectionMode === 'STATION' && selectedStationId === st.id;
+                  const isStationClosed = closedStationSet.has(st.id);
+                  const stSignalOverride = pccRegulation.stationSignalOverrides?.[st.id];
+                  const stIncident = pccRegulation.stationIncidents?.[st.id];
                   const shortLabel =
                     st.name.length > 15 ? `${st.name.slice(0, 14)}…` : st.name;
                   return (
-                    <g key={st.id}>
+                    <g
+                      key={st.id}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        if (suppressMapClickRef.current) return;
+                        selectStation(st.id);
+                      }}
+                    >
+                      <rect
+                        x={x - 14}
+                        y={Y_TRACK1 - 12}
+                        width={28}
+                        height={Y_TRACK2 - Y_TRACK1 + 78}
+                        fill="transparent"
+                      />
+                      {isStationSelected && (
+                        <rect
+                          x={x - 10}
+                          y={Y_TRACK1 - 10}
+                          width={20}
+                          height={Y_TRACK2 - Y_TRACK1 + 20}
+                          rx={5}
+                          fill="rgba(56, 189, 248, 0.14)"
+                          stroke="#38BDF8"
+                          strokeWidth={1.6}
+                        />
+                      )}
                       <line
                         x1={x}
                         y1={Y_TRACK1 - 5}
                         x2={x}
                         y2={Y_TRACK2 + 5}
-                        stroke={isMajor ? '#475569' : '#334155'}
-                        strokeWidth={1}
+                        stroke={
+                          isStationClosed || stIncident
+                            ? '#EF4444'
+                            : isStationSelected
+                              ? '#38BDF8'
+                              : isMajor
+                                ? '#475569'
+                                : '#334155'
+                        }
+                        strokeWidth={isStationSelected || isStationClosed ? 2 : 1}
                       />
                       <circle
                         cx={x}
                         cy={Y_TRACK1}
-                        r={isMajor ? 4 : 3}
-                        fill={st.isExtension ? '#38BDF8' : '#E2E8F0'}
+                        r={isStationSelected ? 5.2 : isMajor ? 4 : 3}
+                        fill={
+                          isStationClosed
+                            ? '#EF4444'
+                            : stSignalOverride === 'HOLD_RED'
+                              ? '#F97316'
+                              : stSignalOverride === 'FORCE_OPEN'
+                                ? '#22C55E'
+                                : isStationSelected
+                                  ? '#38BDF8'
+                                  : st.isExtension
+                                    ? '#38BDF8'
+                                    : '#E2E8F0'
+                        }
                         stroke="#090F17"
                         strokeWidth={1.2}
                       />
                       <circle
                         cx={x}
                         cy={Y_TRACK2}
-                        r={isMajor ? 4 : 3}
-                        fill={st.isExtension ? '#818CF8' : '#CBD5E1'}
+                        r={isStationSelected ? 5.2 : isMajor ? 4 : 3}
+                        fill={
+                          isStationClosed
+                            ? '#EF4444'
+                            : stSignalOverride === 'HOLD_RED'
+                              ? '#F97316'
+                              : stSignalOverride === 'FORCE_OPEN'
+                                ? '#22C55E'
+                                : isStationSelected
+                                  ? '#38BDF8'
+                                  : st.isExtension
+                                    ? '#818CF8'
+                                    : '#CBD5E1'
+                        }
                         stroke="#090F17"
                         strokeWidth={1.2}
                       />
+                      {stIncident && (
+                        <circle
+                          cx={x}
+                          cy={(Y_TRACK1 + Y_TRACK2) * 0.5}
+                          r={3.2}
+                          fill="#F59E0B"
+                          stroke="#090F17"
+                          strokeWidth={1}
+                        />
+                      )}
                       <text
                         x={x}
                         y={idx % 2 === 0 ? 156 : 173}
                         textAnchor="middle"
-                        fill={isMajor ? '#E2E8F0' : '#94A3B8'}
+                        fill={
+                          isStationClosed
+                            ? '#FCA5A5'
+                            : isStationSelected
+                              ? '#7DD3FC'
+                              : isMajor
+                                ? '#E2E8F0'
+                                : '#94A3B8'
+                        }
                         fontSize={isMajor ? '8.5' : '7.5'}
-                        fontWeight={isMajor ? '700' : '500'}
+                        fontWeight={isStationSelected || isMajor ? '700' : '500'}
                       >
                         {shortLabel}
                       </text>
@@ -1634,10 +1555,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   } else if (entry.s < -65 && (entry.turnaroundPhase === 'IN_TIROIR' || entry.turnaroundPhase === 'SHUNT_TO_TIROIR')) {
                     y = (entry.tiroirBranch ?? 1) === 2 ? Y_TRACK2 - 12 : Y_TRACK2 + 12;
                   }
-                  const isSel = selectedTram?.id === entry.id;
+                  const isSel = selectionMode === 'TRAM' && selectedTram?.id === entry.id;
                   const delayInfo = formatDelayLabel(entry.delaySec);
-                  const fillColor = entry.inInterruptedZone
-                    ? '#090D14'
+                  const isBlackNoPax = Boolean(entry.inInterruptedZone || entry.noPassengers);
+                  const fillColor = isBlackNoPax
+                    ? '#06080D'
                     : entry.isPlayer
                       ? '#22D3EE'
                       : delayInfo.tone === 'CRITICAL'
@@ -1653,8 +1575,19 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     <g
                       key={entry.id}
                       className="cursor-pointer"
-                      onClick={() => handleTramSelect(entry.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (suppressMapClickRef.current) return;
+                        selectTram(entry.id);
+                      }}
                     >
+                      <rect
+                        x={x - 18}
+                        y={y - 14}
+                        width={36}
+                        height={28}
+                        fill="transparent"
+                      />
                       {isSel && (
                         <rect
                           x={x - 16}
@@ -1675,7 +1608,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         rx={3}
                         fill={fillColor}
                         stroke={
-                          entry.inInterruptedZone
+                          isBlackNoPax
                             ? '#94A3B8'
                             : entry.isPlayer
                               ? '#ECFEFF'
@@ -1765,12 +1698,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     );
                   })()}
               </svg>
-              )}
             </div>
 
-            {/* Barre inspecteur de la rame sélectionnée */}
-            {selectedTram && selectedDelayInfo && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0B1117] px-3 py-2 text-xs">
+            {/* Barre inspecteur contextuelle (strictement Rame OU Station selon la sélection) */}
+            {selectionMode === 'TRAM' && selectedTram && selectedDelayInfo && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/35 bg-[#0B1117] px-3 py-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded border px-1.5 py-0.5 font-mono-tabular text-[11px] font-bold ${
@@ -1781,7 +1713,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                           : 'border-indigo-500/50 bg-indigo-950/60 text-indigo-200'
                     }`}
                   >
-                    Voie {selectedTram.track}
+                    Rame · Voie {selectedTram.track}
                   </span>
                   <span className="font-bold text-white">{selectedTram.label}</span>
                   <span className="text-slate-400">·</span>
@@ -1834,23 +1766,101 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 </div>
               </div>
             )}
+
+            {selectionMode === 'STATION' && selectedStation && (() => {
+              const st = selectedStation;
+              const isClosed = closedStationSet.has(st.id);
+              const sigOverride = pccRegulation.stationSignalOverrides?.[st.id];
+              const incidentText = pccRegulation.stationIncidents?.[st.id];
+              const nearestTram = fleetEntries.reduce<FleetEntry | null>((best, curr) => {
+                if (!best) return curr;
+                return Math.abs(curr.s - st.s) < Math.abs(best.s - st.s) ? curr : best;
+              }, null);
+              return (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/45 bg-sky-950/25 px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded border border-sky-500/50 bg-sky-950/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-sky-200">
+                      Station #{st.order}
+                    </span>
+                    <span className="font-bold text-white">{st.name}</span>
+                    <span className="font-mono-tabular text-[11px] text-slate-400">
+                      PK {(st.s / 1000).toFixed(2)} km
+                    </span>
+                    <span className="rounded border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-200">
+                      {st.platformPassengers} voy. à quai
+                    </span>
+                    {isClosed && (
+                      <span className="rounded border border-red-500/60 bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
+                        STATION FERMÉE
+                      </span>
+                    )}
+                    {selectedStationBounds?.isInCutSection && (
+                      <span className="rounded border border-red-500/60 bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
+                        SECTION COUPÉE
+                      </span>
+                    )}
+                    {sigOverride && (
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                          sigOverride === 'HOLD_RED'
+                            ? 'border-orange-500/60 bg-orange-950/80 text-orange-200'
+                            : 'border-emerald-500/60 bg-emerald-950/80 text-emerald-200'
+                        }`}
+                      >
+                        {sigOverride === 'HOLD_RED' ? 'SIGNAL ROUGE' : 'SIGNAL VERT FORCÉ'}
+                      </span>
+                    )}
+                    {incidentText && (
+                      <span className="rounded border border-amber-500/60 bg-amber-950/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                        {incidentText}
+                      </span>
+                    )}
+                    {st.connections.length > 0 && (
+                      <span className="text-[11px] text-sky-300">
+                        · {st.connections.join(' · ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {nearestTram && (
+                      <button
+                        type="button"
+                        onClick={() => selectTram(nearestTram.id)}
+                        className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-900/70"
+                      >
+                        Inspecter {nearestTram.isPlayer ? 'ma rame' : nearestTram.label}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectionMode('TRAM')}
+                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+                    >
+                      Retour rame
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
 
           {/* 3. CORPS PRINCIPAL : COMMANDES & PARC À GAUCHE · T3a & JOURNAL IA À DROITE */}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {/* Colonne gauche (7 cols) */}
             <div className="space-y-3 lg:col-span-7">
-              {/* Boîte à outils commande PCC séparée Ligne vs Rame */}
+              {/* Boîte à outils commande PCC contextuelle : Global + (Rame OU Station) */}
               <section className="space-y-3 rounded-xl border border-slate-800 bg-[#111924] p-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Sliders className="h-4 w-4 text-sky-400" />
                     <h3 className="font-display text-xs font-bold uppercase tracking-wide text-slate-200">
-                      Commandes PCC · Ligne & Rame ciblée
+                      {selectionMode === 'STATION' && selectedStation
+                        ? `Commandes PCC · Ligne & Station (${selectedStation.name})`
+                        : 'Commandes PCC · Ligne & Rame ciblée'}
                     </h3>
                   </div>
                   <span className="text-[11px] text-slate-400">
-                    Cliquez une rame sur la carte ou le tableau
+                    Cliquez une rame ou une station sur la carte
                   </span>
                 </div>
 
@@ -1866,7 +1876,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-[#0066CC]/20 px-2.5 py-1.5 text-xs font-semibold text-sky-100 transition hover:bg-[#0066CC]/35 whitespace-nowrap"
                     >
                       <PlusCircle className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                      <span>{isM7 ? 'Sortir rame Atelier' : 'Sortir rame Orly'}</span>
+                      <span>Sortir rame Orly</span>
                     </button>
 
                     <button
@@ -1908,6 +1918,27 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       <RotateCcw className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       <span>Lever incidents</span>
                     </button>
+
+                    {onToggleLocalInterruption && snapshot.lineId !== 'T14' && (
+                      <button
+                        type="button"
+                        onClick={onToggleLocalInterruption}
+                        className={`col-span-2 flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap sm:col-span-4 ${
+                          pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+                          pccRegulation.interruptionZoneMinS != null
+                            ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
+                            : 'border-amber-500/55 bg-amber-950/50 text-amber-200 hover:bg-amber-900/60'
+                        }`}
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
+                          pccRegulation.interruptionZoneMinS != null
+                            ? `Lever coupure locale (${pccRegulation.interruptionUpstreamTpName ?? 'Amont'} ↔ ${pccRegulation.interruptionDownstreamTpName ?? 'Aval'})`
+                            : 'Couper parcelle locale (TP de part et d’autre)'}
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Terminus provisoire */}
@@ -1937,7 +1968,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         onClick={() => onSetProvisionalTerminus(null)}
                         className="min-h-[36px] rounded-lg border border-emerald-500/50 bg-emerald-950/60 px-3 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/70 whitespace-nowrap shrink-0"
                       >
-                        {isM7 ? 'Rétablir terminus' : 'Rétablir Orly T4'}
+                        Rétablir Orly T4
                       </button>
                     )}
                   </div>
@@ -1960,12 +1991,12 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   )}
                 </div>
 
-                {/* Sous-bloc B : Commandes précises sur la rame sélectionnée */}
-                {selectedTram && (
-                  <div className="space-y-2.5 rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
+                {/* Sous-bloc B (mode TRAM uniquement) : Commandes précises sur la rame sélectionnée */}
+                {selectionMode === 'TRAM' && selectedTram && (
+                  <div className="space-y-2.5 rounded-lg border border-cyan-500/35 bg-[#0B1117] p-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-cyan-300">
                           Ordres sur la rame :
                         </span>
                         <span className="font-bold text-white">{selectedTram.label}</span>
@@ -1997,6 +2028,17 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {onTramExtraAction && (
+                        <button
+                          type="button"
+                          onClick={() => onTramExtraAction(selectedTram.id, 'HOLD_30')}
+                          className="flex min-h-[34px] items-center gap-1 rounded-lg border border-orange-500/45 bg-orange-950/40 px-2.5 py-1 text-xs font-semibold text-orange-200 transition hover:bg-orange-900/60 whitespace-nowrap shrink-0"
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          <span>Retenir +30s</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => onHoldOrReleaseTram(selectedTram.id, 'HOLD_60')}
@@ -2101,16 +2143,75 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         </span>
                       </button>
 
-                      {!isM7 &&
-                        onSendToOrlyDepot &&
+                      {onTramExtraAction && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onTramExtraAction(selectedTram.id, 'EVACUATE_HLP')}
+                            className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                              (selectedTram.isPlayer && snapshot.evacuatedEmptyRun) ||
+                              selectedTram.destination.includes('HLP')
+                                ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                                : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:border-amber-400/60 hover:bg-slate-800'
+                            }`}
+                          >
+                            <Users className="h-3.5 w-3.5 text-amber-300" />
+                            <span>
+                              {(selectedTram.isPlayer && snapshot.evacuatedEmptyRun) ||
+                              selectedTram.destination.includes('HLP')
+                                ? 'Remettre en service'
+                                : 'Évacuer rame (HLP)'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onTramExtraAction(selectedTram.id, 'RADIO_CALL')}
+                            className="flex min-h-[34px] items-center gap-1 rounded-lg border border-sky-500/45 bg-sky-950/45 px-2.5 py-1 text-xs font-semibold text-sky-200 transition hover:bg-sky-900/65 whitespace-nowrap shrink-0"
+                          >
+                            <Radio className="h-3.5 w-3.5 text-sky-300" />
+                            <span>Appel radio</span>
+                          </button>
+                        </>
+                      )}
+
+                      {selectedTram.isPlayer && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSetPlayerRole(playerRole === 'DRIVER' ? 'PASSENGER' : 'DRIVER')
+                          }
+                          className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                            playerRole === 'PASSENGER'
+                              ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:border-emerald-400/60'
+                          }`}
+                        >
+                          <User className="h-3.5 w-3.5 text-emerald-300" />
+                          <span>
+                            {playerRole === 'PASSENGER'
+                              ? 'Reprendre conduite'
+                              : 'Confier conduite IA'}
+                          </span>
+                        </button>
+                      )}
+
+                      {onSendToOrlyDepot &&
                         pccRegulation.provisionalTerminusS === null &&
                         ((direction === 'SOUTHBOUND' && (selectedTram.isPlayer || selectedTram.track === 1)) ||
                           (direction === 'NORTHBOUND' && (selectedTram.isPlayer || selectedTram.track === 2))) && (
                           <button
                             type="button"
                             onClick={() => onSendToOrlyDepot(selectedTram.id)}
-                            disabled={selectedTram.turnaroundPhase === 'TO_DEPOT'}
-                            title="Diriger cette rame vers la voie du dépôt d'Orly après le tiroir"
+                            disabled={
+                              selectedTram.turnaroundPhase === 'TO_DEPOT' ||
+                              (selectedTram.isPlayer && Boolean(snapshot.playerLockedToOrlyDepot))
+                            }
+                            title={
+                              selectedTram.isPlayer && snapshot.playerLockedToOrlyDepot
+                                ? "Fin de service : rentrée au dépôt d'Orly verrouillée"
+                                : "Diriger cette rame vers la voie du dépôt d'Orly après le tiroir"
+                            }
                             className={`flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 disabled:opacity-55 ${
                               selectedTram.retiringToOrlyDepot
                                 ? 'border-amber-400 bg-amber-500/30 text-amber-100 ring-1 ring-amber-400/60'
@@ -2123,9 +2224,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                             <span>
                               {selectedTram.turnaroundPhase === 'TO_DEPOT'
                                 ? 'En route Dépôt'
-                                : selectedTram.retiringToOrlyDepot
-                                  ? 'Dépôt Orly (Annuler)'
-                                  : 'Renvoyer dépôt Orly'}
+                                : selectedTram.isPlayer && snapshot.playerLockedToOrlyDepot
+                                  ? 'Dépôt Orly (Verrouillé)'
+                                  : selectedTram.retiringToOrlyDepot
+                                    ? 'Dépôt Orly (Annuler)'
+                                    : 'Renvoyer dépôt Orly'}
                             </span>
                           </button>
                         )}
@@ -2275,6 +2378,367 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     )}
                   </div>
                 )}
+
+                {/* Sous-bloc B-bis (mode STATION uniquement) : Pilotage PCC complet de la station sélectionnée */}
+                {selectionMode === 'STATION' && selectedStation && (() => {
+                  const st = selectedStation;
+                  const isClosed = closedStationSet.has(st.id);
+                  const isMainTerminus = st.order === 1 || st.order === stations.length;
+                  const sigMode = pccRegulation.stationSignalOverrides?.[st.id] ?? 'AUTO';
+                  const activeStationIncident = pccRegulation.stationIncidents?.[st.id] ?? null;
+                  const isProvisionalHere = pccRegulation.provisionalTerminusId === st.id;
+                  const isInCut = Boolean(selectedStationBounds?.isInCutSection);
+
+                  return (
+                    <div className="space-y-3 rounded-lg border border-sky-500/45 bg-[#0B1117] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <MapPin className="h-3.5 w-3.5 text-sky-400" />
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">
+                            Station PCC :
+                          </span>
+                          <span className="font-bold text-white">{st.name}</span>
+                          <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-300">
+                            #{st.order} · PK {(st.s / 1000).toFixed(2)} km
+                          </span>
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-slate-300">
+                          {st.platformPassengers} voy. sur quai
+                        </span>
+                      </div>
+
+                      {/* Interruption partielle de la section encadrée par les terminus provisoires */}
+                      {onToggleStationSectionInterruption && (
+                        <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-2.5">
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                            <span className="font-bold uppercase tracking-wide text-amber-200">
+                              Coupure partielle de section
+                            </span>
+                            <span className="font-mono-tabular text-slate-300">
+                              {selectedStationBounds?.upstreamName} ↔ {selectedStationBounds?.downstreamName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onToggleStationSectionInterruption(st.id)}
+                            className={`flex min-h-[38px] w-full items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                              isInCut
+                                ? 'border-emerald-400 bg-emerald-950/70 text-emerald-100 hover:bg-emerald-900/75'
+                                : 'border-red-500/65 bg-red-950/65 text-red-100 hover:bg-red-900/75'
+                            }`}
+                          >
+                            <ShieldAlert className="h-4 w-4 shrink-0" />
+                            <span>
+                              {isInCut
+                                ? `Réouvrir cette section (${selectedStationBounds?.upstreamName} ↔ ${selectedStationBounds?.downstreamName})`
+                                : `Interrompre le trafic partiellement sur cette section (${selectedStationBounds?.upstreamName} ↔ ${selectedStationBounds?.downstreamName})`}
+                            </span>
+                          </button>
+                          <p className="mt-1 text-[10px] leading-snug text-slate-400">
+                            Ferme uniquement la section contenant {st.name} entre les terminus provisoires amont et aval et retourne les autres rames en diagonale.
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Exploitation, fermeture & signalisation station */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                            Desserte & Terminus Provisoire
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {onSetStationClosed && (
+                              <button
+                                type="button"
+                                disabled={isMainTerminus}
+                                onClick={() => onSetStationClosed(st.id)}
+                                className={`flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap disabled:opacity-40 ${
+                                  isClosed
+                                    ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-100 hover:bg-emerald-900/70'
+                                    : 'border-red-500/55 bg-red-950/55 text-red-100 hover:bg-red-900/70'
+                                }`}
+                              >
+                                <Ban className="h-3.5 w-3.5 shrink-0" />
+                                <span>{isClosed ? 'Réouvrir station' : 'Fermer aux arrêts'}</span>
+                              </button>
+                            )}
+                            {!isMainTerminus && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSetProvisionalTerminus(isProvisionalHere ? null : st.id)
+                                }
+                                className={`flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap ${
+                                  isProvisionalHere
+                                    ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-100'
+                                    : 'border-amber-500/55 bg-amber-950/55 text-amber-100 hover:bg-amber-900/70'
+                                }`}
+                              >
+                                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                                <span>{isProvisionalHere ? 'Lever TP ici' : 'TP ligne ici'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                            Régulation & Signalisation quai
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {onStationHoldAction && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onStationHoldAction(st.id, 'HOLD_60')}
+                                  className="flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-orange-500/55 bg-orange-950/55 px-2 py-1 text-xs font-semibold text-orange-100 transition hover:bg-orange-900/70 whitespace-nowrap"
+                                >
+                                  <PauseCircle className="h-3.5 w-3.5" />
+                                  <span>Retenir +60s</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onStationHoldAction(st.id, 'RELEASE')}
+                                  className="flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-500/55 bg-emerald-950/55 px-2 py-1 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-900/70 whitespace-nowrap"
+                                >
+                                  <PlayCircle className="h-3.5 w-3.5" />
+                                  <span>Libérer quai</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Signalisation + Affluence */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {onStationSignalControl && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <TrafficCone className="h-3 w-3 text-amber-300" />
+                                Signaux entrée / sortie
+                              </span>
+                              <span className="text-slate-300">
+                                {sigMode === 'FORCE_OPEN'
+                                  ? 'Vert forcé'
+                                  : sigMode === 'HOLD_RED'
+                                    ? 'Rouge maintenu'
+                                    : 'Auto'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  { id: 'AUTO', label: 'Auto' },
+                                  { id: 'FORCE_OPEN', label: 'Vert forcé' },
+                                  { id: 'HOLD_RED', label: 'Rouge' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => onStationSignalControl(st.id, opt.id)}
+                                  className={`min-h-[32px] rounded border px-2 py-1 text-[11px] font-bold transition ${
+                                    sigMode === opt.id
+                                      ? opt.id === 'HOLD_RED'
+                                        ? 'border-red-400 bg-red-500/25 text-red-100'
+                                        : opt.id === 'FORCE_OPEN'
+                                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100'
+                                          : 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {onStationCrowdAction && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <Users className="h-3 w-3 text-sky-300" />
+                                Gestion affluence quai
+                              </span>
+                              <span className="font-mono-tabular text-slate-200">
+                                {st.platformPassengers} voy.
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onStationCrowdAction(st.id, 'EVACUATE')}
+                                className="min-h-[32px] rounded border border-emerald-500/50 bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-900/65"
+                              >
+                                Évacuer quai (0)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationCrowdAction(st.id, 'SURGE')}
+                                className="min-h-[32px] rounded border border-amber-500/50 bg-amber-950/50 px-2 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/65"
+                              >
+                                +Affluence (+65)
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Annonces sonores quai & Incidents locaux station */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {onStationAnnouncement && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <Megaphone className="h-3 w-3 text-cyan-300" />
+                              Annonces voyageurs quai
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  { id: 'PERTURBATION', label: 'Perturbation' },
+                                  { id: 'RETARD', label: 'Retard' },
+                                  { id: 'EVACUATION', label: 'Évacuation' },
+                                  { id: 'NORMAL', label: 'Retour normal' },
+                                ] as const
+                              ).map((btn) => (
+                                <button
+                                  key={btn.id}
+                                  type="button"
+                                  onClick={() => onStationAnnouncement(st.id, btn.id)}
+                                  className="min-h-[30px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:bg-slate-800"
+                                >
+                                  {btn.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {onStationIncidentAction && (
+                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <AlertTriangle className="h-3 w-3 text-amber-300" />
+                                Incidents en station
+                              </span>
+                              {activeStationIncident && (
+                                <span className="text-[10px] font-semibold text-amber-300">
+                                  Actif
+                                </span>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'BAGAGE_OUBLIE')}
+                                className="min-h-[30px] rounded border border-red-500/50 bg-red-950/50 px-2 py-1 text-[11px] font-semibold text-red-100 transition hover:bg-red-900/65"
+                              >
+                                Bagage oublié
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'MALAISE_VOYAGEUR')}
+                                className="min-h-[30px] rounded border border-amber-500/50 bg-amber-950/50 px-2 py-1 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-900/65"
+                              >
+                                Malaise voy.
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'DEFAUT_SIGNAL')}
+                                className="min-h-[30px] rounded border border-orange-500/50 bg-orange-950/50 px-2 py-1 text-[11px] font-semibold text-orange-100 transition hover:bg-orange-900/65"
+                              >
+                                Défaut signal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStationIncidentAction(st.id, 'CLEAR')}
+                                className="min-h-[30px] rounded border border-emerald-500/50 bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-900/65"
+                              >
+                                Lever incident
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Aperçu temps réel de l'écran SIEL de cette station */}
+                      {selectedStationSiel && (
+                        <div className="rounded-lg border border-slate-800 bg-[#080E15] p-2.5">
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-bold uppercase tracking-wide text-sky-300">
+                              Aperçu Écran Quai SIEL · {selectedStationSiel.stationName}
+                            </span>
+                            {selectedStationSiel.lineDisruptionMessage && (
+                              <span className="rounded border border-red-500/50 bg-red-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-red-200">
+                                {selectedStationSiel.lineDisruptionMessage}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {[
+                              {
+                                trackLabel: `Voie 1 · ${selectedStationSiel.dir1Label}`,
+                                entries: selectedStationSiel.dir1Arrivals,
+                                eos: selectedStationSiel.dir1EndOfService,
+                              },
+                              {
+                                trackLabel: `Voie 2 · ${selectedStationSiel.dir2Label}`,
+                                entries: selectedStationSiel.dir2Arrivals,
+                                eos: selectedStationSiel.dir2EndOfService,
+                              },
+                            ].map((col) => (
+                              <div
+                                key={col.trackLabel}
+                                className="rounded border border-slate-800/90 bg-[#0D1520] p-2 text-[11px]"
+                              >
+                                <div className="mb-1 font-bold text-slate-200">
+                                  {col.trackLabel}
+                                </div>
+                                {selectedStationSiel.interruptedZone ? (
+                                  <div className="font-semibold text-red-300">
+                                    Trafic interrompu / Station fermée
+                                  </div>
+                                ) : col.eos ? (
+                                  <div className="font-semibold text-amber-300">
+                                    FIN DE SERVICE
+                                  </div>
+                                ) : col.entries.length === 0 ? (
+                                  <div className="text-slate-400">Aucune circulation annoncée</div>
+                                ) : (
+                                  <div className="space-y-1 font-mono-tabular">
+                                    {col.entries.slice(0, 2).map((arr, idx) => (
+                                      <div
+                                        key={`${col.trackLabel}-${idx}`}
+                                        className="flex items-center justify-between gap-2 text-slate-300"
+                                      >
+                                        <span className="truncate">
+                                          → {arr.destinationLabel}
+                                          {arr.isLastTram ? ' (Dernier)' : ''}
+                                        </span>
+                                        <span className="shrink-0 font-bold text-amber-300">
+                                          {arr.atPlatform
+                                            ? 'À QUAI'
+                                            : arr.approaching
+                                              ? 'APPROCHE'
+                                              : arr.delayed
+                                                ? 'RETARDÉ'
+                                                : `${arr.etaMinutes} min`}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </section>
 
               {/* Liste des rames & Avance / Retard exact */}
@@ -2323,13 +2787,14 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     </div>
                   ) : (
                     filteredFleet.map((entry) => {
-                      const isSel = selectedTram?.id === entry.id;
+                      const isSel =
+                        selectionMode === 'TRAM' && selectedTram?.id === entry.id;
                       const delayInfo = formatDelayLabel(entry.delaySec);
                       return (
                         <button
                           key={entry.id}
                           type="button"
-                          onClick={() => setSelectedTramId(entry.id)}
+                          onClick={() => selectTram(entry.id)}
                           className={`grid w-full grid-cols-12 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
                             isSel
                               ? 'border-sky-400 bg-[#0066CC]/20 text-white'
@@ -2349,17 +2814,6 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                               {entry.isPlayer ? 'VOUS' : `V${entry.track}`}
                             </span>
                             <span className="truncate font-semibold">{entry.label}</span>
-                            {isM7 && (entry.branch === 'VILLEJUIF' || entry.branch === 'IVRY') && (
-                              <span
-                                className={`shrink-0 rounded border px-1 text-[9px] font-bold ${
-                                  entry.branch === 'IVRY'
-                                    ? 'border-emerald-400/60 bg-emerald-950/75 text-emerald-200'
-                                    : 'border-pink-400/60 bg-pink-950/75 text-pink-200'
-                                }`}
-                              >
-                                {entry.branch === 'IVRY' ? 'IVR' : 'VJF'}
-                              </span>
-                            )}
                             {entry.shortTurnStationName && (
                               <span className="shrink-0 rounded border border-cyan-400/50 bg-cyan-950/70 px-1 text-[9px] font-bold text-cyan-200">
                                 TP
@@ -2420,138 +2874,8 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               </section>
             </div>
 
-            {/* Colonne droite (5 cols) : Enclenchement T3a + Décisions IA en temps réel */}
+            {/* Colonne droite (5 cols) : Décisions IA en temps réel */}
             <div className="space-y-3 lg:col-span-5">
-              {/* Panneau Croisement T3a Bd Masséna */}
-              {snapshot.lineId === 'T9' && (
-              <section className="rounded-xl border border-slate-800 bg-[#111924] p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-teal-400" />
-                    <h3 className="font-display text-xs font-bold uppercase tracking-wide text-slate-200">
-                      Enclenchement T3a · Porte de Choisy
-                    </h3>
-                  </div>
-                  <span
-                    className={`rounded border px-2 py-0.5 font-mono-tabular text-[11px] font-bold ${
-                      t3aSignalAspect === 'VERTICAL'
-                        ? 'border-teal-500/50 bg-teal-950/65 text-teal-200'
-                        : 'border-amber-500/50 bg-amber-950/65 text-amber-200'
-                    }`}
-                  >
-                    R17 T3a : {t3aSignalAspect === 'VERTICAL' ? 'VOIE LIBRE' : 'FERMÉ (PRIORITÉ T9)'}
-                  </span>
-                </div>
-                <div className="mt-2 space-y-1 text-xs">
-                  {t3aTrams.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">
-                      Aucune rame T3a en approche immédiate du cœur de croisement Bd Masséna.
-                    </p>
-                  ) : (
-                    t3aTrams.map((t3) => (
-                      <div
-                        key={t3.id}
-                        className="flex items-center justify-between rounded border border-slate-800 bg-[#0B1117] px-2.5 py-1 font-mono-tabular text-[11px]"
-                      >
-                        <span className="font-semibold text-teal-200">
-                          T3a → {t3.destinationLabel}
-                        </span>
-                        <span className="text-slate-300">
-                          {Math.round(t3.speedMs * 3.6)} km/h ·{' '}
-                          {t3.inCrossingBox
-                            ? 'SUR CROISEMENT'
-                            : t3.braking && t3.speedMs < 0.5
-                              ? 'ARRÊT AU R17'
-                              : `x=${Math.round(t3.x)}m`}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </section>
-              )}
-
-              {/* Contrôle dédié Ligne 7 : bifurcation Maison Blanche, interruptions de branche & ateliers */}
-              {snapshot.lineId === 'M7' && (
-                <section className="rounded-xl border border-[#F3A4BA]/40 bg-[#111924] p-3">
-                  <div className="mb-2 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#F3A4BA] text-[10px] font-black text-slate-950">
-                        7
-                      </span>
-                      <h3 className="font-display text-xs font-bold uppercase tracking-wide text-[#FBCFE8]">
-                        Ligne 7 · Bifurcation & Ateliers MF 77
-                      </h3>
-                    </div>
-                    <span className="font-mono-tabular text-[10px] text-slate-400">
-                      Actif : {snapshot.m7Branch === 'VILLEJUIF' ? 'Villejuif' : 'Ivry'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <div className="space-y-1 rounded-lg border border-slate-800 bg-[#0B1117] p-2">
-                      <div className="text-[10px] font-semibold text-slate-400">Alternance Maison Blanche</div>
-                      <div className="flex flex-wrap gap-1">
-                        {(['AUTO', 'VILLEJUIF', 'IVRY'] as const).map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => onSetM7BranchMode?.(m)}
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                              snapshot.m7BranchMode === m
-                                ? 'border-[#F3A4BA] bg-[#F3A4BA]/25 text-white'
-                                : 'border-slate-700 bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {m === 'AUTO' ? 'Auto' : m === 'VILLEJUIF' ? 'VJF' : 'IVR'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1 rounded-lg border border-slate-800 bg-[#0B1117] p-2">
-                      <div className="text-[10px] font-semibold text-slate-400">Interruption locale</div>
-                      <div className="flex flex-wrap gap-1">
-                        {(['NONE', 'TRUNK', 'VILLEJUIF', 'IVRY'] as const).map((t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => onSetM7InterruptedBranch?.(t)}
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                              snapshot.m7InterruptedBranch === t
-                                ? 'border-red-400 bg-red-500/25 text-red-200'
-                                : 'border-slate-700 bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {t === 'NONE' ? 'OK' : t === 'TRUNK' ? 'Tronc' : t === 'VILLEJUIF' ? 'VJF' : 'IVR'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1 rounded-lg border border-slate-800 bg-[#0B1117] p-2">
-                      <div className="text-[10px] font-semibold text-slate-400">Garage Atelier MF 77</div>
-                      <div className="flex flex-wrap gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onSendM7ToDepot?.('CHOISY')}
-                          className="rounded border border-[#009E73] bg-[#009E73]/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-[#009E73]/35"
-                        >
-                          Choisy
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSendM7ToDepot?.('LA_COURNEUVE')}
-                          className="rounded border border-[#009E73] bg-[#009E73]/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-[#009E73]/35"
-                        >
-                          La Courneuve
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </section>
-              )}
-
               {/* Journal des décisions IA Régulation */}
               <section className="rounded-xl border border-slate-800 bg-[#111924] p-3">
                 <div className="mb-2 flex items-center justify-between">

@@ -36,16 +36,12 @@ import {
   getSavedTargetFps,
   TargetFpsOption,
 } from '../sim/displaySettings';
-import { formatM7DirectionLabel } from '../sim/m7LineData';
-import { getSceneryLabelForTheme } from '../sim/lineRegistry';
-import { formatServiceClock, getSceneryAt } from '../sim/t9LineData';
+import { formatServiceClock, getSceneryAt, getSceneryLabel } from '../sim/t9LineData';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   ActiveWeather,
   Direction,
   LineId,
-  M7BranchMode,
-  M7DepotId,
   PlayerRole,
   RealismLevel,
   SimulationSnapshot,
@@ -70,8 +66,6 @@ interface CabCockpitProps {
   realismLevel: RealismLevel;
   initialRole?: PlayerRole;
   fastClockEnabled?: boolean;
-  initialM7BranchMode?: M7BranchMode;
-  initialM7StartDepot?: M7DepotId | null;
   onExitToBriefing: () => void;
 }
 
@@ -94,8 +88,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   realismLevel,
   initialRole = 'DRIVER',
   fastClockEnabled = false,
-  initialM7BranchMode = 'AUTO',
-  initialM7StartDepot = null,
   onExitToBriefing,
 }) => {
   const engineRef = useRef<TramSimulationEngine | null>(null);
@@ -107,14 +99,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       startStationIdx,
       initialStartMinuteOfDay,
       realismLevel,
-      {
-        sandboxEnabled: true,
-        initialRole,
-        lineId: initialLineId,
-        fastClockEnabled,
-        m7BranchMode: initialM7BranchMode,
-        m7StartDepot: initialM7StartDepot,
-      }
+      { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
     );
     engineRef.current = eng;
   }
@@ -147,7 +132,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   mirrorSideOverrideRef.current = mirrorSideOverride;
   const [showSandboxModal, setShowSandboxModal] = useState(false);
   const [showPccModal, setShowPccModal] = useState(false);
-  const [showEpeModal, setShowEpeModal] = useState(false);
   const [saeivFocusSeq, setSaeivFocusSeq] = useState(0);
   const targetFpsRef = useRef<TargetFpsOption>(getSavedTargetFps());
   const prevEmergencyRef = useRef(snapshot.tram.isEmergencyBrake);
@@ -747,7 +731,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </span>
           </div>
           <span className="hidden truncate text-xs text-slate-300 lg:inline">
-            {getSceneryLabelForTheme(currentSeg.scenery)}
+            {getSceneryLabel(currentSeg.scenery)}
           </span>
           {behindQueueCount > 0 && (
             <span className="hidden rounded border border-amber-400/50 bg-amber-950/75 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-200 md:inline whitespace-nowrap shrink-0">
@@ -1122,9 +1106,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           {/* Alert / Infraction Toast */}
           {toast && (
             <div
-              className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg ${
-                isWalking && walk.insideTram ? 'top-[16%]' : 'top-3'
-              } ${
+              className={`pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg ${
                 toast.severity === 'CRITICAL'
                   ? 'border-red-400 bg-red-950/90 text-red-200'
                   : toast.severity === 'WARNING'
@@ -1233,8 +1215,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               behindQueueCount={behindQueueCount}
               closestBehindDistanceM={closestBehindDistanceM}
               stations={stations}
-              m7Branch={snapshot.m7Branch}
-              m7SecondaryBranchStations={snapshot.m7SecondaryBranchStations}
               onWalkInput={(fwd, strafe) => engine.setWalkInput(fwd, strafe)}
               onInteract={() => {
                 engine.interactWalk();
@@ -1248,10 +1228,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onOpenSandbox={() => setShowSandboxModal(true)}
               onTeleportWalk={(idx) => {
                 engine.teleportWalkToStation(idx);
-                setSnapshot(engine.getSnapshot());
-              }}
-              onTeleportM7BranchStation={(branch, stationId) => {
-                engine.teleportWalkToM7BranchStation(branch, stationId);
                 setSnapshot(engine.getSnapshot());
               }}
               onReturnToDrive={() => {
@@ -1407,11 +1383,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   </div>
                 )}
                 <div className={`truncate text-[11px] font-semibold ${isProvisionalActive ? 'text-amber-200' : 'text-slate-200'}`}>
-                  {terminusStation
-                    ? snapshot.lineId === 'M7'
-                      ? formatM7DirectionLabel(terminusStation.name)
-                      : terminusStation.name
-                    : (snapshot.lineShortCode ?? 'T9')}
+                  {terminusStation ? terminusStation.name : (snapshot.lineShortCode ?? 'T9')}
                 </div>
               </div>
 
@@ -1435,66 +1407,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   {approxScheduleStr}
                 </span>
               </div>
-
-              {/* Aide discrète au freinage & à l'arrêt en station (T9 / T14 / M7) */}
-              {snapshot.brakingAssist && (
-                <div className="mt-1 rounded-lg border border-slate-800/90 bg-[#090F17]/95 px-1.5 py-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`truncate font-mono-tabular text-[9px] font-bold leading-tight ${
-                        snapshot.brakingAssist.status === 'TOO_LATE' ||
-                        snapshot.brakingAssist.status === 'OVERSHOT' ||
-                        snapshot.brakingAssist.status === 'TOO_FAST'
-                          ? 'text-rose-300'
-                          : snapshot.brakingAssist.status === 'BRAKE_GENTLE'
-                            ? 'text-amber-300'
-                            : snapshot.brakingAssist.status === 'STOPPED_OK' ||
-                                snapshot.brakingAssist.status === 'ON_PACE'
-                              ? 'text-emerald-300'
-                              : 'text-slate-300'
-                      }`}
-                    >
-                      {snapshot.brakingAssist.active
-                        ? snapshot.brakingAssist.label
-                        : `Arrêt · ${snapshot.brakingAssist.distToStopM} m`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        engine.setBrakeAssistAutoEnabled(!snapshot.brakeAssistAutoEnabled);
-                        setSnapshot(engine.getSnapshot());
-                      }}
-                      title="Freinage d'approche assisté automatique (optionnel)"
-                      className={`shrink-0 rounded border px-1 py-0 text-[8px] font-extrabold uppercase tracking-tight transition ${
-                        snapshot.brakeAssistAutoEnabled
-                          ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
-                          : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      Auto
-                    </button>
-                  </div>
-                  <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full transition-all duration-150 ${
-                        snapshot.brakingAssist.status === 'TOO_LATE' ||
-                        snapshot.brakingAssist.status === 'OVERSHOT'
-                          ? 'bg-rose-500'
-                          : snapshot.brakingAssist.status === 'TOO_FAST'
-                            ? 'bg-orange-400'
-                            : snapshot.brakingAssist.status === 'BRAKE_GENTLE'
-                              ? 'bg-amber-400'
-                              : snapshot.brakingAssist.active
-                                ? 'bg-emerald-400'
-                                : 'bg-sky-500/60'
-                      }`}
-                      style={{
-                        width: `${Math.round(Math.max(4, Math.min(100, snapshot.brakingAssist.progress * 100)))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Module Inclinomètre cabine : raideur / profil en long de la voie avec barre pivotante */}
@@ -2229,10 +2141,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.teleportWalkToStation(idx);
             setSnapshot(engine.getSnapshot());
           }}
-          onTeleportM7BranchStation={(branch, stationId) => {
-            engine.teleportWalkToM7BranchStation(branch, stationId);
-            setSnapshot(engine.getSnapshot());
-          }}
           onSwitchCab={(cab) => {
             engine.switchActiveCabFree(cab);
             setSnapshot(engine.getSnapshot());
@@ -2358,257 +2266,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.pccTramExtraAction(tramId, action);
             setSnapshot(engine.getSnapshot());
           }}
-          onSetM7BranchMode={(mode) => {
-            engine.setM7BranchMode(mode);
-            setSnapshot(engine.getSnapshot());
-          }}
-          onSetM7InterruptedBranch={(target) => {
-            engine.setM7InterruptedBranch(target);
-            setSnapshot(engine.getSnapshot());
-          }}
-          onSendM7ToDepot={(depot) => {
-            engine.sendM7ToDepot(depot);
-            setSnapshot(engine.getSnapshot());
-          }}
         />
-      )}
-
-      {/* Pupitre cabine MF 77 authentique (ambiance métro Ligne 7) */}
-      {snapshot.lineId === 'M7' && snapshot.tram.controlMode === 'DRIVING' && (
-        <div className="pointer-events-auto fixed top-14 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[#00A59B]/40 bg-gradient-to-b from-[#172026]/95 via-[#0E1519]/95 to-[#090D10]/95 px-3 py-1.5 text-[11px] text-slate-100 shadow-[0_8px_30px_rgba(0,0,0,0.65)] ring-1 ring-[#F3A4BA]/30 backdrop-blur-sm">
-          {/* Rondelle officielle Ligne 7 + livrée MF 77 */}
-          <div className="flex items-center gap-1.5 border-r border-slate-700/80 pr-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F3A4BA] text-xs font-black text-slate-950 shadow-inner">
-              7
-            </span>
-            <div className="leading-tight">
-              <div className="font-mono-tabular text-[10px] font-black tracking-wider text-[#FBCFE8]">
-                MF 77 · 750V
-              </div>
-              <div className="font-mono-tabular text-[9px] text-[#5EEAD4]">
-                {snapshot.direction === 'NORTHBOUND'
-                  ? 'LA COURNEUVE'
-                  : snapshot.m7Branch === 'VILLEJUIF'
-                    ? 'VILLEJUIF'
-                    : 'IVRY'}
-              </div>
-            </div>
-          </div>
-
-          {/* Compteur IV / VL */}
-          <div className="flex items-baseline gap-1 border-r border-slate-700/80 pr-2 font-mono-tabular">
-            <span className="text-sm font-black text-amber-300">
-              {Math.round(Math.abs(snapshot.tram.speedKmh))}
-            </span>
-            <span className="text-[9px] text-slate-400">
-              /{Math.round(currentSpeedLimitKmh)} km/h
-            </span>
-          </div>
-
-          {/* Commutateur PA / CM */}
-          <button
-            type="button"
-            onClick={() => {
-              engine.setM7PaEnabled(!engine.m7PaEnabled);
-              setSnapshot(engine.getSnapshot());
-            }}
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono-tabular text-[10px] font-bold transition ${
-              snapshot.tram.paEnabled
-                ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.3)]'
-                : 'border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                snapshot.tram.paEnabled ? 'bg-emerald-400' : 'bg-slate-500'
-              }`}
-            />
-            {snapshot.tram.paEnabled ? 'PA ACTIF' : 'CM'}
-          </button>
-
-          {/* Manomètre air comprimé 6.4 - 8.1 bar */}
-          <div className="flex items-center gap-1.5 border-r border-slate-700/80 pr-2">
-            <div className="flex flex-col gap-0.5">
-              <div className="flex items-center justify-between gap-1 font-mono-tabular text-[9px]">
-                <span className="text-slate-400">CG</span>
-                <span
-                  className={
-                    snapshot.tram.compressorActive
-                      ? 'font-bold text-amber-300'
-                      : 'font-bold text-sky-200'
-                  }
-                >
-                  {(snapshot.tram.airPressureBar ?? 7.5).toFixed(2)} b
-                </span>
-              </div>
-              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full transition-all ${
-                    snapshot.tram.compressorActive ? 'bg-amber-400' : 'bg-sky-400'
-                  }`}
-                  style={{
-                    width: `${Math.max(
-                      8,
-                      Math.min(100, (((snapshot.tram.airPressureBar ?? 7.5) - 6.0) / 2.2) * 100)
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-            {snapshot.tram.compressorActive && (
-              <span className="animate-pulse text-[9px] font-black text-amber-300">COMP</span>
-            )}
-          </div>
-
-          {/* Voyants lumineux pupitre MF 77 */}
-          <div className="flex items-center gap-1 font-mono-tabular text-[9px] font-bold">
-            <span
-              className={`rounded px-1.5 py-0.5 border ${
-                snapshot.tram.throttleCommand > 0.08
-                  ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                  : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
-              }`}
-            >
-              TRAC
-            </span>
-            <span
-              className={`rounded px-1.5 py-0.5 border ${
-                snapshot.tram.m7RegenActive
-                  ? 'border-teal-400 bg-teal-500/25 text-teal-200'
-                  : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
-              }`}
-            >
-              RÉCUP
-            </span>
-            <span
-              className={`rounded px-1.5 py-0.5 border ${
-                snapshot.tram.doorState !== 'CLOSED'
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                  : 'border-slate-700/80 bg-slate-900/60 text-slate-600'
-              }`}
-            >
-              PORTES
-            </span>
-            {snapshot.m7Bifurcation &&
-              Math.abs(snapshot.tram.s - snapshot.m7Bifurcation.bifurcationS) < 420 && (
-                <span className="rounded border border-amber-300 bg-amber-500/20 px-1.5 py-0.5 text-amber-200">
-                  → {snapshot.m7Branch === 'VILLEJUIF' ? 'VILLEJUIF' : 'IVRY'}
-                </span>
-              )}
-          </div>
-
-          {/* Branche secondaire simulée en direct */}
-          <span className="hidden font-mono-tabular text-[9px] text-slate-400 sm:inline">
-            {snapshot.m7SecondaryBranch === 'VILLEJUIF' ? 'VJF' : 'IVR'}:{' '}
-            <strong className="text-[#FBCFE8]">
-              {snapshot.m7SecondaryBranchTrains?.length ?? 0}
-            </strong>{' '}
-            rames
-          </span>
-
-          {/* Aide discrète au freinage MF 77 */}
-          {snapshot.brakingAssist?.active && (
-            <span
-              className={`hidden rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold sm:inline ${
-                snapshot.brakingAssist.status === 'TOO_LATE' ||
-                snapshot.brakingAssist.status === 'OVERSHOT' ||
-                snapshot.brakingAssist.status === 'TOO_FAST'
-                  ? 'border-rose-400/70 bg-rose-500/20 text-rose-200'
-                  : snapshot.brakingAssist.status === 'BRAKE_GENTLE'
-                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                    : 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
-              }`}
-            >
-              {snapshot.brakingAssist.label}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowEpeModal(true)}
-            className="rounded-md border border-[#F3A4BA]/50 bg-[#F3A4BA]/15 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-[#FBCFE8] hover:bg-[#F3A4BA]/25"
-          >
-            EPE ({snapshot.epeSummary?.totalEvents ?? 0})
-          </button>
-        </div>
-      )}
-
-      {/* Modale Enregistreur d'exploitation (EPE) MF 77 */}
-      {showEpeModal && snapshot.lineId === 'M7' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          onClick={() => setShowEpeModal(false)}
-        >
-          <div
-            className="w-full max-w-2xl rounded-2xl border border-[#F3A4BA]/40 bg-[#0F172A] p-5 text-slate-100 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F3A4BA] text-xs font-black text-slate-950">
-                  7
-                </span>
-                <h2 className="font-display text-base font-bold text-white">
-                  Enregistreur d’exploitation (EPE) · MF 77
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowEpeModal(false)}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-              >
-                Fermer
-              </button>
-            </div>
-            {snapshot.epeSummary && (
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
-                  <div className="text-[10px] text-slate-400">Distance sous PA</div>
-                  <div className="font-mono-tabular text-sm font-bold text-emerald-300">
-                    {snapshot.epeSummary.paDistancePct}%
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
-                  <div className="text-[10px] text-slate-400">Frein récup / pneu</div>
-                  <div className="font-mono-tabular text-sm font-bold text-teal-300">
-                    {snapshot.epeSummary.regenBrakingSec}s / {snapshot.epeSummary.pneuBrakingSec}s
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
-                  <div className="text-[10px] text-slate-400">Pression air (min/max)</div>
-                  <div className="font-mono-tabular text-sm font-bold text-sky-300">
-                    {snapshot.epeSummary.minAirPressureBar.toFixed(1)}–{snapshot.epeSummary.maxAirPressureBar.toFixed(1)} b
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-[#0B1117] p-2.5">
-                  <div className="text-[10px] text-slate-400">Bifurcations / Ateliers</div>
-                  <div className="font-mono-tabular text-sm font-bold text-[#F3A4BA]">
-                    {snapshot.epeSummary.bifurcationPassages} / {snapshot.epeSummary.depotMoves}
-                  </div>
-                </div>
-              </div>
-            )}
-            <div className="mt-3 max-h-[300px] space-y-1 overflow-y-auto pr-1">
-              {(snapshot.epeLog ?? []).slice().reverse().map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0B1117] px-2.5 py-1.5 font-mono-tabular text-[11px]"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="text-slate-500">{ev.clockLabel}</span>
-                    <span className="rounded bg-[#F3A4BA]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#FBCFE8]">
-                      {ev.type}
-                    </span>
-                    <span className="truncate font-sans text-slate-200">{ev.detail}</span>
-                  </div>
-                  <span className="shrink-0 text-slate-400">
-                    {ev.speedKmh.toFixed(0)} km/h · {ev.airPressureBar.toFixed(2)} b
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Pause / End of Line Summary Modal */}
