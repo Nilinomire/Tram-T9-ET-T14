@@ -873,6 +873,32 @@ export interface SimulationSnapshot {
   }[];
   epeLog?: EpeLogEntry[];
   epeSummary?: EpeSummary | null;
+  brakingAssist?: BrakingAssistState | null;
+  brakeAssistAutoEnabled?: boolean;
+}
+
+export type BrakingAssistStatus =
+  | 'FAR'
+  | 'COAST'
+  | 'ON_PACE'
+  | 'BRAKE_GENTLE'
+  | 'TOO_FAST'
+  | 'TOO_LATE'
+  | 'OVERSHOT'
+  | 'STOPPED_OK';
+
+export interface BrakingAssistState {
+  active: boolean;
+  distToStopM: number;
+  targetSpeedKmh: number;
+  speedDeltaKmh: number;
+  status: BrakingAssistStatus;
+  label: string;
+  requiredDecelMs2: number;
+  effectiveDecelMs2: number;
+  progress: number;
+  autoBrakeCommand: number;
+  gradePerMille: number;
 }
 
 export interface M7SecondaryBranchTrain {

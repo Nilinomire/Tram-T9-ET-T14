@@ -1122,7 +1122,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           {/* Alert / Infraction Toast */}
           {toast && (
             <div
-              className={`pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg ${
+              className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg ${
+                isWalking && walk.insideTram ? 'top-[16%]' : 'top-3'
+              } ${
                 toast.severity === 'CRITICAL'
                   ? 'border-red-400 bg-red-950/90 text-red-200'
                   : toast.severity === 'WARNING'
@@ -1231,6 +1233,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               behindQueueCount={behindQueueCount}
               closestBehindDistanceM={closestBehindDistanceM}
               stations={stations}
+              m7Branch={snapshot.m7Branch}
+              m7SecondaryBranchStations={snapshot.m7SecondaryBranchStations}
               onWalkInput={(fwd, strafe) => engine.setWalkInput(fwd, strafe)}
               onInteract={() => {
                 engine.interactWalk();
@@ -1244,6 +1248,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onOpenSandbox={() => setShowSandboxModal(true)}
               onTeleportWalk={(idx) => {
                 engine.teleportWalkToStation(idx);
+                setSnapshot(engine.getSnapshot());
+              }}
+              onTeleportM7BranchStation={(branch, stationId) => {
+                engine.teleportWalkToM7BranchStation(branch, stationId);
                 setSnapshot(engine.getSnapshot());
               }}
               onReturnToDrive={() => {
@@ -1427,6 +1435,66 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   {approxScheduleStr}
                 </span>
               </div>
+
+              {/* Aide discrète au freinage & à l'arrêt en station (T9 / T14 / M7) */}
+              {snapshot.brakingAssist && (
+                <div className="mt-1 rounded-lg border border-slate-800/90 bg-[#090F17]/95 px-1.5 py-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`truncate font-mono-tabular text-[9px] font-bold leading-tight ${
+                        snapshot.brakingAssist.status === 'TOO_LATE' ||
+                        snapshot.brakingAssist.status === 'OVERSHOT' ||
+                        snapshot.brakingAssist.status === 'TOO_FAST'
+                          ? 'text-rose-300'
+                          : snapshot.brakingAssist.status === 'BRAKE_GENTLE'
+                            ? 'text-amber-300'
+                            : snapshot.brakingAssist.status === 'STOPPED_OK' ||
+                                snapshot.brakingAssist.status === 'ON_PACE'
+                              ? 'text-emerald-300'
+                              : 'text-slate-300'
+                      }`}
+                    >
+                      {snapshot.brakingAssist.active
+                        ? snapshot.brakingAssist.label
+                        : `Arrêt · ${snapshot.brakingAssist.distToStopM} m`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engine.setBrakeAssistAutoEnabled(!snapshot.brakeAssistAutoEnabled);
+                        setSnapshot(engine.getSnapshot());
+                      }}
+                      title="Freinage d'approche assisté automatique (optionnel)"
+                      className={`shrink-0 rounded border px-1 py-0 text-[8px] font-extrabold uppercase tracking-tight transition ${
+                        snapshot.brakeAssistAutoEnabled
+                          ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                          : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                  </div>
+                  <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        snapshot.brakingAssist.status === 'TOO_LATE' ||
+                        snapshot.brakingAssist.status === 'OVERSHOT'
+                          ? 'bg-rose-500'
+                          : snapshot.brakingAssist.status === 'TOO_FAST'
+                            ? 'bg-orange-400'
+                            : snapshot.brakingAssist.status === 'BRAKE_GENTLE'
+                              ? 'bg-amber-400'
+                              : snapshot.brakingAssist.active
+                                ? 'bg-emerald-400'
+                                : 'bg-sky-500/60'
+                      }`}
+                      style={{
+                        width: `${Math.round(Math.max(4, Math.min(100, snapshot.brakingAssist.progress * 100)))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Module Inclinomètre cabine : raideur / profil en long de la voie avec barre pivotante */}
@@ -2161,6 +2229,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.teleportWalkToStation(idx);
             setSnapshot(engine.getSnapshot());
           }}
+          onTeleportM7BranchStation={(branch, stationId) => {
+            engine.teleportWalkToM7BranchStation(branch, stationId);
+            setSnapshot(engine.getSnapshot());
+          }}
           onSwitchCab={(cab) => {
             engine.switchActiveCabFree(cab);
             setSnapshot(engine.getSnapshot());
@@ -2433,6 +2505,23 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </strong>{' '}
             rames
           </span>
+
+          {/* Aide discrète au freinage MF 77 */}
+          {snapshot.brakingAssist?.active && (
+            <span
+              className={`hidden rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold sm:inline ${
+                snapshot.brakingAssist.status === 'TOO_LATE' ||
+                snapshot.brakingAssist.status === 'OVERSHOT' ||
+                snapshot.brakingAssist.status === 'TOO_FAST'
+                  ? 'border-rose-400/70 bg-rose-500/20 text-rose-200'
+                  : snapshot.brakingAssist.status === 'BRAKE_GENTLE'
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                    : 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {snapshot.brakingAssist.label}
+            </span>
+          )}
 
           <button
             type="button"

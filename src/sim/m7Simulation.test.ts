@@ -89,10 +89,10 @@ test('resolveM7WalkCollision blocks tunnel walls, station bulkheads outside trac
   assert.equal(trackPortalClear.s, 1003);
   assert.equal(trackPortalClear.x, 0);
 
-  // Pushed out of station bench at (3.55, 962.5)
+  // Pushed out of station bench at (3.62, 922 + 32 = 954)
   const benchPushed = resolveM7WalkCollision({
-    s: 962.5,
-    x: 3.55,
+    s: 954,
+    x: 3.62,
     stations,
     intersections,
     bifurcationS: BIF_S,
@@ -102,7 +102,37 @@ test('resolveM7WalkCollision blocks tunnel walls, station bulkheads outside trac
     originS: 0,
     physicalEndS: 19680,
   });
-  assert.ok(Math.abs(benchPushed.x - 3.55) >= 0.5 || Math.abs(benchPushed.s - 962.5) >= 1.5);
+  assert.ok(Math.abs(benchPushed.x - 3.62) >= 0.5 || Math.abs(benchPushed.s - 954) >= 1.5);
+
+  // Pushed out of Vigipirate trash bin at (3.80, 922 + 40.5 = 962.5)
+  const binPushed = resolveM7WalkCollision({
+    s: 962.5,
+    x: 3.8,
+    stations,
+    intersections,
+    bifurcationS: BIF_S,
+    direction: 'SOUTHBOUND',
+    routeLengthM: 19680,
+    activeBranch: 'VILLEJUIF',
+    originS: 0,
+    physicalEndS: 19680,
+  });
+  assert.ok(Math.hypot(binPushed.x - 3.8, binPushed.s - 962.5) >= 0.48);
+
+  // Pushed out of wall-mounted SOS box at (4.30, 922 + 24 = 946)
+  const sosPushed = resolveM7WalkCollision({
+    s: 946,
+    x: 4.3,
+    stations,
+    intersections,
+    bifurcationS: BIF_S,
+    direction: 'SOUTHBOUND',
+    routeLengthM: 19680,
+    activeBranch: 'VILLEJUIF',
+    originS: 0,
+    physicalEndS: 19680,
+  });
+  assert.ok(sosPushed.x <= 4.12 - 0.24 || Math.abs(sosPushed.s - 946) >= 0.65);
 
   // Pushed out of BAL mast at (1.98, 1060)
   const balPushed = resolveM7WalkCollision({

@@ -38,6 +38,17 @@ export const M7_PLATFORM_EYE_Y = 2.72; // M7_PLATFORM_TOP_Y + M7_EYE_HEIGHT_M
 export const M7_TRACK_EYE_Y = 1.72;
 export const M7_BENCH_EYE_Y = 2.18;
 
+/**
+ * Shared longitudinal offsets relative to `pStart = st.s + M7_STATION_START_OFFSET_M`
+ * so 3D rendered geometry and walking collision hitboxes match 1:1 with zero drift.
+ */
+export const M7_BENCH_OFFSETS_M = [16, 32, 49, 65] as const;
+export const M7_TRASH_BIN_OFFSETS_M = [9, 40.5, 72] as const;
+export const M7_SOS_BOX_OFFSETS_M = [24, 57] as const;
+export const M7_ROUTE_MAP_OFFSETS_M = [13, 68] as const;
+export const M7_NAMEPLATE_OFFSETS_M = [18, 40.5, 63] as const;
+export const M7_EXIT_ALCOVE_OFFSETS_M = [10, 71] as const;
+
 export function getM7PlatformBounds() {
   return {
     rightEdgeX: 1.36,
@@ -85,11 +96,13 @@ export interface M7WalkCollisionInput {
 }
 
 /**
- * Résout toutes les collisions physiques du joueur en mode marche sur la Ligne 7 :
- * - Parois tunnel & murs de stations (aucune traversée des voussoirs)
- * - Tympans / portails aux deux extrémités de chaque station (passage ouvert uniquement au droit des voies!)
- * - Heurtoirs de bout de voie & 3e rail 750 V hors quai
- * - Bancs RATP (des deux quais), boîtiers miroirs, poteaux d'arrêt « T » et mâts BAL
+ * Resolves physical walking collisions on Metro Line 7 against the exact same
+ * offsets and dimensions used by m7Renderer.ts:
+ * - Tunnel walls, station tiled walls & bifurcation vault walls
+ * - Thick end-of-platform concrete bulkheads (open only at Track 1 & Track 2 portals)
+ * - 4 RATP benches per platform, Vigipirate trash bins, wall-mounted SOS boxes
+ * - End-of-platform safety guardrails, mirror housings, 'T' stop boards, and BAL signal masts
+ * - 750V DC third-rail protective covers & track buffer stops
  */
 export function resolveM7WalkCollision(input: M7WalkCollisionInput): { s: number; x: number } {
   let ws = Math.max(input.originS - 190, Math.min(input.physicalEndS + 140, input.s));
@@ -159,26 +172,56 @@ export function resolveM7WalkCollision(input: M7WalkCollisionInput): { s: number
 
   // 2. Tympans de bout de quai (ouverts UNIQUEMENT aux portails de Voie 1 et Voie 2) & mobilier de station
   for (const st of input.stations) {
-    if (Math.abs(ws - st.s) > 90) continue;
+    if (Math.abs(ws - st.s) > 92) continue;
     const pStart = st.s + M7_STATION_START_OFFSET_M; // st.s - 78
     const pEnd = st.s + M7_STATION_END_OFFSET_M; // st.s + 3
-    const stMid = (pStart + pEnd) * 0.5;
 
-    // Tympans béton épais aux extrémités de station (seuls les gabarits voies [-5.23..-2.47] et [-1.38..+1.38] restent ouverts)
+    // Tympans béton épais aux extrémités de station (seuls les gabarits voies restent ouverts)
     for (const portalS of [pStart, pEnd]) {
       pushAABB(b.leftWallX - 0.3, M7_OPPOSITE_TRACK_OFFSET_M - 1.38, portalS - 0.28, portalS + 0.28);
       pushAABB(M7_OPPOSITE_TRACK_OFFSET_M + 1.38, -1.38, portalS - 0.28, portalS + 0.28);
       pushAABB(1.38, b.rightWallX + 0.3, portalS - 0.28, portalS + 0.28);
     }
 
-    // 3 bancs sur chacun des deux quais
-    for (const bPos of [pStart + 20, stMid, pEnd - 20]) {
-      for (const bx of [3.55, M7_OPPOSITE_TRACK_OFFSET_M - 3.55]) {
-        pushAABB(bx - 0.32, bx + 0.32, bPos - 1.35, bPos + 1.35);
+    // 4 bancs RATP sur chacun des deux quais (mêmes positions que m7Renderer)
+    for (const off of M7_BENCH_OFFSETS_M) {
+      const bPos = pStart + off;
+      for (const bx of [3.62, M7_OPPOSITE_TRACK_OFFSET_M - 3.62]) {
+        pushAABB(bx - 0.34, bx + 0.34, bPos - 1.35, bPos + 1.35);
       }
     }
 
-    // Boîtiers miroirs & poteaux « T » en extrémité des deux quais
+    // Corbeilles Vigipirate inox + sac sur chacun des deux quais
+    for (const off of M7_TRASH_BIN_OFFSETS_M) {
+      const binPos = pStart + off;
+      const pushBin = (cx: number, cs: number, inwardDir: number) => {
+        const diffX = wx - cx;
+        const diffS = ws - cs;
+        const d = Math.hypot(diffX, diffS);
+        const minD = 0.26 + PLAYER_R;
+        if (d < minD) {
+          if (d < 0.001) {
+            wx = cx + inwardDir * minD;
+          } else {
+            wx = cx + (diffX / d) * minD;
+            ws = cs + (diffS / d) * minD;
+          }
+        }
+      };
+      pushBin(3.8, binPos, -1);
+      pushBin(M7_OPPOSITE_TRACK_OFFSET_M - 3.8, binPos, 1);
+    }
+
+    // Bornes SOS / extincteur plaquées aux piédroits
+    for (const off of M7_SOS_BOX_OFFSETS_M) {
+      const sosPos = pStart + off;
+      pushAABB(4.12, 4.48, sosPos - 0.42, sosPos + 0.42);
+      pushAABB(M7_OPPOSITE_TRACK_OFFSET_M - 4.48, M7_OPPOSITE_TRACK_OFFSET_M - 4.12, sosPos - 0.42, sosPos + 0.42);
+    }
+
+    // Garde-corps d'extrémité de quai (côté bordure avant le tunnel) + boîtiers miroirs + poteaux « T »
+    pushAABB(1.42, 2.75, pEnd - 0.62, pEnd - 0.36);
+    pushAABB(M7_OPPOSITE_TRACK_OFFSET_M - 2.75, M7_OPPOSITE_TRACK_OFFSET_M - 1.42, pStart + 0.36, pStart + 0.62);
     pushCircle(1.88, pEnd - 0.5, 0.16);
     pushCircle(1.88 + 0.68, pEnd - 0.5, 0.14);
     pushCircle(M7_OPPOSITE_TRACK_OFFSET_M - 1.88, pStart + 0.5, 0.16);
@@ -215,6 +258,28 @@ export function resolveM7WalkCollision(input: M7WalkCollisionInput): { s: number
   wx = Math.max(wallLeft + PLAYER_R, Math.min(wallRight - PLAYER_R, wx));
 
   return { s: ws, x: wx };
+}
+
+/**
+ * Empêche le joueur debout à l'intérieur d'une rame MF 77 de traverser les parois,
+ * les banquettes / coins salons latéraux ou les cloisons d'intercirculation.
+ */
+export function resolveMf77InteriorWalkCollision(relX: number, relS: number): { x: number; s: number } {
+  const halfCarWidthM = 1.16; // MF 77 = 2.40 m extérieur, ~2.32 m intérieur
+  const seatDepthM = 0.44;
+  const maxS = MF77_LENGTH_M - 1.8;
+  const minS = 1.8;
+  let cs = Math.max(minS, Math.min(maxS, relS));
+  // Corridor central dégagé entre les banquettes/coins salons (larg. ~1.44 m),
+  // légèrement élargi face aux portes coulissantes.
+  const localMod = ((cs - 0.2) % (MF77_CAR_LEN_M + MF77_GAP_LEN_M));
+  const nearDoor =
+    Math.abs(localMod - 2.52) < 0.85 ||
+    Math.abs(localMod - 7.55) < 0.85 ||
+    Math.abs(localMod - 12.58) < 0.85;
+  const limitX = nearDoor ? halfCarWidthM - 0.14 : halfCarWidthM - seatDepthM;
+  let cx = Math.max(-limitX, Math.min(limitX, relX));
+  return { x: cx, s: cs };
 }
 
 /**

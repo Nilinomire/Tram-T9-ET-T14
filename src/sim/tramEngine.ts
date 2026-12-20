@@ -19,6 +19,7 @@ import {
   getM7BranchDestinationName,
   getM7OtherBranchDefs,
 } from './m7LineData';
+import { computeBrakingAssist } from './brakingAssist';
 import {
   MF77_DOOR_CENTERS_M,
   MF77_DOOR_COUNT,
@@ -27,6 +28,7 @@ import {
   getM7GroundElevationAt,
   isPointOnM7Platform,
   resolveM7WalkCollision,
+  resolveMf77InteriorWalkCollision,
   shouldPlayStationArrivalAnnouncement,
   stepM7SecondaryBranchTrain,
 } from './m7Simulation';
@@ -228,6 +230,17 @@ export class TramSimulationEngine {
   private m7BifurcCounted = false;
   private m7LastBrakeMode: TramState['brakeMode'] = 'NONE';
   private m7RotationCount = 0;
+  public brakeAssistAutoEnabled = false;
+
+  public setBrakeAssistAutoEnabled(enabled: boolean) {
+    this.brakeAssistAutoEnabled = enabled;
+    this.pushToast(
+      enabled
+        ? 'Assistance au freinage automatique activée (approche station).'
+        : 'Assistance au freinage revenue en mode guide seul.',
+      'INFO'
+    );
+  }
 
   public setM7BranchMode(mode: M7BranchMode) {
     this.m7BranchMode = mode;
@@ -7328,14 +7341,26 @@ export class TramSimulationEngine {
             const nextRelS = Math.max(1.25, Math.min(tramLen - 1.25, (this.walk.ridingRelS ?? tramLen * 0.5) + ds));
             let nextRelX = (this.walk.ridingRelX ?? 0) + dx;
 
-            // Collisions douces avec les rangées de sièges sur les côtés (hors plateformes de portes)
-            const inDoorVestibule = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 1.12);
-            if (!inDoorVestibule && Math.abs(nextRelX) > 0.62) {
-              // Ralentit/bloque dans les coffres de sièges
-              if (Math.abs(this.walk.ridingRelX ?? 0) <= 0.62) {
-                nextRelX = Math.sign(nextRelX) * 0.62;
+            // Collisions douces avec les rangées de sièges / coins salons sur les côtés (hors plateformes de portes)
+            let clampedRelS = nextRelS;
+            if (this.lineId === 'M7') {
+              const clamped = resolveMf77InteriorWalkCollision(nextRelX, nextRelS);
+              clampedRelS = clamped.s;
+              // Allow walking through an open door threshold while preventing clipping through closed walls/seats
+              const inMf77Door = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 0.92);
+              if (!inMf77Door) {
+                nextRelX = clamped.x;
+              }
+            } else {
+              const inDoorVestibule = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 1.12);
+              if (!inDoorVestibule && Math.abs(nextRelX) > 0.62) {
+                // Ralentit/bloque dans les coffres de sièges
+                if (Math.abs(this.walk.ridingRelX ?? 0) <= 0.62) {
+                  nextRelX = Math.sign(nextRelX) * 0.62;
+                }
               }
             }
+            const safeNextRelS = clampedRelS;
 
             // Sortie physique UNIQUEMENT par une porte OUVERTE à l'arrêt
             let exitedThroughDoor = false;
@@ -7372,11 +7397,11 @@ export class TramSimulationEngine {
             }
 
             if (!exitedThroughDoor) {
-              this.walk.ridingRelS = nextRelS;
+              this.walk.ridingRelS = safeNextRelS;
               this.walk.ridingRelX = nextRelX;
-              this.walk.s = rearS + nextRelS;
+              this.walk.s = rearS + safeNextRelS;
               this.walk.x = getCenter(this.walk.s) + nextRelX;
-              this.walk.y = 2.04;
+              this.walk.y = this.lineId === 'M7' ? 2.18 : 2.04;
             }
             if (stepPending) audioEngine.playFootstep('SALOON');
           } else {
@@ -8660,7 +8685,7 @@ export class TramSimulationEngine {
       const nextStopS = nextSt ? nextSt.s : this.routeLengthM;
       const m7Len = this.getTramLengthM();
       let paStopS = nextStopS;
-      let paCapMs = (this.getSpeedLimitAtPos(this.tram.s) || 70) / 3.6;
+      let paCapMs = (getSpeedLimitAt(this.speedZones, this.tram.s) || 70) / 3.6;
 
       if (
         this.m7InterruptedBranch === 'TRUNK' ||
@@ -8717,6 +8742,32 @@ export class TramSimulationEngine {
     }
 
     let cmd = this.tram.throttleCommand;
+    // Assistance au freinage optionnelle (OFF par défaut) : n'intervient qu'à l'approche d'un arrêt si activée par le joueur
+    if (
+      this.brakeAssistAutoEnabled &&
+      !(isM7Line && this.m7PaEnabled) &&
+      !this.tram.isEmergencyBrake &&
+      this.tram.doorState === 'CLOSED' &&
+      this.tram.controlMode === 'DRIVING' &&
+      v > 0.25 &&
+      cmd >= -0.02
+    ) {
+      const targetSt = this.stations[this.nextStationIndex];
+      if (targetSt) {
+        const assist = computeBrakingAssist({
+          distToStopM: targetSt.s - this.tram.s,
+          speedKmh: v * 3.6,
+          speedLimitKmh: getSpeedLimitAt(this.speedZones, this.tram.s),
+          gradePerMille: getSmoothGradePerMilleAt(this.segments, this.tram.s),
+          lineId: this.lineId,
+          atPlatform: false,
+          autoBrakeEnabled: true,
+        });
+        if (assist.active && assist.autoBrakeCommand > 0.05) {
+          cmd = Math.min(cmd, -assist.autoBrakeCommand);
+        }
+      }
+    }
     const hlpActive = Boolean(this.accidentRecovery?.active && this.accidentRecovery.allowLowSpeedHlp);
     const damagedLocked = this.tram.damaged && !hlpActive;
     if ((!this.tram.powered || damagedLocked) && cmd > 0) {
@@ -8835,8 +8886,17 @@ export class TramSimulationEngine {
           }
           if (this.m7Bifurcation.lockedByTramId === 'PLAYER') {
             this.m7Bifurcation.lockedByTramId = null;
-            this.m7Bifurcation.villejuifAspect = this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'RED';
-            this.m7Bifurcation.ivryAspect = this.m7Branch === 'IVRY' ? 'GREEN' : 'RED';
+            // Alternance automatique réelle à Maison Blanche entre Villejuif et Ivry pour la rame suivante
+            if (this.m7Bifurcation.autoAlternate) {
+              const nextSouthBranch: M7Branch =
+                this.m7Bifurcation.activeBranchSouth === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
+              this.m7Bifurcation.activeBranchSouth = nextSouthBranch;
+              this.m7Bifurcation.villejuifAspect = nextSouthBranch === 'VILLEJUIF' ? 'GREEN' : 'RED';
+              this.m7Bifurcation.ivryAspect = nextSouthBranch === 'IVRY' ? 'GREEN' : 'RED';
+            } else {
+              this.m7Bifurcation.villejuifAspect = this.m7Branch === 'VILLEJUIF' ? 'GREEN' : 'RED';
+              this.m7Bifurcation.ivryAspect = this.m7Branch === 'IVRY' ? 'GREEN' : 'RED';
+            }
           }
         }
       }
@@ -21967,6 +22027,32 @@ export class TramSimulationEngine {
           : undefined,
       epeLog: this.lineId === 'M7' ? this.epeLog.slice(-40) : undefined,
       epeSummary: this.lineId === 'M7' ? this.getEpeSummary() : null,
+      brakeAssistAutoEnabled: this.brakeAssistAutoEnabled,
+      brakingAssist: (() => {
+        const targetSt = this.stations[this.nextStationIndex];
+        if (!targetSt) return null;
+        const atPlat = Boolean(
+          this.stations.find(
+            (st) =>
+              Math.abs(st.s - this.tram.s) <= 4.2 &&
+              Math.abs(this.tram.speedKmh) < 1.2 &&
+              !st.served
+          ) ||
+            (this.tram.doorState !== 'CLOSED' &&
+              this.stations.some((st) => Math.abs(st.s - this.tram.s) <= 5.5))
+        );
+        const rawDist = targetSt.s - this.tram.s;
+        return computeBrakingAssist({
+          distToStopM: rawDist,
+          speedKmh: Math.abs(this.tram.speedKmh),
+          speedLimitKmh: limitKmh,
+          gradePerMille: getSmoothGradePerMilleAt(this.segments, this.tram.s),
+          lineId: this.lineId,
+          atPlatform: atPlat,
+          platformErrorM: atPlat ? -rawDist : undefined,
+          autoBrakeEnabled: this.brakeAssistAutoEnabled,
+        });
+      })(),
       playerPaceMode: this.playerPaceMode,
       pendingPlayerPaceMode: this.pendingPlayerPaceMode,
       pendingPlayerPaceApplyAtSimSec: this.pendingPlayerPaceApplyAtSimSec,
@@ -22084,7 +22170,7 @@ export class TramSimulationEngine {
     const interruptedZone = isBeyondProvisional || isTrafficInterrupted || isClosedStation;
     const svcMin = this.getCurrentServiceMinuteContinuous();
     const isEndOfServiceTime = svcMin >= 1500;
-    const sielKey = `${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.interruptionZoneMinS ?? 'none'}|${this.interruptionZoneMaxS ?? 'none'}|${interruptedZone ? 1 : 0}|${isClosedStation ? 1 : 0}|${stationIncidentLabel ?? ''}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${isEndOfServiceTime ? 1 : 0}|${this.playerLockedToOrlyDepot ? 1 : 0}|${Math.round(this.tram.s / 35)}`;
+    const sielKey = `${this.m7Branch}|${this.sandbox.fastClockEnabled ? 1 : 0}|${this.sandbox.headwayOverrideMin ?? 'auto'}|${this.playerRole}|${this.pccRegulation.mode}|${this.pccRegulation.provisionalTerminusId ?? ''}|${this.interruptionZoneMinS ?? 'none'}|${this.interruptionZoneMaxS ?? 'none'}|${interruptedZone ? 1 : 0}|${isClosedStation ? 1 : 0}|${stationIncidentLabel ?? ''}|${this.playerShortTurnStationId ?? ''}|${this.playerSkipNextStop ? (this.playerSkipTargetStationId ?? '') : ''}|${this.playerPaceMode}|${this.tram.activeCab}|${this.tram.terminusPhase}|${Math.round(this.tram.returnDepartureSimSec ?? 0)}|${Math.round(this.pccRegulation.holdRemainingSec)}|${disruptTag}|${isEndOfServiceTime ? 1 : 0}|${this.playerLockedToOrlyDepot ? 1 : 0}|${Math.round(this.tram.s / 35)}`;
     const cachedSiel = this.sielCache.get(stationId);
     if (cachedSiel && cachedSiel.bucket === sielBucket && cachedSiel.key === sielKey) {
       return cachedSiel.data;
@@ -23287,6 +23373,23 @@ export class TramSimulationEngine {
           ? 'DERNIER TRAM · FIN DE SERVICE'
           : null;
 
+    const m7BranchDest =
+      this.lineId === 'M7' && (st.m7Branch === 'VILLEJUIF' || st.m7Branch === 'IVRY')
+        ? getM7BranchDestinationName(st.m7Branch)
+        : null;
+    const finalDir1Label =
+      m7BranchDest && this.direction === 'SOUTHBOUND' ? m7BranchDest : dir1Label;
+    const finalDir2Label =
+      m7BranchDest && this.direction === 'NORTHBOUND' ? m7BranchDest : dir2Label;
+    const finalDir1Arrivals =
+      m7BranchDest && this.direction === 'SOUTHBOUND'
+        ? dir1Arrivals.map((e) => ({ ...e, destinationLabel: m7BranchDest }))
+        : dir1Arrivals;
+    const finalDir2Arrivals =
+      m7BranchDest && this.direction === 'NORTHBOUND'
+        ? dir2Arrivals.map((e) => ({ ...e, destinationLabel: m7BranchDest }))
+        : dir2Arrivals;
+
     const sielResult: StationSielInfo = {
       stationId: st.id,
       stationName: st.name,
@@ -23300,12 +23403,12 @@ export class TramSimulationEngine {
             ? this.lineDisruption.message
             : null,
       interruptedZone,
-      dir1Label,
-      dir1Arrivals,
+      dir1Label: finalDir1Label,
+      dir1Arrivals: finalDir1Arrivals,
       dir1Stops: this.stations.map((s) => s.name),
       dir1EndOfService,
-      dir2Label,
-      dir2Arrivals,
+      dir2Label: finalDir2Label,
+      dir2Arrivals: finalDir2Arrivals,
       dir2Stops: [...this.stations].reverse().map((s) => s.name),
       dir2EndOfService,
       endOfService: sielEndOfService,
@@ -23632,6 +23735,104 @@ export class TramSimulationEngine {
     this.walk.pitch = 0;
     this.syncAudioStateNow(true);
     this.pushToast(`Téléporté à pied sur le quai de ${st.name}.`, 'INFO');
+  }
+
+  /**
+   * Téléporte le joueur à pied dans n'importe quelle station de la Ligne 7,
+   * y compris sur l'autre branche sud (Villejuif ↔ Ivry) tout en conservant
+   * les deux branches actives en simultané.
+   */
+  public teleportWalkToM7BranchStation(branch: M7Branch, stationId: string) {
+    if (this.lineId !== 'M7') return;
+    const existingIdx = this.stations.findIndex((s) => s.id === stationId);
+    if (existingIdx >= 0) {
+      this.teleportWalkToStation(existingIdx);
+      return;
+    }
+
+    // Reconstruire l'itinéraire actif sur la branche demandée en gardant l'autre branche simulée en direct
+    const savedMode = this.m7BranchMode;
+    this.m7Branch = branch;
+    const built = buildRouteForLine('M7', this.direction, 0, branch);
+    this.stations = built.stations;
+    this.stationById = new Map(this.stations.map((s) => [s.id, s]));
+    this.intersections = built.intersections;
+    this.signs = built.signs;
+    this.speedZones = built.speedZones;
+    this.segments = built.segments;
+    this.structures = built.structures ?? [];
+    this.terminusSwitch = built.terminusSwitch;
+    this.originSwitch = built.originSwitch;
+    this.routeLengthM = built.routeLengthM;
+
+    const bifS =
+      this.direction === 'SOUTHBOUND'
+        ? M7_BIFURCATION_WORLD_S
+        : built.routeLengthM - M7_BIFURCATION_WORLD_S;
+    this.m7Bifurcation = {
+      stationId: 'm7-maison-blanche',
+      bifurcationS: bifS,
+      activeBranchSouth: branch,
+      lockedByTramId: null,
+      villejuifAspect: branch === 'VILLEJUIF' ? 'GREEN' : 'RED',
+      ivryAspect: branch === 'IVRY' ? 'GREEN' : 'RED',
+      trunkMergeAspect: 'GREEN',
+      lastPassedBranch: null,
+      autoAlternate: savedMode === 'AUTO',
+    };
+
+    const secBranch: M7Branch = branch === 'VILLEJUIF' ? 'IVRY' : 'VILLEJUIF';
+    this.m7SecondaryBranch = secBranch;
+    const secDefs = getM7OtherBranchDefs(branch);
+    this.m7SecondaryBranchStations = secDefs.map((d) => ({
+      id: d.id,
+      name: d.name,
+      distanceM: d.distanceM,
+      branch: secBranch,
+    }));
+    this.m7SecondaryBranchTrains = createInitialM7SecondaryTrains(
+      secBranch,
+      secDefs,
+      this.getHeadwayMinutes()
+    );
+
+    this.tram.m7Branch = branch;
+    const newFwdLabel = this.getCanonicalForwardDest();
+    const newRevLabel = this.getCanonicalReverseDest();
+    for (const a of this.aheadTrams) {
+      if (a.provisionalShortTurnS == null) {
+        a.destinationLabel = newFwdLabel;
+      }
+    }
+    for (const o of this.oppositeTrams) {
+      if (o.provisionalShortTurnS == null) {
+        o.destinationLabel = newRevLabel;
+      }
+    }
+    this.sielCache.clear();
+    const targetIdx = Math.max(
+      0,
+      this.stations.findIndex((s) => s.id === stationId)
+    );
+    const st = this.stations[targetIdx];
+    this.nextStationIndex = Math.min(this.stations.length - 1, targetIdx + 1);
+    if (this.tram.controlMode === 'DRIVING') {
+      this.tram.controlMode = 'WALKING';
+    }
+    this.walk.insideTram = false;
+    this.walk.seated = false;
+    this.walk.seatKind = null;
+    this.walk.ridingTramId = null;
+    this.walk.s = st.s - 22;
+    this.walk.x = 2.6;
+    this.walk.y = this.getGroundElevationAt(this.walk.s, this.walk.x);
+    this.walk.yaw = 0;
+    this.walk.pitch = 0;
+    this.syncAudioStateNow(true);
+    this.pushToast(
+      `Téléporté à pied sur le quai de ${st.name} (branche ${getM7BranchDestinationName(branch)}).`,
+      'INFO'
+    );
   }
 
   public switchActiveCabFree(targetCab: 'A' | 'B') {

@@ -14,6 +14,13 @@ import {
   evaluateM7BifurcationBranchOffsetX,
   evaluateM7ChoisyDepotX,
 } from '../sim/m7LineData';
+import {
+  M7_BENCH_OFFSETS_M,
+  M7_NAMEPLATE_OFFSETS_M,
+  M7_ROUTE_MAP_OFFSETS_M,
+  M7_SOS_BOX_OFFSETS_M,
+  M7_TRASH_BIN_OFFSETS_M,
+} from '../sim/m7Simulation';
 import type { Camera3DLike } from './t14Renderer';
 
 export const M7_COLORS = {
@@ -948,14 +955,14 @@ export function drawM7WorldSlice(
   const style: 'VAULT' | 'BOX' = stHit ? stHit.style : isBifurcZone ? 'BOX' : 'VAULT';
 
   const distM = Math.max(0, sMid - cam.camS);
-  const headLit = !stHit && headlightsOn ? Math.max(0, 1 - distM / 78) * 0.42 : 0;
+  const headLit = !stHit && headlightsOn ? Math.max(0, 1 - distM / 120) * 0.46 : 0;
   const sliceIdx = Math.floor(s0 / 6);
   const rib = sliceIdx % 2 === 0;
 
   // --- A. MURS ÉPAIS & VOÛTE EN 3D CLIPPÉE (FrontSide vers l'intérieur du tube) ---
   if (stHit) {
     const pal = getStationPalette(stHit.scenery);
-    const stFade = Math.max(0.45, Math.min(1, 1 - distM / 250));
+    const stFade = Math.max(0.42, Math.min(1, 1 - distM / 420));
     ctx.globalAlpha = stFade;
 
     // Piédroits épais gauche et droite (épaisseur réelle 0,32 m vers l'extérieur)
@@ -1027,7 +1034,7 @@ export function drawM7WorldSlice(
     }
 
     // Pilastres / nervures structurelles en relief (+0,07 m vers l'intérieur — zéro Z-fighting)
-    if (distM < 135) {
+    if (distM < 240) {
       drawM7Box3D(
         ctx,
         cam,
@@ -1091,7 +1098,7 @@ export function drawM7WorldSlice(
       );
 
       // Cadres publicitaires RATP 3D tous les 18 m (boîtier 0,06 m + affiche décalée +0,015 m)
-      if (sliceIdx % 3 === 1 && distM < 130) {
+      if (sliceIdx % 3 === 1 && distM < 220) {
         const fx0 = isLeft ? wallLeftX : wallRightX - 0.065;
         const fx1 = isLeft ? wallLeftX + 0.065 : wallRightX;
         drawM7Box3D(
@@ -1127,7 +1134,7 @@ export function drawM7WorldSlice(
     }
 
     // Décors thématiques emblématiques en volume 3D
-    if (stHit.scenery === 'M7_THEMATIC_PONT_NEUF' && sliceIdx % 2 === 0 && distM < 140) {
+    if (stHit.scenery === 'M7_THEMATIC_PONT_NEUF' && sliceIdx % 2 === 0 && distM < 240) {
       for (const cx of [wallLeftX + 0.09, wallRightX - 0.09]) {
         drawM7Box3D(
           ctx,
@@ -1194,7 +1201,7 @@ export function drawM7WorldSlice(
     ctx.globalAlpha = 1;
   } else {
     // --- TUNNEL SOMBRE 3D ---
-    const tunnelDark = Math.max(0.24, Math.min(0.96, 1 - distM / 135 + headLit));
+    const tunnelDark = Math.max(0.24, Math.min(0.96, 1 - distM / 280 + headLit));
     const wallCol = isSeineZone
       ? rib ? '#0F151D' : '#141B25'
       : rib ? M7_COLORS.tunnelDarkA : M7_COLORS.tunnelDarkB;
@@ -1267,7 +1274,7 @@ export function drawM7WorldSlice(
     }
 
     // Chemins de câbles 3D en relief sur les piédroits (0,08 m proud of wall)
-    if (distM < 90) {
+    if (distM < 180) {
       for (const isLeft of [true, false]) {
         const cx0 = isLeft ? wallLeftX : wallRightX - 0.08;
         const cx1 = isLeft ? wallLeftX + 0.08 : wallRightX;
@@ -1278,14 +1285,14 @@ export function drawM7WorldSlice(
     }
 
     // Nervures béton/fonte en saillie (+0,08 m) tous les 12 m
-    if (sliceIdx % 2 === 0 && distM < 115) {
+    if (sliceIdx % 2 === 0 && distM < 240) {
       const ribCol = isSeineZone ? '#334155' : '#1E293B';
       drawM7Box3D(ctx, cam, wallLeftX, wallLeftX + 0.09, 0, wallH, s0, s0 + 0.24, ribCol, ribCol, ribCol);
       drawM7Box3D(ctx, cam, wallRightX - 0.09, wallRightX, 0, wallH, s0, s0 + 0.24, ribCol, ribCol, ribCol);
     }
 
     // Appliques lumineuses tunnel 3D tous les 24 m
-    if (sliceIdx % 4 === 0 && distM < 140) {
+    if (sliceIdx % 4 === 0 && distM < 260) {
       for (const isLeft of [true, false]) {
         const lx0 = isLeft ? wallLeftX : wallRightX - 0.14;
         const lx1 = isLeft ? wallLeftX + 0.14 : wallRightX;
@@ -1294,7 +1301,7 @@ export function drawM7WorldSlice(
     }
 
     // Niche refuge creusée/encadrée 3D tous les 48 m
-    if (sliceIdx % 8 === 3 && distM < 95) {
+    if (sliceIdx % 8 === 3 && distM < 180) {
       const onRight = sliceIdx % 16 === 3;
       const nx0 = onRight ? wallRightX - 0.1 : wallLeftX;
       const nx1 = onRight ? wallRightX : wallLeftX + 0.1;
@@ -1302,20 +1309,20 @@ export function drawM7WorldSlice(
     }
 
     // Plaque hectométrique PK 3D tous les 102 m
-    if (sliceIdx % 17 === 0 && distM < 75) {
+    if (sliceIdx % 17 === 0 && distM < 160) {
       const pkLabel = `PK${(Math.max(0, worldS) / 1000).toFixed(1)}`;
       drawM7Box3D(ctx, cam, wallRightX - 0.07, wallRightX, 1.56, 1.98, s0, s0 + 0.66, '#0F172A', '#1E3A8A', '#1E293B');
       drawM7TexturedQuadVertical(ctx, cam, getM7PkTexture(pkLabel), wallRightX - 0.076, s0 + 0.02, s0 + 0.64, 1.58, 1.96, 1);
     }
 
     // Boîtier rouge alarme / téléphone 3D tous les 60 m
-    if (sliceIdx % 10 === 5 && distM < 85) {
+    if (sliceIdx % 10 === 5 && distM < 170) {
       drawM7Box3D(ctx, cam, wallRightX - 0.14, wallRightX, 1.32, 1.84, s0 + 1.1, s0 + 1.52, '#7F1D1D', '#B91C1C', '#991B1B');
       drawM7TexturedQuadVertical(ctx, cam, getM7AlarmTexture(), wallRightX - 0.146, s0 + 1.12, s0 + 1.5, 1.34, 1.82, 1);
     }
 
     // Plaque danger 750 V 3D
-    if (sliceIdx % 11 === 0 && distM < 65) {
+    if (sliceIdx % 11 === 0 && distM < 150) {
       drawM7Box3D(ctx, cam, wallRightX - 0.06, wallRightX, 0.98, 1.34, s0 + 0.2, s0 + 0.68, '#0F172A', '#FACC15', '#CA8A04');
       drawM7TexturedQuadVertical(ctx, cam, getM7Warn750Texture(), wallRightX - 0.066, s0 + 0.22, s0 + 0.66, 1.0, 1.32, 1);
     }
@@ -1337,8 +1344,8 @@ export function drawM7WorldSlice(
   );
 
   // Cailloux concassés 3D plats posés à y = 0.014 (disjoint du ballast y=0)
-  if (distM < 68) {
-    const stoneCount = distM < 26 ? 12 : 6;
+  if (distM < 115) {
+    const stoneCount = distM < 38 ? 12 : 6;
     for (let k = 0; k < stoneCount; k++) {
       const seed = sliceIdx * 97 + k * 31;
       const sx = M7_OPPOSITE_TRACK_OFFSET_M - 1.35 + hash01(seed + 1) * (2.7 - M7_OPPOSITE_TRACK_OFFSET_M);
@@ -1361,7 +1368,7 @@ export function drawM7WorldSlice(
 
   // Caniveau central 3D décalé à y = 0.018
   const midTrackX = M7_OPPOSITE_TRACK_OFFSET_M * 0.5;
-  if (distM < 90) {
+  if (distM < 180) {
     drawM7ClippedQuad(
       ctx,
       cam,
@@ -1480,7 +1487,7 @@ export function drawM7WorldSlice(
       );
 
       // 4. Bande podotactile jaune séparée latéralement (0,36..0,54 m du bord, +0,016 m au-dessus de la dalle)
-      if (distM < 115) {
+      if (distM < 240) {
         const tacA = edgeX + tacSign * 0.36;
         const tacB = edgeX + tacSign * 0.54;
         drawM7Box3D(
@@ -1554,6 +1561,77 @@ export function drawM7WorldSlice(
  * - Boîtier miroir de quai 3D + Poteau « T » 3D PILE À TOUTE FIN DU QUAI
  * - Portique bifurcation Maison Blanche 3D
  */
+let cachedM7RouteMapCanvas: HTMLCanvasElement | null = null;
+function getM7RouteMapTexture(): HTMLCanvasElement {
+  if (cachedM7RouteMapCanvas) return cachedM7RouteMapCanvas;
+  const c = document.createElement('canvas');
+  c.width = 420;
+  c.height = 170;
+  const g = c.getContext('2d');
+  if (g) {
+    g.fillStyle = '#FFFFFF';
+    g.fillRect(0, 0, 420, 170);
+    g.fillStyle = '#0F172A';
+    g.fillRect(0, 0, 420, 32);
+    g.fillStyle = M7_COLORS.linePink;
+    g.beginPath();
+    g.arc(22, 16, 11, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#0F172A';
+    g.font = '900 14px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('7', 22, 17);
+    g.fillStyle = '#F8FAFC';
+    g.font = '700 13px sans-serif';
+    g.textAlign = 'left';
+    g.fillText('La Courneuve  ⇄  Villejuif  /  Ivry', 42, 16);
+
+    // Ligne rose + fourche sud Villejuif / Ivry
+    g.strokeStyle = M7_COLORS.linePink;
+    g.lineWidth = 7;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(28, 92);
+    g.lineTo(295, 92);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(295, 92);
+    g.lineTo(392, 62);
+    g.moveTo(295, 92);
+    g.lineTo(392, 126);
+    g.stroke();
+
+    const stops = [
+      { x: 28, y: 92, label: 'Courneuve' },
+      { x: 105, y: 92, label: 'G. Est' },
+      { x: 175, y: 92, label: 'Opéra' },
+      { x: 230, y: 92, label: 'Châtelet' },
+      { x: 295, y: 92, label: 'M. Blanche' },
+      { x: 392, y: 62, label: 'Villejuif' },
+      { x: 392, y: 126, label: 'Ivry' },
+    ];
+    for (const st of stops) {
+      g.fillStyle = '#FFFFFF';
+      g.strokeStyle = '#0F172A';
+      g.lineWidth = 2.4;
+      g.beginPath();
+      g.arc(st.x, st.y, 5.5, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#0F172A';
+      g.font = '700 10px sans-serif';
+      g.textAlign = st.x > 350 ? 'right' : 'center';
+      g.fillText(st.label, st.x, st.y + (st.y < 80 ? -12 : 16));
+    }
+    g.strokeStyle = '#94A3B8';
+    g.lineWidth = 4;
+    g.strokeRect(2, 2, 416, 166);
+  }
+  cachedM7RouteMapCanvas = c;
+  return c;
+}
+
 export function drawM7StationDetails(
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
@@ -1577,7 +1655,7 @@ export function drawM7StationDetails(
   // 0. Tympans béton épais (0,46 m d'épaisseur) en extrémités de station
   const drawPortalBulkhead3D = (sPortal: number) => {
     const dist = sPortal - cam.camS;
-    if (dist < 1.2 || dist > 175) return;
+    if (dist < 1.2 || dist > 340) return;
     const sA = sPortal - 0.23;
     const sB = sPortal + 0.23;
     drawM7Box3D(ctx, cam, leftWallX, M7_OPPOSITE_TRACK_OFFSET_M - 1.38, 0, 4.9, sA, sB, '#0D131B', '#161F2C', '#1E293B');
@@ -1594,7 +1672,29 @@ export function drawM7StationDetails(
   drawPortalBulkhead3D(pStart);
   drawPortalBulkhead3D(pEnd);
 
-  // 1. Plaques nominatives RATP émaillées 3D (caisson 0,06 m + texture décalée +0,012 m)
+  // 0b. Zone d'arrêt matérialisée sur la bordure de quai & la plateforme (repère clair fin de zone d'arrêt)
+  if (st.s - cam.camS > 1.2 && st.s - cam.camS < 320) {
+    drawM7Box3D(ctx, cam, 1.35, 1.72, 1.022, 1.042, st.s - 2.2, st.s + 0.35, '#FACC15', '#EAB308', '#FEF08A');
+    drawM7Box3D(ctx, cam, 1.35, 1.72, 1.022, 1.044, st.s - 0.16, st.s + 0.16, '#FFFFFF', '#E2E8F0', '#FFFFFF');
+    // Traverse repère blanc sur la voie devant le nez de la rame
+    drawM7Box3D(ctx, cam, -0.78, 0.78, 0.165, 0.185, st.s - 0.14, st.s + 0.14, '#FFFFFF', '#CBD5E1', '#F8FAFC');
+    // Idem voie opposée
+    drawM7Box3D(
+      ctx,
+      cam,
+      M7_OPPOSITE_TRACK_OFFSET_M - 1.72,
+      M7_OPPOSITE_TRACK_OFFSET_M - 1.35,
+      1.022,
+      1.042,
+      pStart + 2.6,
+      pStart + 5.15,
+      '#FACC15',
+      '#EAB308',
+      '#FEF08A'
+    );
+  }
+
+  // 1. 3 Plaques nominatives RATP émaillées 3D par mur (caisson 0,065 m + texture décalée +0,012 m)
   const signTex = getM7StationSignTexture(
     st.name,
     st.m7Branch === 'VILLEJUIF'
@@ -1606,8 +1706,9 @@ export function drawM7StationDetails(
           : undefined,
     st.connections
   );
-  for (const sPos of [pStart + 18, pEnd - 18]) {
-    if (sPos - cam.camS < 1.5 || sPos - cam.camS > 160) continue;
+  for (const off of M7_NAMEPLATE_OFFSETS_M) {
+    const sPos = pStart + off;
+    if (sPos - cam.camS < 1.5 || sPos - cam.camS > 320) continue;
     for (const isRight of [true, false]) {
       const bx0 = isRight ? rightWallX - 0.065 : leftWallX;
       const bx1 = isRight ? rightWallX : leftWallX + 0.065;
@@ -1617,25 +1718,65 @@ export function drawM7StationDetails(
     }
   }
 
-  // 2. Bancs métro RATP 3D sur les deux quais
-  for (const bPos of [pStart + 20, stMid, pEnd - 20]) {
-    if (bPos - cam.camS < 1.2 || bPos - cam.camS > 145) continue;
-    for (const bx of [3.55, M7_OPPOSITE_TRACK_OFFSET_M - 3.55]) {
-      // 2 pieds métal
-      drawM7Box3D(ctx, cam, bx - 0.22, bx + 0.22, 1.02, 1.38, bPos - 1.05, bPos - 0.88, '#1E293B', '#334155', '#475569');
-      drawM7Box3D(ctx, cam, bx - 0.22, bx + 0.22, 1.02, 1.38, bPos + 0.88, bPos + 1.05, '#1E293B', '#334155', '#475569');
-      // Assise
-      drawM7Box3D(ctx, cam, bx - 0.28, bx + 0.28, 1.38, 1.48, bPos - 1.32, bPos + 1.32, '#334155', '#475569', '#64748B');
-      // Dossier côté mur
-      const backX = bx > 0 ? bx + 0.22 : bx - 0.22;
-      drawM7Box3D(ctx, cam, backX - 0.05, backX + 0.05, 1.48, 1.84, bPos - 1.32, bPos + 1.32, '#0F172A', '#1E293B', '#334155');
+  // 1b. Plans de ligne 7 vitrés (fourche Villejuif / Ivry) plaqués aux murs
+  const mapTex = getM7RouteMapTexture();
+  for (const off of M7_ROUTE_MAP_OFFSETS_M) {
+    const mPos = pStart + off;
+    if (mPos - cam.camS < 1.5 || mPos - cam.camS > 280) continue;
+    for (const isRight of [true, false]) {
+      const bx0 = isRight ? rightWallX - 0.075 : leftWallX;
+      const bx1 = isRight ? rightWallX : leftWallX + 0.075;
+      drawM7Box3D(ctx, cam, bx0, bx1, 1.62, 2.58, mPos - 1.18, mPos + 1.18, '#0F172A', '#334155', '#475569');
+      const faceX = isRight ? bx0 - 0.012 : bx1 + 0.012;
+      drawM7TexturedQuadVertical(ctx, cam, mapTex, faceX, mPos - 1.12, mPos + 1.12, 1.68, 2.52, 3);
     }
   }
 
-  // 3. Panneaux bleus « Sortie → » 3D suspendus des deux côtés
+  // 2. 4 Bancs métro RATP 3D sur les deux quais (alignés sur M7_BENCH_OFFSETS_M & hitboxes)
+  for (const off of M7_BENCH_OFFSETS_M) {
+    const bPos = pStart + off;
+    if (bPos - cam.camS < 1.2 || bPos - cam.camS > 300) continue;
+    for (const bx of [3.62, M7_OPPOSITE_TRACK_OFFSET_M - 3.62]) {
+      drawM7Box3D(ctx, cam, bx - 0.22, bx + 0.22, 1.02, 1.38, bPos - 1.08, bPos - 0.9, '#1E293B', '#334155', '#475569');
+      drawM7Box3D(ctx, cam, bx - 0.22, bx + 0.22, 1.02, 1.38, bPos + 0.9, bPos + 1.08, '#1E293B', '#334155', '#475569');
+      drawM7Box3D(ctx, cam, bx - 0.3, bx + 0.3, 1.38, 1.48, bPos - 1.34, bPos + 1.34, '#334155', '#475569', '#64748B');
+      // Assise accent vert jade discret + dossier côté mur
+      drawM7Box3D(ctx, cam, bx - 0.24, bx + 0.24, 1.48, 1.52, bPos - 1.28, bPos + 1.28, '#009E73', '#006B4E', '#34D399');
+      const backX = bx > 0 ? bx + 0.24 : bx - 0.24;
+      drawM7Box3D(ctx, cam, backX - 0.05, backX + 0.05, 1.48, 1.88, bPos - 1.34, bPos + 1.34, '#0F172A', '#1E293B', '#334155');
+    }
+  }
+
+  // 2b. Corbeilles Vigipirate 3D (alignées sur M7_TRASH_BIN_OFFSETS_M & hitboxes x=3.80 / opp-3.80)
+  for (const off of M7_TRASH_BIN_OFFSETS_M) {
+    const binPos = pStart + off;
+    if (binPos - cam.camS < 1.2 || binPos - cam.camS > 280) continue;
+    for (const bx of [3.8, M7_OPPOSITE_TRACK_OFFSET_M - 3.8]) {
+      // Pied + anneau supérieur inox + sac plastique gris foncé
+      drawM7Box3D(ctx, cam, bx - 0.14, bx + 0.14, 1.02, 1.82, binPos - 0.14, binPos + 0.14, '#64748B', '#475569', '#94A3B8');
+      drawM7Box3D(ctx, cam, bx - 0.22, bx + 0.22, 1.22, 1.72, binPos - 0.22, binPos + 0.22, '#1E293B', '#0F172A', '#334155');
+      drawM7Box3D(ctx, cam, bx - 0.24, bx + 0.24, 1.72, 1.78, binPos - 0.24, binPos + 0.24, '#CBD5E1', '#64748B', '#E2E8F0');
+    }
+  }
+
+  // 2c. Bornes SOS / extincteur plaquées aux piédroits (alignées sur M7_SOS_BOX_OFFSETS_M & hitboxes)
+  for (const off of M7_SOS_BOX_OFFSETS_M) {
+    const sosPos = pStart + off;
+    if (sosPos - cam.camS < 1.2 || sosPos - cam.camS > 280) continue;
+    for (const isRight of [true, false]) {
+      const sx0 = isRight ? rightWallX - 0.34 : leftWallX;
+      const sx1 = isRight ? rightWallX : leftWallX + 0.34;
+      drawM7Box3D(ctx, cam, sx0, sx1, 1.02, 2.34, sosPos - 0.4, sosPos + 0.4, '#DC2626', '#991B1B', '#EF4444');
+      drawM7Box3D(ctx, cam, sx0, sx1, 1.96, 2.26, sosPos - 0.34, sosPos + 0.34, '#0284C7', '#0369A1', '#38BDF8');
+      const faceX = isRight ? sx0 - 0.01 : sx1 + 0.01;
+      drawM7TexturedQuadVertical(ctx, cam, getM7PlaqueTexture('SOS', true), faceX, sosPos - 0.28, sosPos + 0.28, 1.98, 2.24, 1);
+    }
+  }
+
+  // 3. Panneaux bleus « Sortie → » 3D suspendus + alcôves escalier Sortie des deux côtés
   const sortieTex = getM7SortieSignTexture();
-  const sSortie = pEnd - 15;
-  if (sSortie - cam.camS > 1.8 && sSortie - cam.camS < 155) {
+  for (const sSortie of [pStart + 11, pEnd - 15]) {
+    if (sSortie - cam.camS < 1.8 || sSortie - cam.camS > 300) continue;
     for (const sx of [2.85, M7_OPPOSITE_TRACK_OFFSET_M - 2.85]) {
       drawM7Box3D(ctx, cam, sx - 0.45, sx - 0.41, 3.96, 4.7, sSortie - 0.02, sSortie + 0.02, '#334155', '#475569', '#1E293B');
       drawM7Box3D(ctx, cam, sx + 0.41, sx + 0.45, 3.96, 4.7, sSortie - 0.02, sSortie + 0.02, '#334155', '#475569', '#1E293B');
@@ -1643,10 +1784,17 @@ export function drawM7StationDetails(
       const faceS = cam.camS < sSortie ? sSortie - 0.058 : sSortie + 0.058;
       drawM7TexturedQuadCross(ctx, cam, sortieTex, faceS, sx - 0.66, sx + 0.66, 3.54, 3.96, 2);
     }
+    // Encadrement d'accès couloir sortie côté mur
+    for (const isRight of [true, false]) {
+      const wx0 = isRight ? rightWallX - 0.14 : leftWallX;
+      const wx1 = isRight ? rightWallX : leftWallX + 0.14;
+      drawM7Box3D(ctx, cam, wx0, wx1, 1.02, 3.25, sSortie - 1.4, sSortie + 1.4, '#090E16', '#1E293B', '#334155');
+      drawM7Box3D(ctx, cam, wx0, wx1, 3.05, 3.3, sSortie - 1.5, sSortie + 1.5, M7_COLORS.sortieBlue, '#003F7F', '#1E40AF');
+    }
   }
 
   // 3b. Horloge RATP 3D suspendue au milieu de la station
-  if (stMid - cam.camS > 1.8 && stMid - cam.camS < 150) {
+  if (stMid - cam.camS > 1.8 && stMid - cam.camS < 300) {
     const cx = -1.55;
     drawM7Box3D(ctx, cam, cx - 0.35, cx - 0.31, 4.12, 5.2, stMid - 0.03, stMid + 0.03, '#334155', '#475569', '#1E293B');
     drawM7Box3D(ctx, cam, cx + 0.31, cx + 0.35, 4.12, 5.2, stMid - 0.03, stMid + 0.03, '#334155', '#475569', '#1E293B');
@@ -1656,16 +1804,14 @@ export function drawM7StationDetails(
   }
 
   // 4. Écrans SIEL métro 3D double face STRICTEMENT AU MILIEU du quai (stMid)
-  if (stMid - cam.camS > 1.8 && stMid - cam.camS < 165) {
+  if (stMid - cam.camS > 1.8 && stMid - cam.camS < 320) {
     const sielSpecs = [
       { x: 2.38, dest: destSouthLabel, isRight: true, canvasIdx: 0 },
       { x: M7_OPPOSITE_TRACK_OFFSET_M - 2.38, dest: destNorthLabel, isRight: false, canvasIdx: 1 },
     ];
     for (const spec of sielSpecs) {
-      // Potences plafond
       drawM7Box3D(ctx, cam, spec.x - 0.92, spec.x - 0.86, 3.52, 4.85, stMid - 0.04, stMid + 0.04, '#334155', '#475569', '#1E293B');
       drawM7Box3D(ctx, cam, spec.x + 0.86, spec.x + 0.92, 3.52, 4.85, stMid - 0.04, stMid + 0.04, '#334155', '#475569', '#1E293B');
-      // Caisson écran SIEL (épaisseur réelle 0,16 m)
       drawM7Box3D(ctx, cam, spec.x - 1.28, spec.x + 1.28, 2.58, 3.52, stMid - 0.08, stMid + 0.08, '#0F172A', '#1E293B', '#334155');
 
       const sielCanvas = m7DynamicSielCanvases[spec.canvasIdx];
@@ -1723,29 +1869,34 @@ export function drawM7StationDetails(
   for (let i = 0; i < paxCount; i++) {
     const sideRight = i % 2 === 0;
     const ps = pStart + 6 + hash01(stationSeed + i * 19) * (pEnd - pStart - 11);
-    if (ps - cam.camS < 1.5 || ps - cam.camS > 125) continue;
+    if (ps - cam.camS < 1.5 || ps - cam.camS > 260) continue;
     const px = sideRight
-      ? 2.15 + hash01(stationSeed + i * 23) * 1.65
-      : M7_OPPOSITE_TRACK_OFFSET_M - 2.15 - hash01(stationSeed + i * 29) * 1.65;
+      ? 2.1 + hash01(stationSeed + i * 23) * 1.1
+      : M7_OPPOSITE_TRACK_OFFSET_M - 2.1 - hash01(stationSeed + i * 29) * 1.1;
     const hScale = 1.62 + hash01(stationSeed + i * 31) * 0.2;
     const swayX = Math.sin(timeMs * 0.0018 + i * 1.7) * 0.02;
     const coat = coatPalette[(stationSeed + i) % coatPalette.length];
     const skin = skinPalette[(stationSeed + i * 3) % skinPalette.length];
 
-    // Jambes 3D
     drawM7Box3D(ctx, cam, px - 0.14, px - 0.02, 1.02, 1.02 + hScale * 0.44, ps - 0.09, ps + 0.09, '#0F172A', '#1E293B', '#0F172A');
     drawM7Box3D(ctx, cam, px + 0.02, px + 0.14, 1.02, 1.02 + hScale * 0.44, ps - 0.09, ps + 0.09, '#0F172A', '#1E293B', '#0F172A');
-    // Torse manteau 3D
     drawM7Box3D(ctx, cam, px - 0.19 + swayX, px + 0.19 + swayX, 1.02 + hScale * 0.44, 1.02 + hScale * 0.82, ps - 0.12, ps + 0.12, coat, coat, coat);
-    // Tête 3D
     drawM7Box3D(ctx, cam, px - 0.09 + swayX, px + 0.09 + swayX, 1.02 + hScale * 0.84, 1.02 + hScale, ps - 0.09, ps + 0.09, skin, skin, '#1E293B');
   }
 
-  // 6. BOÎTIER MIROIR DE QUAI 3D + REPÈRE « T » 3D PILE EN BOUT DE QUAI
+  // 6. BOÎTIER MIROIR DE QUAI 3D + REPÈRE « T » 3D + GARDE-CORPS INOX PILE EN BOUT DE QUAI
   const mirrorTex = getM7MirrorGlassTexture();
   const stopTTex = getM7StopTTexture();
   const drawPlatformEndAssembly3D = (mx: number, ms: number) => {
-    if (ms - cam.camS < 1.2 || ms - cam.camS > 165) return;
+    if (ms - cam.camS < 1.2 || ms - cam.camS > 320) return;
+    // Garde-corps inox 3D (aligné sur collision hitbox)
+    const gx0 = mx > 0 ? 1.44 : M7_OPPOSITE_TRACK_OFFSET_M - 2.74;
+    const gx1 = mx > 0 ? 2.74 : M7_OPPOSITE_TRACK_OFFSET_M - 1.44;
+    drawM7Box3D(ctx, cam, gx0, gx0 + 0.05, 1.02, 1.98, ms - 0.04, ms + 0.04, '#CBD5E1', '#64748B', '#E2E8F0');
+    drawM7Box3D(ctx, cam, gx1 - 0.05, gx1, 1.02, 1.98, ms - 0.04, ms + 0.04, '#CBD5E1', '#64748B', '#E2E8F0');
+    drawM7Box3D(ctx, cam, gx0, gx1, 1.92, 1.98, ms - 0.04, ms + 0.04, '#E2E8F0', '#94A3B8', '#F8FAFC');
+    drawM7Box3D(ctx, cam, gx0, gx1, 1.46, 1.51, ms - 0.03, ms + 0.03, '#94A3B8', '#64748B', '#CBD5E1');
+
     // Mât miroir 3D
     drawM7Box3D(ctx, cam, mx - 0.05, mx + 0.05, 1.02, 2.66, ms - 0.05, ms + 0.05, '#334155', '#475569', '#1E293B');
     // Boîtier miroir épais (0,16 m)
@@ -1764,7 +1915,7 @@ export function drawM7StationDetails(
   drawPlatformEndAssembly3D(M7_OPPOSITE_TRACK_OFFSET_M - 1.88, pStart + 0.5);
 
   // 7. Portique bifurcation Maison Blanche 3D
-  if (st.id === 'm7-maison-blanche' && bifurcation && pEnd - cam.camS > 2.0 && pEnd - cam.camS < 165) {
+  if (st.id === 'm7-maison-blanche' && bifurcation && pEnd - cam.camS > 2.0 && pEnd - cam.camS < 320) {
     drawM7Box3D(ctx, cam, -3.6, 0.4, 3.75, 4.55, pEnd - 0.14, pEnd + 0.14, '#0F172A', '#1E293B', '#334155');
     const gFaceS = cam.camS < pEnd ? pEnd - 0.15 : pEnd + 0.15;
     drawM7TexturedQuadCross(
@@ -1793,7 +1944,7 @@ export function drawM7BlockSignal3D(
   labelCode?: string,
   directionPlaque?: string
 ) {
-  if (sPos - cam.camS < 1.5 || sPos - cam.camS > 220) return;
+  if (sPos - cam.camS < 1.5 || sPos - cam.camS > 360) return;
 
   // Mât acier 3D
   drawM7Box3D(ctx, cam, lateralX - 0.06, lateralX + 0.06, 0.0, 2.05, sPos - 0.06, sPos + 0.06, '#334155', '#475569', '#1E293B');
@@ -1884,13 +2035,13 @@ export function drawMf77FullTrain3D(
   carIndices.sort((a, b) => b.dist - a.dist);
 
   for (const car of carIndices) {
-    if (car.sMax < cam.camS + 0.4 || car.sMin > cam.camS + 230) continue;
+    if (car.sMax < cam.camS + 0.4 || car.sMin > cam.camS + 380) continue;
     const sNear = Math.max(cam.camS + 0.5, car.sMin);
     const sFar = car.sMax;
 
     // 1. Bogies 3D à suspension pneumatique sous caisse
     for (const bPos of [sNear + 2.4, sFar - 2.4]) {
-      if (bPos - cam.camS > 0.8 && bPos - cam.camS < 120) {
+      if (bPos - cam.camS > 0.8 && bPos - cam.camS < 210) {
         drawM7Box3D(
           ctx,
           cam,
@@ -2322,19 +2473,279 @@ export function drawMf77EndMask3D(
   drawM7DiscCross3D(ctx, cam, centerX, 1.38, maskS + dirSign * 0.01, 0.14, M7_COLORS.linePink, '#0F172A');
 }
 
+export interface Mf77InteriorOptions {
+  leftDoorOpen?: number;
+  rightDoorOpen?: number;
+  inStation?: boolean;
+  speedKmh?: number;
+  timeMs?: number;
+  yaw?: number;
+}
+
+/**
+ * Aménagement intérieur complet MF 77 rénové IDFM :
+ * - Plafond résille métallique + bandeaux LED T8
+ * - Parois galbées blanches & baies vitrées (vue quai/tunnel)
+ * - Portes coulissantes animées gauche/droite (bas vert jade, haut blanc, vitres, joint, bouton vert, seuil)
+ * - Banquettes & coins salons IDFM bleu/jade avec ossatures acier et accoudoirs
+ * - Barres de maintien verticales inox, mains courantes horizontales jaunes & poignées
+ * - Intercirculation soufflet & bandeau ASVA rose Ligne 7
+ */
 export function drawMf77InteriorBanner(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   nextStationName: string,
-  destinationLabel: string
+  destinationLabel: string,
+  opts: Mf77InteriorOptions = {}
 ) {
-  ctx.save();
-  const ceilH = Math.round(height * 0.14);
+  const leftOpen = Math.max(0, Math.min(1, opts.leftDoorOpen ?? 0));
+  const rightOpen = Math.max(0, Math.min(1, opts.rightDoorOpen ?? 0));
+  const inStation = opts.inStation ?? true;
+  const speedKmh = opts.speedKmh ?? 0;
+  const timeMs = opts.timeMs ?? 0;
+  const panPx = Math.max(-140, Math.min(140, Math.sin(opts.yaw ?? 0) * 65));
 
-  ctx.fillStyle = 'rgba(26, 35, 48, 0.88)';
+  ctx.save();
+  const ceilH = Math.round(height * 0.145);
+  const floorY = Math.round(height * 0.86);
+  const wallTopY = ceilH;
+  const sideW = Math.round(width * 0.21);
+
+  // 1. Parois latérales galbées MF 77 (blanc perle intérieur) avec légère perspective
+  const drawSideWall = (isRight: boolean) => {
+    const openFrac = isRight ? rightOpen : leftOpen;
+    const xOuter = isRight ? width : 0;
+    const xInner = isRight ? width - sideW + panPx * 0.25 : sideW + panPx * 0.25;
+    const xDir = isRight ? -1 : 1;
+
+    // Coque paroi intérieure
+    const wallGrad = ctx.createLinearGradient(xOuter, 0, xInner, 0);
+    wallGrad.addColorStop(0, '#CBD5E1');
+    wallGrad.addColorStop(0.55, '#E2E8F0');
+    wallGrad.addColorStop(1, '#94A3B8');
+    ctx.fillStyle = wallGrad;
+    ctx.beginPath();
+    ctx.moveTo(xOuter, wallTopY - 8);
+    ctx.lineTo(xInner, wallTopY + height * 0.08);
+    ctx.lineTo(xInner, floorY - height * 0.06);
+    ctx.lineTo(xOuter, floorY + height * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // Plinthe basse vert jade IDFM
+    ctx.fillStyle = M7_COLORS.jadeDark;
+    ctx.beginPath();
+    ctx.moveTo(xOuter, floorY - height * 0.02);
+    ctx.lineTo(xInner, floorY - height * 0.075);
+    ctx.lineTo(xInner, floorY - height * 0.055);
+    ctx.lineTo(xOuter, floorY + height * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // Baie vitrée avant (vue quai blanc carrelé / tunnel sombre animé)
+    const winX0 = xOuter + xDir * (sideW * 0.08);
+    const winX1 = xOuter + xDir * (sideW * 0.42);
+    const wxMin = Math.min(winX0, winX1);
+    const wxW = Math.abs(winX1 - winX0);
+    const wy = wallTopY + height * 0.14;
+    const wh = height * 0.34;
+    ctx.fillStyle = inStation ? '#E2E8F0' : '#090D16';
+    ctx.fillRect(wxMin, wy, wxW, wh);
+    if (inStation) {
+      // Carrelage quai biseauté stylisé
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillRect(wxMin, wy + wh * 0.62, wxW, wh * 0.38);
+      ctx.strokeStyle = 'rgba(100,116,139,0.28)';
+      ctx.lineWidth = 1;
+      for (let ty = wy + 12; ty < wy + wh; ty += 16) {
+        ctx.beginPath();
+        ctx.moveTo(wxMin, ty);
+        ctx.lineTo(wxMin + wxW, ty);
+        ctx.stroke();
+      }
+      // Bandeau rose station visible par la vitre
+      ctx.fillStyle = M7_COLORS.linePink;
+      ctx.fillRect(wxMin, wy + wh * 0.34, wxW, 6);
+    } else {
+      // Défilement néons tunnel
+      const scroll = ((timeMs * 0.08 * Math.max(8, speedKmh)) % 90) - 45;
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.38)';
+      ctx.fillRect(wxMin + ((scroll + wxW) % wxW) * 0.6, wy + 16, 18, 5);
+    }
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(wxMin, wy, wxW, wh);
+
+    // 2. PORTE COULISSANTE INTÉRIEURE MF 77 (double vantail bas vert jade, haut blanc, vitres, joint & bouton vert)
+    const doorX0 = xOuter + xDir * (sideW * 0.48);
+    const doorX1 = xOuter + xDir * (sideW * 0.94);
+    const dxMin = Math.min(doorX0, doorX1);
+    const doorW = Math.abs(doorX1 - doorX0);
+    const dyTop = wallTopY + height * 0.08;
+    const dyBot = floorY - height * 0.04;
+    const doorH = dyBot - dyTop;
+    const leafW = doorW * 0.49;
+    const slidePx = openFrac * leafW * 0.88;
+
+    // Ouverture / quai visible derrière les vantaux
+    ctx.fillStyle = inStation ? '#CBD5E1' : '#05080F';
+    ctx.fillRect(dxMin, dyTop, doorW, doorH);
+    if (inStation && openFrac > 0.04) {
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(dxMin, dyBot - doorH * 0.14, doorW, doorH * 0.14);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(dxMin, dyBot - doorH * 0.15, doorW, 4);
+    }
+
+    // Seuil alu anti-dérapant
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(dxMin - 2, dyBot - 6, doorW + 4, 8);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    for (let sx = dxMin; sx < dxMin + doorW; sx += 7) {
+      ctx.beginPath();
+      ctx.moveTo(sx, dyBot - 5);
+      ctx.lineTo(sx, dyBot + 1);
+      ctx.stroke();
+    }
+
+    // Clip vantaux dans l'embrasure
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(dxMin - 4, dyTop, doorW + 8, doorH);
+    ctx.clip();
+
+    const drawLeaf = (lx: number, isLeftLeaf: boolean) => {
+      // Haut blanc MF 77
+      ctx.fillStyle = '#F1F5F9';
+      ctx.fillRect(lx, dyTop, leafW, doorH * 0.56);
+      // Bas vert jade IDFM
+      ctx.fillStyle = M7_COLORS.jadeGreen;
+      ctx.fillRect(lx, dyTop + doorH * 0.56, leafW, doorH * 0.44);
+      // Vitre verticale arrondie
+      const gx = lx + leafW * 0.16;
+      const gy = dyTop + doorH * 0.08;
+      const gw = leafW * 0.68;
+      const gh = doorH * 0.42;
+      ctx.fillStyle = inStation ? '#E2E8F0' : '#0B1120';
+      ctx.beginPath();
+      ctx.roundRect(gx, gy, gw, gh, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      // Joint caoutchouc noir épais côté fermeture
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(isLeftLeaf ? lx + leafW - 4 : lx, dyTop, 4, doorH);
+      // Bouton d'ouverture vert IDFM lumineux
+      const bx = isLeftLeaf ? lx + leafW - 11 : lx + 11;
+      const by = dyTop + doorH * 0.58;
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = openFrac > 0.2 ? '#4ADE80' : '#22C55E';
+      ctx.beginPath();
+      ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    drawLeaf(dxMin - slidePx, true);
+    drawLeaf(dxMin + doorW - leafW + slidePx, false);
+    ctx.restore();
+
+    // Encadrement porte inox
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(dxMin, dyTop, doorW, doorH);
+
+    // 3. COINS SALONS & BANQUETTES IDFM (assises bleues/jade, dossiers galbés, armatures inox)
+    const seatTop = height * 0.68;
+    const seatW = sideW * 0.72;
+    const seatBaseX = isRight ? width - seatW - 8 : 8;
+    // Ombre au sol sous la banquette
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+    ctx.fillRect(seatBaseX, height * 0.87, seatW, 12);
+    // Pied / coffre métallique
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(seatBaseX + 6, seatTop + height * 0.11, seatW - 12, height * 0.085);
+    // Dossier galbé bleu IDFM
+    ctx.fillStyle = '#1E3A8A';
+    ctx.beginPath();
+    ctx.roundRect(seatBaseX, seatTop - 16, seatW, height * 0.125, 10);
+    ctx.fill();
+    // Motif tissu moucheté discret
+    ctx.fillStyle = 'rgba(147, 197, 253, 0.22)';
+    for (let px = seatBaseX + 12; px < seatBaseX + seatW - 10; px += 18) {
+      ctx.fillRect(px, seatTop - 6, 6, 4);
+      ctx.fillRect(px + 6, seatTop + 10, 6, 4);
+    }
+    // Assise épaisse + bande vert jade avant
+    ctx.fillStyle = '#1D4ED8';
+    ctx.beginPath();
+    ctx.roundRect(seatBaseX - 2, seatTop + height * 0.075, seatW + 4, height * 0.062, 8);
+    ctx.fill();
+    ctx.fillStyle = M7_COLORS.jadeGreen;
+    ctx.fillRect(seatBaseX + 2, seatTop + height * 0.125, seatW - 4, 6);
+    // Accoudoir / séparateur latéral inox
+    const armX = isRight ? seatBaseX - 4 : seatBaseX + seatW - 2;
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(armX, seatTop + 2, 6, height * 0.13);
+
+    // 4. Barres de maintien verticales inox + poignées jaunes (près des portes & coins salons)
+    const poleXs = [
+      xOuter + xDir * (sideW * 0.46),
+      xOuter + xDir * (sideW * 0.98),
+    ];
+    for (let p = 0; p < poleXs.length; p++) {
+      const px = poleXs[p];
+      const pg = ctx.createLinearGradient(px - 4, 0, px + 4, 0);
+      pg.addColorStop(0, '#64748B');
+      pg.addColorStop(0.4, '#F8FAFC');
+      pg.addColorStop(1, '#475569');
+      ctx.fillStyle = pg;
+      ctx.fillRect(px - 3.5, ceilH, 7, height - ceilH);
+      // Support plafond / main courante jaune IDFM
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(px - 6, ceilH + height * 0.08, 12, 8);
+    }
+  };
+
+  drawSideWall(false);
+  drawSideWall(true);
+
+  // 5. Mains courantes horizontales jaunes & sangles suspendues sous plafond
+  const railY = ceilH + Math.round(height * 0.085);
+  for (const r of [
+    { x0: width * 0.19, x1: width * 0.4 },
+    { x0: width * 0.6, x1: width * 0.81 },
+  ]) {
+    ctx.fillStyle = '#EAB308';
+    ctx.fillRect(r.x0, railY - 3, r.x1 - r.x0, 6);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(r.x0, railY - 2, r.x1 - r.x0, 2);
+    // Poignées suspendues
+    for (const frac of [0.28, 0.72]) {
+      const hx = r.x0 + (r.x1 - r.x0) * frac;
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(hx, railY + 3);
+      ctx.lineTo(hx, railY + 24);
+      ctx.stroke();
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(hx, railY + 31, 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // 6. Plafond résille métallique MF 77 rénové + tubes LED T8
+  ctx.fillStyle = 'rgba(26, 35, 48, 0.94)';
   ctx.fillRect(0, 0, width, ceilH);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
   ctx.lineWidth = 1;
   for (let x = -ceilH; x < width + ceilH; x += 18) {
     ctx.beginPath();
@@ -2344,37 +2755,16 @@ export function drawMf77InteriorBanner(
     ctx.lineTo(x, ceilH);
     ctx.stroke();
   }
-
   ctx.fillStyle = '#F8FAFC';
   ctx.shadowColor = '#E0F2FE';
   ctx.shadowBlur = 12;
-  ctx.fillRect(width * 0.08, ceilH * 0.34, width * 0.25, 6);
-  ctx.fillRect(width * 0.67, ceilH * 0.34, width * 0.25, 6);
+  ctx.fillRect(width * 0.08, ceilH * 0.34, width * 0.25, 7);
+  ctx.fillRect(width * 0.67, ceilH * 0.34, width * 0.25, 7);
   ctx.shadowBlur = 0;
 
-  const seatY = height * 0.84;
-  for (const sx of [0.02, 0.81]) {
-    ctx.fillStyle = '#0F172A';
-    ctx.fillRect(width * sx, seatY, width * 0.17, height * 0.16);
-    ctx.fillStyle = '#1D4ED8';
-    ctx.beginPath();
-    ctx.roundRect(width * (sx + 0.015), seatY + 8, width * 0.14, height * 0.06, 8);
-    ctx.fill();
-    ctx.fillStyle = M7_COLORS.jadeGreen;
-    ctx.fillRect(width * (sx + 0.015), seatY + height * 0.075, width * 0.14, 6);
-  }
-
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
-  ctx.lineWidth = 4;
-  for (const px of [0.22, 0.78]) {
-    ctx.beginPath();
-    ctx.moveTo(width * px, ceilH);
-    ctx.lineTo(width * px, height);
-    ctx.stroke();
-  }
-
-  const bw = Math.min(390, width * 0.44);
-  const bh = Math.max(36, ceilH * 0.56);
+  // 7. Bandeau lumineux ASVA rose Ligne 7
+  const bw = Math.min(410, width * 0.44);
+  const bh = Math.max(38, ceilH * 0.56);
   const bx = (width - bw) * 0.5;
   const by = (ceilH - bh) * 0.5;
   ctx.fillStyle = '#090D16';
@@ -2382,7 +2772,7 @@ export function drawMf77InteriorBanner(
   ctx.roundRect(bx, by, bw, bh, 7);
   ctx.fill();
   ctx.strokeStyle = M7_COLORS.linePink;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
   ctx.fillStyle = M7_COLORS.linePink;

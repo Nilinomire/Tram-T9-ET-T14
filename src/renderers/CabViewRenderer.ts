@@ -286,7 +286,7 @@ export class CabViewRenderer {
     height: number,
     sielX: number,
     sielS: number,
-    maxDist = 135
+    maxDist = 240
   ): boolean {
     const bCenter = cam.project(sielX, 2.68, sielS);
     if (!bCenter || bCenter.rz > maxDist) return false;
@@ -1444,7 +1444,8 @@ export class CabViewRenderer {
     const isMirrorView = Boolean(camOverride?.isMirrorView);
     const isDriving = !isMirrorView && tram.controlMode === 'DRIVING';
     const maxDrawDist =
-      camOverride?.maxDrawDist ?? Math.min(isDriving ? 340 : 360, weather.visibilityM + 45);
+      camOverride?.maxDrawDist ??
+      Math.min(isDriving ? 520 : 560, Math.max(engine.lineId === 'M7' ? 460 : 280, weather.visibilityM + 140));
     const cam = this.createCamera(width, height, engine, maxDrawDist, camOverride);
 
     // Transformation dynamique caméra cabine (roulis virage/aiguillage diagonal, tangage, rebond bogie)
@@ -1469,8 +1470,8 @@ export class CabViewRenderer {
 
       // Découpe STRICTEMENT ancrée sur des multiples monde de 6 m (aucun glissement ni scintillement)
       const step = 6;
-      const farS = Math.min(engine.routeLengthM + 260, Math.ceil((cam.camS + 228) / step) * step);
-      const nearS = Math.max(-280, Math.floor((cam.camS - 18) / step) * step);
+      const farS = Math.min(engine.routeLengthM + 260, Math.ceil((cam.camS + 384) / step) * step);
+      const nearS = Math.max(-280, Math.floor((cam.camS - 48) / step) * step);
 
       for (let s0 = farS - step; s0 >= nearS; s0 -= step) {
         const s1 = s0 + step;
@@ -1523,10 +1524,99 @@ export class CabViewRenderer {
             : 'Ivry'
           : 'La Courneuve';
 
+      // Calculer le portail avant de la station courante (si le joueur est dans une station)
+      // pour que les rames lointaines situées AU-DELÀ du tympan soient occultées par le mur béton!
+      const activeStForwardPortalS = (() => {
+        for (const st of engine.stations) {
+          if (cam.camS >= st.s - 82 && cam.camS <= st.s + 2.8) {
+            return st.s + 3;
+          }
+        }
+        return Infinity;
+      })();
+
+      const getDoorOpenFrac = (doorState: DoorState): number =>
+        doorState === 'OPEN' ? 1 : doorState === 'OPENING' || doorState === 'CLOSING' ? 0.52 : 0;
+
+      const drawM7TrainsPass = (phase: 'BEYOND_PORTAL' | 'INSIDE_STATION') => {
+        const matchPhase = (refS: number): boolean => {
+          const isBeyond = Number.isFinite(activeStForwardPortalS) && refS > activeStForwardPortalS + 0.5;
+          return phase === 'BEYOND_PORTAL' ? isBeyond : !isBeyond;
+        };
+        const bifSLocal = engine.m7Bifurcation?.bifurcationS ?? -9999;
+
+        // Rame live de la branche secondaire visible à l'approche de la bifurcation Maison Blanche
+        if (
+          engine.m7Bifurcation &&
+          engine.m7SecondaryBranchTrains.length > 0 &&
+          Math.abs(cam.camS - bifSLocal) < 380
+        ) {
+          for (const secTrain of engine.m7SecondaryBranchTrains) {
+            if (secTrain.branchDistM > 360) continue;
+            const relS =
+              engine.direction === 'SOUTHBOUND'
+                ? bifSLocal + secTrain.branchDistM
+                : bifSLocal - secTrain.branchDistM;
+            if (relS < cam.camS - 95 || relS > cam.camS + 365) continue;
+            if (!matchPhase(relS)) continue;
+            const sideSign = secTrain.branch === 'VILLEJUIF' ? -1 : 1;
+            const trackOffset = secTrain.direction === 'NORTHBOUND' ? M7_OPPOSITE_TRACK_OFFSET_M : 0;
+            const sideX = trackOffset + (engine.direction === 'SOUTHBOUND' ? sideSign * 4.2 : -sideSign * 4.2);
+            drawMf77FullTrain3D(
+              ctx,
+              cam,
+              relS,
+              sideX,
+              engine.direction === 'SOUTHBOUND'
+                ? secTrain.direction === 'SOUTHBOUND'
+                : secTrain.direction === 'NORTHBOUND',
+              secTrain.destinationLabel,
+              true,
+              getDoorOpenFrac(secTrain.doorState)
+            );
+          }
+        }
+
+        // Rames complètes MF 77 (5 caisses 3D galbées, flancs, portes animées, intérieur, toit, bogies)
+        for (const opp of engine.oppositeTrams) {
+          if (opp.s < cam.camS - 95 || opp.s > cam.camS + 365) continue;
+          // Lorsqu'on est en station à quai, masquer les rames voie opposée totalement hors gabarit au-delà du tympan
+          if (Number.isFinite(activeStForwardPortalS) && opp.s > activeStForwardPortalS + 78) continue;
+          if (!matchPhase(opp.s)) continue;
+          drawMf77FullTrain3D(
+            ctx,
+            cam,
+            opp.s,
+            M7_OPPOSITE_TRACK_OFFSET_M,
+            false,
+            opp.destinationLabel || destNorthLabel.toUpperCase(),
+            true,
+            getDoorOpenFrac(opp.doorState)
+          );
+        }
+        for (const ahead of engine.aheadTrams) {
+          if (ahead.s < cam.camS + 2 || ahead.s > cam.camS + 400) continue;
+          if (!matchPhase(ahead.s)) continue;
+          drawMf77FullTrain3D(
+            ctx,
+            cam,
+            ahead.s,
+            0,
+            true,
+            ahead.destinationLabel || destSouthLabel.toUpperCase(),
+            false,
+            getDoorOpenFrac(ahead.doorState)
+          );
+        }
+      };
+
+      // 1) Rames lointaines au-delà du portail avant (occultées naturellement par les tympans béton)
+      drawM7TrainsPass('BEYOND_PORTAL');
+
       // Mobilier des DEUX quais : plaques RATP + correspondances, Sortie bleue, bancs,
       // SIEL centré, horloge voûte, passagers, portail tunnel & miroirs/arrêts « T » pile au bout!
       for (const st of engine.stations) {
-        if (st.s < cam.camS - 85 || st.s - 78 > cam.camS + 215) continue;
+        if (st.s < cam.camS - 95 || st.s - 78 > cam.camS + 365) continue;
         const interrupted =
           engine.m7InterruptedBranch === 'TRUNK' ||
           (engine.m7InterruptedBranch !== 'NONE' && st.m7Branch === engine.m7InterruptedBranch);
@@ -1552,7 +1642,7 @@ export class CabViewRenderer {
       const bifS = engine.m7Bifurcation?.bifurcationS ?? -9999;
       let balIdx = 1;
       for (const ix of engine.intersections) {
-        if (ix.s < cam.camS + 1 || ix.s > cam.camS + 215) continue;
+        if (ix.s < cam.camS + 1 || ix.s > cam.camS + 365) continue;
         const aspect: M7BlockAspect =
           ix.r17 === 'VERTICAL' ? 'GREEN' : ix.r17 === 'DISC' ? 'YELLOW' : 'RED';
         const sigCode = `C${String((Math.abs(Math.round(ix.s / 140)) % 99) || balIdx).padStart(2, '0')}`;
@@ -1572,7 +1662,7 @@ export class CabViewRenderer {
 
       // Signaux de bifurcation sud (Maison Blanche) avec plaques « VILLEJUIF » / « IVRY »
       if (engine.m7Bifurcation) {
-        if (bifS > cam.camS - 30 && bifS < cam.camS + 220) {
+        if (bifS > cam.camS - 45 && bifS < cam.camS + 365) {
           const mapBifAspect = (a: string): M7BlockAspect =>
             a === 'GREEN' ? 'GREEN' : a === 'VIOLET' ? 'VIOLET' : 'RED';
           drawM7BlockSignal3D(
@@ -1596,71 +1686,24 @@ export class CabViewRenderer {
         }
       }
 
-      const getDoorOpenFrac = (doorState: DoorState): number =>
-        doorState === 'OPEN' ? 1 : doorState === 'OPENING' || doorState === 'CLOSING' ? 0.52 : 0;
+      // 2) Rames proches présentes en station
+      drawM7TrainsPass('INSIDE_STATION');
 
-      // Rame live de la branche secondaire visible à l'approche de la bifurcation Maison Blanche
-      if (
-        engine.m7Bifurcation &&
-        engine.m7SecondaryBranchTrains.length > 0 &&
-        Math.abs(cam.camS - bifS) < 260
-      ) {
-        for (const secTrain of engine.m7SecondaryBranchTrains) {
-          if (secTrain.branchDistM > 260) continue;
-          const relS =
-            engine.direction === 'SOUTHBOUND'
-              ? bifS + secTrain.branchDistM
-              : bifS - secTrain.branchDistM;
-          if (relS < cam.camS - 85 || relS > cam.camS + 230) continue;
-          const sideSign = secTrain.branch === 'VILLEJUIF' ? -1 : 1;
-          const trackOffset = secTrain.direction === 'NORTHBOUND' ? M7_OPPOSITE_TRACK_OFFSET_M : 0;
-          const sideX = trackOffset + (engine.direction === 'SOUTHBOUND' ? sideSign * 4.2 : -sideSign * 4.2);
-          drawMf77FullTrain3D(
-            ctx,
-            cam,
-            relS,
-            sideX,
-            engine.direction === 'SOUTHBOUND'
-              ? secTrain.direction === 'SOUTHBOUND'
-              : secTrain.direction === 'NORTHBOUND',
-            secTrain.destinationLabel,
-            true,
-            getDoorOpenFrac(secTrain.doorState)
-          );
-        }
-      }
-
-      // Rames complètes MF 77 (5 caisses 3D galbées, flancs, portes animées, intérieur, toit, bogies)
-      for (const opp of engine.oppositeTrams) {
-        if (opp.s < cam.camS - 85 || opp.s > cam.camS + 215) continue;
-        drawMf77FullTrain3D(
-          ctx,
-          cam,
-          opp.s,
-          M7_OPPOSITE_TRACK_OFFSET_M,
-          false,
-          opp.destinationLabel || destNorthLabel.toUpperCase(),
-          true,
-          getDoorOpenFrac(opp.doorState)
-        );
-      }
-      for (const ahead of engine.aheadTrams) {
-        if (ahead.s < cam.camS + 2 || ahead.s > cam.camS + 280) continue;
-        drawMf77FullTrain3D(
-          ctx,
-          cam,
-          ahead.s,
-          0,
-          true,
-          ahead.destinationLabel || destSouthLabel.toUpperCase(),
-          false,
-          getDoorOpenFrac(ahead.doorState)
-        );
-      }
-
-      // Intérieur MF 77 rénové (plafond résille métallique, LED T8, coins salons & bandeau ASVA rose)
+      // Intérieur MF 77 rénové (coins salons, barres inox/jaunes, portes coulissantes animées, LED T8, bandeau ASVA)
       if (!isDriving && engine.walk.insideTram) {
         const nextSt = engine.stations[engine.nextStationIndex];
+        const avgLeftOpen =
+          tram.doorLeftOpenings.length > 0
+            ? Math.max(...tram.doorLeftOpenings)
+            : tram.openSide === 'LEFT' && tram.doorState === 'OPEN'
+              ? 1
+              : 0;
+        const avgRightOpen =
+          tram.doorRightOpenings.length > 0
+            ? Math.max(...tram.doorRightOpenings)
+            : tram.openSide === 'RIGHT' && tram.doorState === 'OPEN'
+              ? 1
+              : 0;
         drawMf77InteriorBanner(
           ctx,
           width,
@@ -1670,7 +1713,15 @@ export class CabViewRenderer {
             ? 'La Courneuve'
             : engine.m7Branch === 'VILLEJUIF'
               ? 'Villejuif'
-              : 'Ivry'
+              : 'Ivry',
+          {
+            leftDoorOpen: avgLeftOpen,
+            rightDoorOpen: avgRightOpen,
+            inStation,
+            speedKmh: Math.abs(tram.speedKmh),
+            timeMs,
+            yaw: engine.walk.yaw,
+          }
         );
       }
 
@@ -2856,8 +2907,8 @@ export class CabViewRenderer {
       items.push({ dist: p.rz + distBias, draw });
     };
 
-    // Immeubles & arbres avenue tous les 24m (cull derrière caméra en conduite pour MediaTek)
-    const sceneryMaxDist = Math.min(isMirrorView ? 185 : 260, maxDrawDist);
+    // Immeubles & arbres avenue tous les 24m (distance accrue pour charger les quais en entier)
+    const sceneryMaxDist = Math.min(isMirrorView ? 240 : 440, maxDrawDist);
     const sceneryMinRz = (isDriving && Math.abs(engine.cabLookYaw) < 0.7) || isMirrorView ? -18 : -32;
     const firstProp = Math.ceil(minRenderS / 24) * 24;
     let scenerySegIdx = 0;
@@ -3064,7 +3115,7 @@ export class CabViewRenderer {
     for (const st of stations) {
       if (st.s + 95 < cullMinS || st.s - 95 > cullMaxS) continue;
       const distCenter = cam.projectRaw(isT14Line ? 1.8 : -1.8, 0, st.s - 25).rz;
-      if (distCenter < -62 || distCenter > maxDrawDist + 85) continue;
+      if (distCenter < -68 || distCenter > maxDrawDist + 115) continue;
 
       const isOrigin = st.order === 1;
       const isPhysicalEnd = st.order === stations.length;
@@ -3120,10 +3171,10 @@ export class CabViewRenderer {
       const leftSielS = st.s - 32.5;
       const rightSielS = st.s - 17.5;
       const sielVisible =
-        Math.abs(distCenter) <= 135 &&
+        Math.abs(distCenter) <= 240 &&
         (isT14Line ||
-          this.isSielBoardInViewport(cam, width, height, -5.82, leftSielS, 135) ||
-          this.isSielBoardInViewport(cam, width, height, 2.22, rightSielS, 135));
+          this.isSielBoardInViewport(cam, width, height, -5.82, leftSielS, 240) ||
+          this.isSielBoardInViewport(cam, width, height, 2.22, rightSielS, 240));
       const stSiel = sielVisible ? engine.getStationSielInfo(st.id) : undefined;
 
       // Chaque élément des quais est trié individuellement en 3D
@@ -3436,7 +3487,7 @@ export class CabViewRenderer {
           const pedS = baseS + walkSide * pedOffset;
           const pedX = walkSide * (16.7 + (hCell * 7) % 1.6);
           const pPed = cam.projectRaw(pedX, 0.8, pedS);
-          if (pPed.rz > 2 && pPed.rz < 85) {
+          if (pPed.rz > 2 && pPed.rz < 160) {
             items.push({
               dist: pPed.rz,
               draw: () =>
@@ -4422,7 +4473,7 @@ export class CabViewRenderer {
         }
         // Potelets anti-stationnement en 3D
         const bolBase = cam.project(side * 14.58, 0.14, sPos + 4);
-        if (bolBase && bolBase.rz > 2 && bolBase.rz < 48) {
+        if (bolBase && bolBase.rz > 2 && bolBase.rz < 110) {
           this.drawClippedLine(
             ctx,
             cam,
@@ -5707,12 +5758,12 @@ export class CabViewRenderer {
     const totalSpan = sEnd - sStart;
     const platMidX = (xTrackEdge + xOuterEdge) * 0.5;
     const platMidDist = Math.abs((sStart + sEnd) * 0.5 - cam.camS);
-    const sliceCount = platMidDist > 120 ? 6 : platMidDist > 55 ? 8 : 12;
-    const drawTileBorders = platMidDist < 65;
+    const sliceCount = platMidDist > 200 ? 8 : platMidDist > 90 ? 10 : 14;
+    const drawTileBorders = platMidDist < 120;
 
     const addItem = (sProp: number, xProp: number, yProp: number, draw: () => void, distBias = 0) => {
       const pr = cam.projectRaw(xProp, yProp, sProp);
-      if (pr.rz < -42 || pr.rz > maxDrawDist + 65) return;
+      if (pr.rz < -52 || pr.rz > maxDrawDist + 100) return;
       items.push({ dist: pr.rz + distBias, draw });
     };
 
@@ -6372,7 +6423,7 @@ export class CabViewRenderer {
         );
 
         const sielFaceS = cam.camS < sielS ? sielS - depthHalf - 0.006 : sielS + depthHalf + 0.006;
-        if (bCenter.rz > 140 || !sielInfo) {
+        if (bCenter.rz > 240 || !sielInfo) {
           this.drawClippedQuad(
             ctx,
             cam,
