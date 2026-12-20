@@ -1085,10 +1085,18 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       : 'border-amber-400/70 bg-amber-950/55 text-amber-100'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 font-bold text-amber-200">
+                  <div
+                    className={`flex items-center justify-between gap-2 font-bold ${
+                      lineDisruption.severity === 'CRITICAL' ? 'text-rose-200' : 'text-amber-200'
+                    }`}
+                  >
                     <span className="flex items-center gap-1">
                       <AlertTriangle className="h-3 w-3 shrink-0" />
-                      PERTURBATION LIGNE {snapshot.lineShortCode ?? 'T9'} ({snapshot.lineId === 'T14' ? 'INFOGARE' : 'SIEL'})
+                      {lineDisruption.isRecovery
+                        ? `TRAFIC RÉTABLI LIGNE ${snapshot.lineShortCode ?? 'T9'}`
+                        : lineDisruption.level === 'VERY_DISRUPTED' || lineDisruption.severity === 'CRITICAL'
+                          ? `TRAFIC TRÈS PERTURBÉ LIGNE ${snapshot.lineShortCode ?? 'T9'}`
+                          : `TRAFIC PERTURBÉ LIGNE ${snapshot.lineShortCode ?? 'T9'}`} ({snapshot.lineId === 'T14' ? 'INFOGARE' : 'SIEL'})
                     </span>
                     <span className="font-mono-tabular text-[9px]">
                       Trou max {Math.max(1, Math.round(lineDisruption.maxGapSec / 60))} min

@@ -144,3 +144,75 @@ export function getAutoCloseStage(
   }
   return { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false };
 }
+
+/**
+ * Durée d'attente fixe avant ouverture d'un signal de sortie de station (STATION_EXIT).
+ * Pas de cycle feu voiture : 1 s de losange (◇) seul puis 3 s de ◇ + ! avant passage au VERTICAL.
+ */
+export const STATION_EXIT_WAIT_SEC = 4.0;
+
+export function computeStationExitWaitTimeSec(): number {
+  return STATION_EXIT_WAIT_SEC;
+}
+
+/**
+ * Niveaux d'échelon de perturbation trafic :
+ *  - NONE           : trafic nominal
+ *  - DISRUPTED      : « Trafic perturbé » (seuil WARNING / ambre)
+ *  - VERY_DISRUPTED : « Trafic très perturbé » (seuil CRITICAL / rouge)
+ */
+export type DisruptionLevel = 'NONE' | 'DISRUPTED' | 'VERY_DISRUPTED';
+
+export interface DisruptionEvaluationInput {
+  hwSec: number;
+  maxGapSec: number;
+  delayedCount: number;
+  maxTramDelaySec: number;
+  pccMode: string;
+  hasHoldIncident: boolean;
+  hasAccidentOrCollision: boolean;
+}
+
+export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
+  level: DisruptionLevel;
+  label: string;
+  severity: 'WARNING' | 'CRITICAL';
+} {
+  const hw = Math.max(60, input.hwSec);
+  const isVeryDisrupted =
+    input.pccMode === 'TRAFFIC_INTERRUPTED' ||
+    input.hasAccidentOrCollision ||
+    input.delayedCount >= 3 ||
+    input.maxTramDelaySec >= Math.max(300, hw * 2.0) ||
+    input.maxGapSec >= Math.max(hw * 2.2, hw + 240);
+
+  if (isVeryDisrupted) {
+    return {
+      level: 'VERY_DISRUPTED',
+      label: 'Trafic très perturbé',
+      severity: 'CRITICAL',
+    };
+  }
+
+  const isDisrupted =
+    input.pccMode === 'PROVISIONAL_TERMINUS' ||
+    input.hasHoldIncident ||
+    input.delayedCount >= 1 ||
+    input.maxTramDelaySec >= Math.max(150, hw) ||
+    input.maxGapSec >= Math.max(hw * 1.6, hw + 120);
+
+  if (isDisrupted) {
+    return {
+      level: 'DISRUPTED',
+      label: 'Trafic perturbé',
+      severity: 'WARNING',
+    };
+  }
+
+  return {
+    level: 'NONE',
+    label: 'Trafic nominal',
+    severity: 'WARNING',
+  };
+}
+

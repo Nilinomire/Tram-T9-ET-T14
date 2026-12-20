@@ -860,6 +860,8 @@ export interface SimulationSnapshot {
     active: boolean;
     message: string;
     severity: 'WARNING' | 'CRITICAL';
+    level?: 'DISRUPTED' | 'VERY_DISRUPTED';
+    levelLabel?: string;
     maxGapSec: number;
     isRecovery?: boolean;
   } | null;

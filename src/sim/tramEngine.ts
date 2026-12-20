@@ -37,6 +37,9 @@ import {
 } from './t9LineData';
 import {
   computeIntersectionWaitTimeSec,
+  computeStationExitWaitTimeSec,
+  type DisruptionLevel,
+  evaluateDisruptionLevel,
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
@@ -398,9 +401,12 @@ export class TramSimulationEngine {
     active: boolean;
     message: string;
     severity: 'WARNING' | 'CRITICAL';
+    level?: 'DISRUPTED' | 'VERY_DISRUPTED';
+    levelLabel?: string;
     maxGapSec: number;
     isRecovery?: boolean;
   } | null = null;
+  private lastLineDisruptionLevel: DisruptionLevel = 'NONE';
   private lineDisruptionAnnounced = false;
   private lineDisruptionEvalAccum = 0;
   private lineDisruptionPhase: 'NONE' | 'ACTIVE' | 'RECOVERED_BANNER' = 'NONE';
@@ -778,11 +784,38 @@ export class TramSimulationEngine {
       realismLevel === 'INTENSE' ? 150 : realismLevel === 'CALM' ? 340 : 250;
     this.stationDoorFailCount = 0;
     this.doorOpenDurationAtStopSec = 0;
-    this.pendingLockOnClose = true;
+    this.pendingLockOnClose = isMorningOrlySolo;
     this.doorLeftIdleTimers = Array(this.getDoorCount()).fill(0);
     this.doorRightIdleTimers = Array(this.getDoorCount()).fill(0);
     this.doorLeftBusyTimers = Array(this.getDoorCount()).fill(0);
     this.doorRightBusyTimers = Array(this.getDoorCount()).fill(0);
+    if (!isMorningOrlySolo && this.stations[effStartStationIdx]) {
+      const startSt = this.stations[effStartStationIdx];
+      const openSide = this.getPlatformSideForActiveCab(startSt);
+      const states = openSide === 'LEFT' ? this.tram.doorLeftStates : this.tram.doorRightStates;
+      const openings = openSide === 'LEFT' ? this.tram.doorLeftOpenings : this.tram.doorRightOpenings;
+      const iso = openSide === 'LEFT' ? this.tram.isolatedLeftDoors : this.tram.isolatedRightDoors;
+      const busy = openSide === 'LEFT' ? this.doorLeftBusyTimers : this.doorRightBusyTimers;
+      for (let d = 0; d < this.getDoorCount(); d++) {
+        if (!iso[d]) {
+          states[d] = 'OPEN';
+          openings[d] = 1;
+          busy[d] = 4.5;
+        }
+      }
+      this.tram.doorState = 'OPEN';
+      this.tram.openSide = openSide;
+      this.tram.authorizedSide = openSide;
+      this.tram.doorsLocked = false;
+      this.tram.doorTimer = 0;
+      startSt.platformPassengers = Math.max(startSt.platformPassengers, 24);
+      this.tram.passengerCount = Math.min(
+        this.tram.passengerCount,
+        Math.max(0, this.tram.maxPassengers - 28)
+      );
+      this.activeStopAlightLeft = 0;
+      this.activeStopPaxFracAccum = 0.6;
+    }
     this.doorCloseSignalDelayLeft = Array(this.getDoorCount()).fill(0);
     this.doorCloseSignalDelayRight = Array(this.getDoorCount()).fill(0);
     this.doorDemandCooldownSec = 0;
@@ -884,6 +917,7 @@ export class TramSimulationEngine {
     this.lineDisruption = null;
     this.lineDisruptionAnnounced = false;
     this.lineDisruptionEvalAccum = 0;
+    this.lastLineDisruptionLevel = 'NONE';
     this.lineDisruptionPhase = 'NONE';
     this.lineDisruptionStabilizedSec = 0;
     this.lineDisruptionRecoverySec = 0;
@@ -3682,6 +3716,7 @@ export class TramSimulationEngine {
           this.serveStationArrival(platform);
         }
       }
+      this.armStationExitSignalForPlatform(platform);
       this.handleAllDoorsClosedAndLocked(platform);
       this.pushToast('Portes verrouillées — interdiction d’ouverture engagée.', 'INFO');
     }
@@ -5439,25 +5474,57 @@ export class TramSimulationEngine {
     const isCabA = this.tram.activeCab === 'A';
     const cabPos = this.getCabWorldPositions();
 
+    // Un signal de sortie de station sur voie double ne dépend que de la voie 1
+    // et ne doit jamais être refermé par une rame déjà partie ou par la voie 2.
+    if (ix.kind === 'STATION_EXIT' && !this.isSingleTrack) {
+      if (isCabA && !this.tram.onDepartureTrack && Math.abs(cabPos.cabAX) < 1.8) {
+        const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
+        const playerRearS = this.tram.s - tramLen;
+        if (this.tram.s >= ix.s && playerRearS >= exitLoopS && playerRearS <= exitLoopS + 18) {
+          return true;
+        }
+      }
+      if (this.exitSigArmedId === ix.id && isCabA && this.tram.s < ix.s) {
+        return false;
+      }
+      for (let i = 0; i < this.aheadTrams.length; i++) {
+        const a = this.aheadTrams[i];
+        const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
+        const rearS = a.s - tramLen;
+        if (a.s >= ix.s && rearS >= exitLoopS && rearS <= exitLoopS + 14) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     if (isCabA && !this.tram.onDepartureTrack && Math.abs(cabPos.cabAX) < 1.8) {
       const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
       const playerRearS = this.tram.s - tramLen;
-      if (this.tram.s >= ix.s && playerRearS >= exitLoopS && playerRearS <= exitLoopS + 45) {
+      if (this.tram.s >= ix.s && playerRearS >= exitLoopS && playerRearS <= exitLoopS + 18) {
         return true;
       }
     } else if (!isCabA && (this.isSingleTrack || this.tram.lateralX < -1.8)) {
       const exitLoopS = ix.s - ix.widthM * 0.5 - 2.0;
       const playerRearS = this.tram.s + tramLen;
-      if (this.tram.s <= ix.s && playerRearS <= exitLoopS && playerRearS >= exitLoopS - 45) {
+      if (this.tram.s <= ix.s && playerRearS <= exitLoopS && playerRearS >= exitLoopS - 18) {
         return true;
       }
+    }
+
+    // Ne pas laisser un autre tram couper un signal tout juste ouvert pour le joueur en approche
+    const playerWaitingBehind =
+      (isCabA && this.tram.s < ix.s && ix.s - this.tram.s <= Math.max(40, ix.loopRangeM + 5)) ||
+      (!isCabA && this.tram.s > ix.s && this.tram.s - ix.s <= Math.max(40, ix.loopRangeM + 5));
+    if (playerWaitingBehind && ix.tramActiveElapsed < 2.0) {
+      return false;
     }
 
     for (let i = 0; i < this.aheadTrams.length; i++) {
       const a = this.aheadTrams[i];
       const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
       const rearS = a.s - tramLen;
-      if (a.s >= ix.s && rearS >= exitLoopS && rearS <= exitLoopS + 45) {
+      if (a.s >= ix.s && rearS >= exitLoopS && rearS <= exitLoopS + 14) {
         return true;
       }
     }
@@ -5466,7 +5533,7 @@ export class TramSimulationEngine {
       const o = this.oppositeTrams[i];
       const exitLoopS = ix.s - ix.widthM * 0.5 - 2.0;
       const rearS = o.s + tramLen;
-      if (o.s <= ix.s && rearS <= exitLoopS && rearS >= exitLoopS - 45) {
+      if (o.s <= ix.s && rearS <= exitLoopS && rearS >= exitLoopS - 14) {
         return true;
       }
     }
@@ -9136,13 +9203,8 @@ export class TramSimulationEngine {
               upcomingStation.connections.length > 0
                 ? ` Correspondance : ${upcomingStation.connections.join(', ')}.`
                 : '';
-            const side = this.getPlatformSideForActiveCab(upcomingStation);
-            const sideText =
-              side === 'LEFT'
-                ? ' Attention à la descente à gauche.'
-                : ' Attention à la descente à droite.';
             this.triggerAnnouncement(
-              `Arrivée prochaine à ${upcomingStation.name}.${sideText}${corr}`,
+              `Arrivée prochaine à ${upcomingStation.name}.${corr}`,
               'APPROACH'
             );
           }
@@ -9208,13 +9270,8 @@ export class TramSimulationEngine {
               upcomingStation.connections.length > 0
                 ? ` Correspondance : ${upcomingStation.connections.join(', ')}.`
                 : '';
-            const side = this.getPlatformSideForActiveCab(upcomingStation);
-            const sideText =
-              side === 'LEFT'
-                ? ' Attention à la descente à gauche.'
-                : ' Attention à la descente à droite.';
             this.triggerAnnouncement(
-              `Arrivée prochaine à ${upcomingStation.name}.${sideText}${corr}`,
+              `Arrivée prochaine à ${upcomingStation.name}.${corr}`,
               'APPROACH'
             );
           }
@@ -10053,10 +10110,23 @@ export class TramSimulationEngine {
     ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 0.8);
     if (isCabA) {
       ix.sacDiamond = true;
-      if (!fromBot && ix.kind === 'STATION_EXIT') {
-        this.exitSigArmedId = ix.id;
-        this.exitSigTimedOutId = null;
-        this.exitSigElapsedSec = 0;
+      if (ix.kind === 'STATION_EXIT') {
+        if (!fromBot) {
+          this.exitSigArmedId = ix.id;
+          this.exitSigTimedOutId = null;
+          this.exitSigElapsedSec = 0;
+        }
+        ix.diamondDuration = computeStationExitWaitTimeSec();
+        ix.diamondElapsed = 0;
+        if (ix.phase === 'TRAM_CLOSING') {
+          ix.phase = 'TRAM_ACTIVE';
+          ix.r17 = 'VERTICAL';
+          ix.openDurationSec = rollSignalOpenDurationSec();
+          ix.tramActiveElapsed = 0;
+          ix.sacDiamond = false;
+          ix.sacExclamation = false;
+          ix.sacExclamationActive = false;
+        }
       }
     } else {
       ix.sacDiamondRev = true;
@@ -10071,7 +10141,18 @@ export class TramSimulationEngine {
       );
     } else {
       audioEngine.playSacDetectionPing();
-      this.pushToast(`Détection forcée par gong au signal ${ix.name} — ouverture demandée !`, 'INFO');
+      const aheadBlocked =
+        isCabA &&
+        ix.kind === 'STATION_EXIT' &&
+        this.aheadTrams.some((a) => a.s > ix.s + 2 && a.s <= ix.s + 95 && this.getAheadTramCenterX(a, a.s) >= -1.8);
+      if (aheadBlocked) {
+        this.pushToast(
+          `Signal ${ix.name} : canton aval occupé — ouverture différée jusqu’au dégagement.`,
+          'WARNING'
+        );
+      } else {
+        this.pushToast(`Détection forcée par gong au signal ${ix.name} — ouverture demandée !`, 'INFO');
+      }
       this.logPccDecision(
         'MANUAL',
         `Détection forcée au gong (${ix.name})`,
@@ -15454,35 +15535,49 @@ export class TramSimulationEngine {
         maxTramDelaySec = Math.max(maxTramDelaySec, d);
       }
 
-      const gapThresholdSec = Math.max(hwSec * 1.75, hwSec + 170);
-      const hardDisruptionCondition =
-        this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' ||
-        this.pccRegulation.mode === 'PROVISIONAL_TERMINUS' ||
-        maxGapSec >= gapThresholdSec ||
-        delayedCount >= 2 ||
-        maxTramDelaySec >= Math.max(210, hwSec * 1.35);
+      const hasAccidentOrCollision =
+        Boolean(this.activeIncident?.startsWith('ACCIDENT')) ||
+        Boolean(this.activeIncident?.startsWith('COLLISION')) ||
+        Boolean(this.activeIncident?.startsWith('TRAFIC INTERROMPU'));
+      const hasHoldIncident =
+        Boolean(this.pccRegulation.holdUntilNotice) ||
+        this.radioIncidentHoldTimer > 0;
+
+      const evalRes = evaluateDisruptionLevel({
+        hwSec,
+        maxGapSec,
+        delayedCount,
+        maxTramDelaySec,
+        pccMode: this.pccRegulation.mode,
+        hasHoldIncident,
+        hasAccidentOrCollision,
+      });
 
       const trafficHealthy =
-        this.pccRegulation.mode !== 'TRAFFIC_INTERRUPTED' &&
-        this.pccRegulation.mode !== 'PROVISIONAL_TERMINUS' &&
+        evalRes.level === 'NONE' &&
         maxGapSec < hwSec * 1.35 &&
         delayedCount === 0 &&
         maxTramDelaySec < 115 &&
-        !this.activeRadioIncident &&
-        this.radioIncidentHoldTimer <= 0 &&
-        !this.pccRegulation.holdUntilNotice;
+        !this.activeRadioIncident;
 
       if (
-        hardDisruptionCondition ||
+        evalRes.level !== 'NONE' ||
         (this.pccRegulation.mode === 'DISRUPTED_ANNOUNCED' && !trafficHealthy)
       ) {
+        const effectiveLevel: DisruptionLevel =
+          evalRes.level === 'NONE' ? 'DISRUPTED' : evalRes.level;
+        const isVeryDisrupted = effectiveLevel === 'VERY_DISRUPTED';
+        const levelLabel = isVeryDisrupted ? 'Trafic très perturbé' : 'Trafic perturbé';
+        const escalated =
+          this.lineDisruptionPhase === 'ACTIVE' &&
+          this.lastLineDisruptionLevel === 'DISRUPTED' &&
+          effectiveLevel === 'VERY_DISRUPTED';
+
         this.lineDisruptionPhase = 'ACTIVE';
         this.lineDisruptionStabilizedSec = 0;
         this.lineDisruptionRecoverySec = 0;
-        const isCritical =
-          this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' ||
-          maxGapSec >= gapThresholdSec * 1.25 ||
-          maxTramDelaySec >= 300;
+        this.lastLineDisruptionLevel = effectiveLevel;
+
         let etaSuffix = '';
         if (
           this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' &&
@@ -15499,31 +15594,37 @@ export class TramSimulationEngine {
         } else if (this.radioIncidentHoldTimer > 0) {
           etaSuffix = ` Reprise estimée vers ${this.formatClockHhMm(now + this.radioIncidentHoldTimer)}.`;
         }
+
         const disruptionMsg =
           this.pccRegulation.mode === 'TRAFFIC_INTERRUPTED'
-            ? `Trafic interrompu sur la ligne ${this.lineId} (${this.pccRegulation.reason ?? 'incident'}).${etaSuffix}`
-            : `Trafic perturbé sur l’ensemble de la ligne ${this.lineId} : d’importants retards entraînent des temps d’attente irréguliers.${etaSuffix}`;
+            ? `Trafic très perturbé (interruption) sur la ligne ${this.lineId} (${this.pccRegulation.reason ?? 'incident'}).${etaSuffix}`
+            : isVeryDisrupted
+              ? `Trafic très perturbé sur l’ensemble de la ligne ${this.lineId} : d’importants écarts et retards affectent durablement la fréquence.${etaSuffix}`
+              : `Trafic perturbé sur l’ensemble de la ligne ${this.lineId} : des retards entraînent des temps d’attente irréguliers.${etaSuffix}`;
+
         this.lineDisruption = {
           active: true,
           message: disruptionMsg,
-          severity: isCritical ? 'CRITICAL' : 'WARNING',
+          severity: isVeryDisrupted ? 'CRITICAL' : 'WARNING',
+          level: effectiveLevel,
+          levelLabel,
           maxGapSec: Math.round(maxGapSec),
           isRecovery: false,
         };
-        if (!this.lineDisruptionAnnounced) {
+        if (!this.lineDisruptionAnnounced || escalated) {
           this.lineDisruptionAnnounced = true;
           const bannerMsg =
-            `Info Trafic ${this.lineId} : Trafic perturbé sur l’ensemble de la ligne — affichage ${this.isSingleTrack ? 'Infogare' : 'SIEL'} activé en stations.`;
+            `Info Trafic ${this.lineId} : ${levelLabel} sur l’ensemble de la ligne — affichage ${this.isSingleTrack ? 'Infogare' : 'SIEL'} activé en stations.`;
           this.pccMessage = {
             id: this.bannerSeq++,
             text: bannerMsg,
             expiresAt: now + 8.0,
           };
-          this.pushToast(bannerMsg, 'WARNING');
+          this.pushToast(bannerMsg, isVeryDisrupted ? 'CRITICAL' : 'WARNING');
           this.logPccDecision(
             'RECOVERY',
-            'Alerte trafic perturbé',
-            `Écart max ~${Math.max(1, Math.round(maxGapSec / 60))} min détecté sur la ligne.`
+            escalated ? 'Escalade : trafic très perturbé' : `Alerte ${levelLabel.toLowerCase()}`,
+            `Écart max ~${Math.max(1, Math.round(maxGapSec / 60))} min · ${delayedCount} rame(s) en retard.`
           );
         }
       } else if (this.lineDisruptionPhase === 'ACTIVE' && trafficHealthy) {
@@ -15535,6 +15636,7 @@ export class TramSimulationEngine {
             this.pccRegulation.disruptionAnnouncedCount = 0;
             this.pccSecondAnnounceDone = false;
           }
+          this.lastLineDisruptionLevel = 'NONE';
           this.lineDisruptionPhase = 'RECOVERED_BANNER';
           this.lineDisruptionRecoverySec = 120;
           const recoveryMsg = `Fin de perturbation sur la ligne ${this.lineId} : trafic rétabli à la normale.`;
@@ -15572,6 +15674,7 @@ export class TramSimulationEngine {
         this.lineDisruptionRecoverySec -= stepSec;
         if (this.lineDisruptionRecoverySec <= 0) {
           this.lineDisruptionPhase = 'NONE';
+          this.lastLineDisruptionLevel = 'NONE';
           this.lineDisruption = null;
           this.lineDisruptionAnnounced = false;
           this.lineDisruptionStabilizedSec = 0;
@@ -19516,14 +19619,14 @@ export class TramSimulationEngine {
             st !== undefined &&
             !this.tram.onDepartureTrack &&
             Math.abs(cabPos.cabAX) < 1.8 &&
-            this.tram.s >= st.s - 12 &&
+            this.tram.s >= st.s - 28 &&
             this.tram.s <= ix.s + 2;
           let aheadAtExit: AheadTram | undefined;
           if (st) {
             for (const a of this.aheadTrams) {
               if (
                 Math.abs(this.getAheadTramCenterX(a, a.s)) < 1.8 &&
-                a.s >= st.s - 12 &&
+                a.s >= st.s - 24 &&
                 a.s <= ix.s + 2
               ) {
                 if (!aheadAtExit || a.s > aheadAtExit.s) {
@@ -19558,9 +19661,16 @@ export class TramSimulationEngine {
             this.exitSigElapsedSec = 0;
           }
 
-          // Si armé par le bouton fermer les portes (hors fermeture auto sans verrouillage), compte le délai d'attente avant fermeture auto
+          // Le délai d'ouverture auto est désormais géré par getAutoCloseStage (10 à 12 s) une fois le feu ouvert.
+          // Tant que le signal est armé et en attente d'ouverture ou ouvert, on ne le désarme pas prématurément.
           if (playerAtExit && this.exitSigArmedId === ix.id) {
-            if (!playerInBox && this.tram.speedKmh < 1.5) {
+            if (
+              !playerInBox &&
+              this.tram.speedKmh < 1.5 &&
+              ix.phase === 'ROAD_GREEN' &&
+              !ix.sacDiamond &&
+              !ix.sacExclamationActive
+            ) {
               this.exitSigElapsedSec += dt;
               if (this.exitSigElapsedSec >= 22) {
                 this.exitSigArmedId = null;
@@ -19568,6 +19678,8 @@ export class TramSimulationEngine {
                 this.exitSigTimedOutId = ix.id;
                 this.exitSigTimeoutS = this.tram.s;
               }
+            } else {
+              this.exitSigElapsedSec = 0;
             }
           }
 
@@ -19727,7 +19839,14 @@ export class TramSimulationEngine {
 
         const anyCloseMovingApproach =
           (track1Demand &&
-            ((isCabA && !bypassTrack1ForDivertedPlayer && !playerUnattendedParked && dist >= signalDist - 1 && dist <= 52 && (this.tram.speedMs > 1.0 || dist <= 22)) ||
+            ((isCabA &&
+              !bypassTrack1ForDivertedPlayer &&
+              !playerUnattendedParked &&
+              dist >= signalDist - 1 &&
+              dist <= 52 &&
+              (ix.kind === 'STATION_EXIT'
+                ? this.tram.speedMs > 1.0
+                : this.tram.speedMs > 1.0 || dist <= 22)) ||
               aheadCloseMoving)) ||
           (track2Demand && oppCloseMoving);
 
@@ -19815,23 +19934,30 @@ export class TramSimulationEngine {
 
               if (ix.loopTriggered && (track1Demand || track2Demand)) {
                 if (ix.diamondDuration == null || ix.diamondDuration <= 0) {
-                  ix.diamondDuration = computeIntersectionWaitTimeSec(
-                    ix.carGreenElapsed ?? 0,
-                    this.getMaxTramAdvanceSec(ix)
-                  );
+                  ix.diamondDuration =
+                    ix.kind === 'STATION_EXIT'
+                      ? computeStationExitWaitTimeSec()
+                      : computeIntersectionWaitTimeSec(
+                          ix.carGreenElapsed ?? 0,
+                          this.getMaxTramAdvanceSec(ix)
+                        );
                   ix.diamondElapsed = 0;
                 }
 
                 ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
                 const remainingWait = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
 
-                // Phase des feux voiture pilotée exactement par remainingWait
-                const nextCarPhase = getCarPhaseFromRemainingWait(remainingWait);
-                if (ix.phase !== nextCarPhase) {
-                  ix.phase = nextCarPhase;
-                  if (nextCarPhase === 'ALL_RED_CLEARANCE') {
-                    ix.sacBlinkPhase = 0;
+                // Phase des feux voiture pilotée exactement par remainingWait (hors signal de sortie de station)
+                if (ix.kind === 'INTERSECTION') {
+                  const nextCarPhase = getCarPhaseFromRemainingWait(remainingWait);
+                  if (ix.phase !== nextCarPhase) {
+                    ix.phase = nextCarPhase;
+                    if (nextCarPhase === 'ALL_RED_CLEARANCE') {
+                      ix.sacBlinkPhase = 0;
+                    }
                   }
+                } else {
+                  ix.phase = remainingWait <= 2.0 ? 'ALL_RED_CLEARANCE' : 'ROAD_GREEN';
                 }
                 ix.phaseTimer = Math.max(0.1, remainingWait);
 
@@ -21668,7 +21794,13 @@ export class TramSimulationEngine {
 
   public getStationSielInfo(stationId: string): StationSielInfo {
     const sielBucket = Math.floor(this.telemetry.simTimeSec / 2);
-    const disruptTag = this.lineDisruption?.active ? (this.lineDisruption.isRecovery ? 2 : 1) : 0;
+    const disruptTag = this.lineDisruption?.active
+      ? this.lineDisruption.isRecovery
+        ? 2
+        : this.lineDisruption.level === 'VERY_DISRUPTED'
+          ? 3
+          : 1
+      : 0;
     const st = this.stationById.get(stationId) ?? this.stations[0];
     const provTermS = this.pccRegulation.provisionalTerminusS;
     const isBeyondProvisional = provTermS !== null && st.s > provTermS + 10;

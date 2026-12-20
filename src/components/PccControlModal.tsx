@@ -786,21 +786,25 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               className={`flex items-center gap-1.5 rounded border px-2.5 py-1 font-semibold whitespace-nowrap ${
                 pccRegulation.mode === 'TRAFFIC_INTERRUPTED'
                   ? 'border-red-500/60 bg-red-950/75 text-red-200'
-                  : pccRegulation.mode === 'PROVISIONAL_TERMINUS' || lineDisruption?.active
-                    ? 'border-amber-500/60 bg-amber-950/70 text-amber-200'
-                    : delayedCount > 0
-                      ? 'border-amber-500/40 bg-amber-950/45 text-amber-200'
-                      : 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+                  : lineDisruption?.active && !lineDisruption.isRecovery && (lineDisruption.level === 'VERY_DISRUPTED' || lineDisruption.severity === 'CRITICAL')
+                    ? 'border-rose-500/65 bg-rose-950/75 text-rose-200'
+                    : pccRegulation.mode === 'PROVISIONAL_TERMINUS' || (lineDisruption?.active && !lineDisruption.isRecovery)
+                      ? 'border-amber-500/60 bg-amber-950/70 text-amber-200'
+                      : delayedCount > 0
+                        ? 'border-amber-500/40 bg-amber-950/45 text-amber-200'
+                        : 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
               }`}
             >
               {pccRegulation.mode === 'TRAFFIC_INTERRUPTED'
-                ? 'Trafic interrompu'
+                ? 'Trafic très perturbé (interrompu)'
                 : pccRegulation.mode === 'PROVISIONAL_TERMINUS'
                   ? `TP ${pccRegulation.provisionalTerminusName}`
                   : lineDisruption?.active
                     ? lineDisruption.isRecovery
                       ? 'Trafic rétabli'
-                      : 'Trafic perturbé'
+                      : lineDisruption.level === 'VERY_DISRUPTED' || lineDisruption.severity === 'CRITICAL'
+                        ? 'Trafic très perturbé'
+                        : 'Trafic perturbé'
                     : delayedCount > 0
                       ? `${delayedCount} rame(s) >1 min retard`
                       : 'Trafic nominal'}

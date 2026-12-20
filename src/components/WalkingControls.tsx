@@ -390,6 +390,10 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
                           <span className="min-w-0 flex-1 truncate text-[10px] text-emerald-400">
                             ✓ Fin de perturbation : trafic rétabli
                           </span>
+                        ) : nearbyStationSiel.lineDisruptionMessage.includes('très perturbé') ? (
+                          <span className={`${isT14 ? 'text-rose-700' : 'text-rose-400'} min-w-0 flex-1 truncate text-[10px]`}>
+                            ⚠ Trafic très perturbé sur la ligne {lineId}
+                          </span>
                         ) : (
                           <span className={`${isT14 ? 'text-amber-700' : 'siel-led-amber'} min-w-0 flex-1 truncate text-[10px]`}>
                             ⚠ Trafic perturbé sur la ligne {lineId}

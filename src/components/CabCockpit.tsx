@@ -929,7 +929,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   {lineDisruption.isRecovery ? (
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
                   ) : (
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <AlertTriangle
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        lineDisruption.severity === 'CRITICAL' ? 'text-rose-300' : 'text-amber-300'
+                      }`}
+                    />
                   )}
                   <span className="truncate">{lineDisruption.message}</span>
                 </div>

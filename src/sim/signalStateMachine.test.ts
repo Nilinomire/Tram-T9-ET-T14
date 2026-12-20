@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   rollSignalDetectionRangeM,
   computeIntersectionWaitTimeSec,
+  computeStationExitWaitTimeSec,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
   rollR25Sequence,
   rollSignalOpenDurationSec,
   getAutoCloseStage,
+  evaluateDisruptionLevel,
 } from './signalStateMachine';
 
 test('distance de détection aléatoire entre 70 et 100 m inclus', () => {
@@ -85,3 +87,34 @@ test('fermeture auto entre 10 et 12 s incluant 3 s de ! et 3 s de disque', () =>
   assert.deepEqual(getAutoCloseStage(9.0, 12), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
   assert.deepEqual(getAutoCloseStage(12.0, 12), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
 });
+
+test('temporisation dédiée signal de sortie de station', () => {
+  const wait = computeStationExitWaitTimeSec();
+  assert.equal(wait, 4);
+  assert.equal(isPreOpenExclamationActive(wait), false);
+  assert.equal(isPreOpenExclamationActive(3), true);
+});
+
+test('échelons de perturbation : nominal, Trafic perturbé, Trafic très perturbé', () => {
+  const base = {
+    hwSec: 240,
+    maxGapSec: 250,
+    delayedCount: 0,
+    maxTramDelaySec: 30,
+    pccMode: 'NORMAL',
+    hasHoldIncident: false,
+    hasAccidentOrCollision: false,
+  };
+  assert.equal(evaluateDisruptionLevel(base).level, 'NONE');
+  assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 1 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 390 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, pccMode: 'PROVISIONAL_TERMINUS' }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, hasHoldIncident: true }).level, 'DISRUPTED');
+
+  assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 3 }).level, 'VERY_DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 540 }).level, 'VERY_DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 500 }).level, 'VERY_DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, pccMode: 'TRAFFIC_INTERRUPTED' }).level, 'VERY_DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, hasAccidentOrCollision: true }).level, 'VERY_DISRUPTED');
+});
+
