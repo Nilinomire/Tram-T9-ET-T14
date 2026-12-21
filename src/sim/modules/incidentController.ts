@@ -1,5 +1,11 @@
 import type { TramSimulationEngine } from '../tramEngine';
 import {
+  classifyCollisionSeverity,
+  getCollisionProfile,
+  type CollisionImpactAngle,
+  type CollisionTargetKind,
+} from '../collisionProcedure';
+import {
   audioEngine,
   AudioListenerSpec,
   AudioSourceSpec,
@@ -888,6 +894,20 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
       return 'BOTH';
     };
 
+    const findNextDisembarkStation = () => {
+      const forward = engine.tram.activeCab === 'A';
+      let best: RouteStation | null = null;
+      let bestDist = Infinity;
+      for (const st of engine.stations) {
+        const d = forward ? st.s - engine.tram.s : engine.tram.s - st.s;
+        if (d >= -15 && d < bestDist) {
+          bestDist = d;
+          best = st;
+        }
+      }
+      return best;
+    };
+
     const triggerCollision = (
       contactS: number,
       latX: number,
@@ -901,15 +921,37 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
       oppA?: OppositeTram,
       oppAEnd?: 'POS_S' | 'NEG_S',
       oppB?: OppositeTram,
-      oppBEnd?: 'POS_S' | 'NEG_S'
+      oppBEnd?: 'POS_S' | 'NEG_S',
+      impactKmhOverride?: number
     ) => {
       engine.collisionCooldownSec = 10;
-      const durSec = 960 + Math.random() * 420; // 16 à 23 min en temps simulation
+      const impactKmh = Math.max(
+        0,
+        Math.round(impactKmhOverride ?? Math.abs(engine.tram.speedKmh))
+      );
+      const severity = classifyCollisionSeverity({
+        impactKmh,
+        targetKind: 'TRAM',
+        impactAngle: 'FRONT',
+      });
+      const profile = getCollisionProfile(severity);
+      const durSec =
+        severity === 'SEVERE'
+          ? 960 + Math.random() * 420
+          : severity === 'MODERATE'
+            ? 360 + Math.random() * 180
+            : 180 + Math.random() * 120;
       const isNearTerminus = contactS <= 95 || contactS >= engine.routeLengthM - 95;
-      const isPartial = !isNearTerminus && !involvingPlayer && Math.random() < 0.65;
+      const isPartial =
+        !isNearTerminus &&
+        (severity !== 'SEVERE' || (!involvingPlayer && Math.random() < 0.65) || profile.triggersPartialTrafficInterruption);
 
       if (involvingPlayer) {
-        engine.tram.damaged = true;
+        engine.tram.damaged = severity !== 'LIGHT';
+        engine.tram.damageSeverity = severity;
+        engine.tram.damageDetails = { ...profile.damageDetails };
+        engine.tram.hazardsOn = true;
+        engine.tram.highVisVest = true;
         engine.tram.damagedWorldEnd = mergeDamagedEnd(
           engine.tram.damagedWorldEnd,
           playerEnd ?? (playerMovingPosS ? 'POS_S' : 'NEG_S')
@@ -919,8 +961,15 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
         engine.tram.accelMs2 = 0;
         engine.tram.throttleCommand = 0;
         engine.tram.notch = 0;
-        engine.telemetry.comfortScore = Math.max(15, engine.telemetry.comfortScore - 25);
-        engine.triggerEmergencyBrake(`COLLISION : ${summary} — Secours mobilisés`);
+        engine.telemetry.comfortScore = Math.max(
+          10,
+          engine.telemetry.comfortScore - (severity === 'SEVERE' ? 35 : severity === 'MODERATE' ? 20 : 8)
+        );
+        if (severity === 'SEVERE' || severity === 'MODERATE') {
+          engine.triggerEmergencyBrake(`${profile.label} (${impactKmh} km/h) : ${summary}`);
+        } else {
+          engine.pushToast(`${profile.label} (${impactKmh} km/h) : arrêt immédiat et feux de détresse activés.`, 'WARNING');
+        }
       }
 
       const markAiDamaged = (
@@ -934,7 +983,7 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
         }
         ai.speedMs = 0;
         ai.braking = true;
-        ai.delayedReason = 'Collision — Secours sur place';
+        ai.delayedReason = `${profile.label} — Secours / constat`;
         ai.delayTimer = durSec;
       };
       markAiDamaged(aheadA, aheadAEnd);
@@ -943,83 +992,93 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
       markAiDamaged(oppB, oppBEnd);
 
       if (engine.sandbox.timeScale <= 8) {
-        audioEngine.playCrashBoom(involvingPlayer ? 1.3 : 0.9);
+        audioEngine.playCrashBoom(
+          involvingPlayer ? (severity === 'SEVERE' ? 1.4 : severity === 'MODERATE' ? 1.0 : 0.6) : 0.85
+        );
       }
 
-      if (isPartial) {
-        engine.interruptionZoneMinS = Math.max(-140, contactS - 650);
-        engine.interruptionZoneMaxS = Math.min(engine.routeLengthM + 140, contactS + 650);
-      } else {
-        engine.interruptionZoneMinS = null;
-        engine.interruptionZoneMaxS = null;
+      if (severity === 'SEVERE') {
+        if (isPartial) {
+          engine.interruptionZoneMinS = Math.max(-140, contactS - 650);
+          engine.interruptionZoneMaxS = Math.min(engine.routeLengthM + 140, contactS + 650);
+        } else {
+          engine.interruptionZoneMinS = null;
+          engine.interruptionZoneMaxS = null;
+        }
+
+        engine.interruptionResumeSimSec = engine.telemetry.simTimeSec + durSec;
+        engine.pccRegulation = {
+          ...engine.pccRegulation,
+          mode: 'TRAFFIC_INTERRUPTED',
+          reason: isPartial
+            ? `${profile.label} · Interruption partielle (secteur 750V)`
+            : `${profile.label} · Interruption totale`,
+          interruptionRemainingSec: durSec,
+          interruptionHoldSignalId: null,
+          interruptionElements: [
+            {
+              id: `crash-bar-${engine.bannerSeq++}`,
+              s: contactS,
+              kind: 'ROAD_ACCIDENT',
+              label: `${profile.label} trams · Secours SAMU/Pompiers`,
+            },
+          ],
+          disruptionAnnouncedCount: engine.pccRegulation.disruptionAnnouncedCount + 1,
+        };
       }
 
-      engine.interruptionResumeSimSec = engine.telemetry.simTimeSec + durSec;
-      const resumeClock = engine.formatClockHhMm(engine.interruptionResumeSimSec);
-      engine.pccRegulation = {
-        ...engine.pccRegulation,
-        mode: 'TRAFFIC_INTERRUPTED',
-        reason: isPartial
-          ? `Collision entre rames (interruption partielle)`
-          : `Collision entre rames (interruption totale)`,
-        interruptionRemainingSec: durSec,
-        interruptionHoldSignalId: null,
-        interruptionElements: [
-          {
-            id: `crash-bar-${engine.bannerSeq++}`,
-            s: contactS,
-            kind: 'ROAD_ACCIDENT',
-            label: 'Collision trams · Secours SAMU/Pompiers',
-          },
-        ],
-        disruptionAnnouncedCount: engine.pccRegulation.disruptionAnnouncedCount + 1,
-      };
-
-      engine.visibleIncidents.push(
-        {
+      if (severity !== 'LIGHT') {
+        engine.visibleIncidents.push({
           id: `crash-debris-${engine.bannerSeq++}`,
           incidentKind: 'ENCOMBREMENT_VOIE',
           kind: 'CRASH_DEBRIS',
           s: contactS,
           lateralX: latX,
-          label: 'Débris collision Citadis 405',
+          label: severity === 'SEVERE' ? 'Débris collision forte' : 'Constat collision moyenne',
           phase: 'PROBLEM',
           remainingSec: durSec,
           totalSec: durSec,
-        },
-        {
-          id: `crash-samu-${engine.bannerSeq++}`,
-          incidentKind: 'MALAISE_VOYAGEUR',
-          kind: 'SAMU_AMBULANCE',
-          s: contactS - 6,
-          lateralX: latX + 3.2,
-          label: 'SAMU & Pompiers · Collision',
-          phase: 'RESPONDER_ARRIVING',
-          remainingSec: Math.min(240, durSec),
-          totalSec: Math.min(240, durSec),
-        },
-        {
-          id: `crash-pol-${engine.bannerSeq++}`,
-          incidentKind: 'ENCOMBREMENT_VOIE',
-          kind: 'POLICE_INTERVENTION',
-          s: contactS + 6,
-          lateralX: latX - 3.2,
-          label: 'Périmètre Police · Constatation',
-          phase: 'RESPONDER_ARRIVING',
-          remainingSec: Math.min(240, durSec),
-          totalSec: Math.min(240, durSec),
-        }
-      );
+        });
+      }
+      if (severity === 'SEVERE') {
+        engine.visibleIncidents.push(
+          {
+            id: `crash-samu-${engine.bannerSeq++}`,
+            incidentKind: 'MALAISE_VOYAGEUR',
+            kind: 'SAMU_AMBULANCE',
+            s: contactS - 6,
+            lateralX: latX + 3.2,
+            label: 'SAMU & Pompiers · Collision forte',
+            phase: 'RESPONDER_ARRIVING',
+            remainingSec: Math.min(240, durSec),
+            totalSec: Math.min(240, durSec),
+          },
+          {
+            id: `crash-pol-${engine.bannerSeq++}`,
+            incidentKind: 'ENCOMBREMENT_VOIE',
+            kind: 'POLICE_INTERVENTION',
+            s: contactS + 6,
+            lateralX: latX - 3.2,
+            label: 'Périmètre Police · Constatation',
+            phase: 'RESPONDER_ARRIVING',
+            remainingSec: Math.min(240, durSec),
+            totalSec: Math.min(240, durSec),
+          }
+        );
+      }
 
       const involvedAiIds: string[] = [];
       if (aheadA) involvedAiIds.push(aheadA.id);
       if (aheadB) involvedAiIds.push(aheadB.id);
       if (oppA) involvedAiIds.push(oppA.id);
       if (oppB) involvedAiIds.push(oppB.id);
+      const nextDisembark = involvingPlayer ? findNextDisembarkStation() : null;
+      const resumeClock = engine.formatClockHhMm(engine.telemetry.simTimeSec + durSec);
+
       engine.accidentRecovery = {
         active: true,
         kind: 'TRAM_COLLISION',
-        summary,
+        summary: `${summary} (${impactKmh} km/h)`,
         contactS,
         contactX: latX,
         isPartial,
@@ -1031,21 +1090,46 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
         progressTimerSec: 0,
         progressTotalSec: 0,
         allowLowSpeedHlp: false,
-        hlpMaxKmh: 20,
+        hlpMaxKmh: profile.maxSpeedAfterClearanceKmh,
+        severity,
+        impactKmh,
+        damageDetails: { ...profile.damageDetails },
+        pccCalled: !involvingPlayer,
+        announcementMade: !involvingPlayer,
+        power750vCut: false,
+        adjacentTrackNeutralized: false,
+        inspectionDone: !involvingPlayer,
+        constatTimerSec: profile.constatTotalSec,
+        constatTotalSec: profile.constatTotalSec,
+        pccClearedToMove: false,
+        nextStationDisembarkId: nextDisembark?.id ?? null,
+        nextStationDisembarkName: nextDisembark?.name ?? null,
+        passengersDisembarkedAtNextStation: false,
+        targetDestinationLabel:
+          severity === 'SEVERE'
+            ? 'Relève conducteur · Fin de service'
+            : severity === 'MODERATE'
+              ? 'Prochain tiroir / garage (max 20 km/h)'
+              : 'Dépôt SMR (vitesse normale)',
       };
 
-      const crashMsg = `BOOM · Collision (${summary}) ! Les 2 rames sont endommagées — ${isPartial ? 'trafic interrompu partiellement' : 'trafic interrompu'} jusqu’à ${resumeClock}. Suivez la procédure de retrait sur le SAEIV.`;
+      const crashMsg =
+        severity === 'SEVERE'
+          ? `${profile.label} (${impactKmh} km/h) · ${summary} ! Immobilisation totale — appelez le PCC, coupez le 750V et sortez en gilet [L].`
+          : `${profile.label} (${impactKmh} km/h) · ${summary} ! Appelez le PCC, faites l’annonce micro et descendez constater [L] (reprise estimée ${resumeClock}).`;
       engine.pccMessage = {
         id: engine.bannerSeq++,
         text: crashMsg,
         expiresAt: engine.telemetry.simTimeSec + 12,
       };
-      engine.pushToast(crashMsg, 'CRITICAL');
-      engine.logPccDecision('RECOVERY', 'Collision détectée', crashMsg);
-      engine.triggerAnnouncement(
-        `Attention voyageurs : suite à un choc entre deux rames, le trafic est ${isPartial ? 'partiellement' : 'totalement'} interrompu jusqu’aux environs de ${resumeClock} le temps de l’intervention des secours.`,
-        'ALERT'
-      );
+      engine.pushToast(crashMsg, severity === 'LIGHT' ? 'WARNING' : 'CRITICAL');
+      engine.logPccDecision('RECOVERY', `${profile.label} détectée`, crashMsg);
+      if (severity === 'SEVERE') {
+        engine.triggerAnnouncement(
+          `Attention voyageurs : suite à un choc important, notre rame est immobilisée. Les portes restent verrouillées jusqu’à la coupure de sécurité électrique. Restez calmes.`,
+          'ALERT'
+        );
+      }
     };
 
     let collisionTriggered = false;
@@ -1104,7 +1188,14 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
           true,
           pEnd,
           a,
-          aEnd
+          aEnd,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          combinedSpeed * 3.6
         );
       }
     }
@@ -1166,7 +1257,10 @@ export function checkTramCollisionsImpl(engine: TramSimulationEngine) {
           undefined,
           undefined,
           o,
-          oEnd
+          oEnd,
+          undefined,
+          undefined,
+          combinedSpeed * 3.6
         );
       }
     }
@@ -1484,10 +1578,32 @@ export function checkRoadVehicleCollisionsImpl(engine: TramSimulationEngine, pla
 
 export function triggerVehicleAccidentImpl(engine: TramSimulationEngine, contactS: number, contactX: number, summary: string, playerEnd: 'POS_S' | 'NEG_S', ix: IntersectionState | null, vehicle: RoadVehicle | null) {
     engine.collisionCooldownSec = 10;
-    const impactKmh = Math.round(Math.abs(engine.tram.speedKmh));
+    const vehKmh = vehicle ? Math.abs(vehicle.speedMs) * 3.6 : 0;
+    const tramKmh = Math.abs(engine.tram.speedKmh);
+    const impactKmh = Math.round(Math.max(tramKmh, vehKmh + (summary.toLowerCase().includes('latéral') ? 0 : tramKmh * 0.6)));
+    const targetKind: CollisionTargetKind =
+      vehicle?.type === 'BUS' || vehicle?.type === 'VAN'
+        ? 'HEAVY_VEHICLE'
+        : ix === null
+          ? 'TRAM'
+          : 'CAR';
+    const impactAngle: CollisionImpactAngle = summary.toLowerCase().includes('latéral')
+      ? 'SIDE'
+      : 'FRONT';
+    const severity = classifyCollisionSeverity({
+      impactKmh,
+      targetKind,
+      impactAngle,
+    });
+    const profile = getCollisionProfile(severity);
     const isNearTerminus = contactS <= 95 || contactS >= engine.routeLengthM - 95;
-    const isPartial = !isNearTerminus && impactKmh < 38;
-    const durSec = 900 + Math.random() * 360;
+    const isPartial = !isNearTerminus && severity === 'SEVERE';
+    const durSec =
+      severity === 'SEVERE'
+        ? 900 + Math.random() * 360
+        : severity === 'MODERATE'
+          ? 360 + Math.random() * 180
+          : 150 + Math.random() * 90;
 
     if (vehicle) {
       vehicle.speedMs = 0;
@@ -1497,94 +1613,131 @@ export function triggerVehicleAccidentImpl(engine: TramSimulationEngine, contact
       vehicle.honkedAt = false;
     }
 
-    engine.tram.damaged = true;
-    engine.tram.damagedWorldEnd = engine.tram.damagedWorldEnd === 'BOTH' || (engine.tram.damagedWorldEnd && engine.tram.damagedWorldEnd !== playerEnd)
-      ? 'BOTH'
-      : playerEnd;
+    engine.tram.damaged = severity !== 'LIGHT';
+    engine.tram.damageSeverity = severity;
+    engine.tram.damageDetails = { ...profile.damageDetails };
+    engine.tram.hazardsOn = true;
+    engine.tram.highVisVest = true;
+    engine.tram.damagedWorldEnd =
+      engine.tram.damagedWorldEnd === 'BOTH' ||
+      (engine.tram.damagedWorldEnd && engine.tram.damagedWorldEnd !== playerEnd)
+        ? 'BOTH'
+        : playerEnd;
     engine.tram.speedMs = 0;
     engine.tram.speedKmh = 0;
     engine.tram.accelMs2 = 0;
     engine.tram.throttleCommand = 0;
     engine.tram.notch = 0;
-    engine.telemetry.comfortScore = Math.max(15, engine.telemetry.comfortScore - 22);
-    engine.triggerEmergencyBrake(`ACCIDENT : ${summary} — Secours mobilisés`);
+    engine.telemetry.comfortScore = Math.max(
+      10,
+      engine.telemetry.comfortScore - (severity === 'SEVERE' ? 32 : severity === 'MODERATE' ? 18 : 6)
+    );
+    if (severity === 'SEVERE' || severity === 'MODERATE') {
+      engine.triggerEmergencyBrake(`${profile.label} (${impactKmh} km/h) : ${summary}`);
+    } else {
+      engine.pushToast(`${profile.label} (${impactKmh} km/h) : arrêt immédiat et warnings activés.`, 'WARNING');
+    }
 
     if (engine.sandbox.timeScale <= 8) {
-      audioEngine.playCrashBoom(1.2);
+      audioEngine.playCrashBoom(severity === 'SEVERE' ? 1.3 : severity === 'MODERATE' ? 0.95 : 0.55);
     }
 
-    if (isPartial) {
-      engine.triggerLocalParcelleInterruption(
-        `Accident routier · ${ix?.name ?? 'Ligne'}`,
-        contactS,
-        durSec,
-        `Accident & débris (${ix?.name ?? 'croisement'})`,
-        summary
+    if (severity === 'SEVERE') {
+      if (isPartial) {
+        engine.triggerLocalParcelleInterruption(
+          `Collision forte · ${ix?.name ?? 'Ligne'}`,
+          contactS,
+          durSec,
+          `Accident & débris (${ix?.name ?? 'croisement'})`,
+          summary
+        );
+      } else {
+        engine.interruptionZoneMinS = null;
+        engine.interruptionZoneMaxS = null;
+        engine.interruptionUpstreamTpId = null;
+        engine.interruptionDownstreamTpId = null;
+        engine.interruptionResumeSimSec = engine.telemetry.simTimeSec + durSec;
+        engine.pccRegulation = {
+          ...engine.pccRegulation,
+          mode: 'TRAFFIC_INTERRUPTED',
+          reason: `${profile.label} · Interruption totale`,
+          interruptionRemainingSec: durSec,
+          interruptionHoldSignalId: null,
+          interruptionElements: [
+            {
+              id: `acc-bar-${engine.bannerSeq++}`,
+              s: contactS,
+              kind: 'ROAD_ACCIDENT',
+              label: `${summary} · Secours en cours`,
+            },
+          ],
+          disruptionAnnouncedCount: engine.pccRegulation.disruptionAnnouncedCount + 1,
+        };
+      }
+      engine.visibleIncidents.push(
+        {
+          id: `crash-debris-${engine.bannerSeq++}`,
+          incidentKind: 'ENCOMBREMENT_VOIE',
+          kind: 'CRASH_DEBRIS',
+          s: contactS,
+          lateralX: contactX * 0.5,
+          label: `Débris · ${summary}`,
+          phase: 'PROBLEM',
+          remainingSec: durSec,
+          totalSec: durSec,
+        },
+        {
+          id: `crash-samu-${engine.bannerSeq++}`,
+          incidentKind: 'MALAISE_VOYAGEUR',
+          kind: 'SAMU_AMBULANCE',
+          s: contactS - 7,
+          lateralX: contactX + (contactX >= 0 ? 3.4 : -3.4),
+          label: 'SAMU & Pompiers · Accident',
+          phase: 'RESPONDER_ARRIVING',
+          remainingSec: Math.min(240, durSec),
+          totalSec: Math.min(240, durSec),
+        },
+        {
+          id: `crash-pol-${engine.bannerSeq++}`,
+          incidentKind: 'ENCOMBREMENT_VOIE',
+          kind: 'POLICE_INTERVENTION',
+          s: contactS + 7,
+          lateralX: contactX - (contactX >= 0 ? 3.2 : -3.2),
+          label: 'Périmètre Police · Constatation',
+          phase: 'RESPONDER_ARRIVING',
+          remainingSec: Math.min(240, durSec),
+          totalSec: Math.min(240, durSec),
+        }
       );
-    } else {
-      engine.interruptionZoneMinS = null;
-      engine.interruptionZoneMaxS = null;
-      engine.interruptionUpstreamTpId = null;
-      engine.interruptionDownstreamTpId = null;
-      engine.interruptionResumeSimSec = engine.telemetry.simTimeSec + durSec;
-      engine.pccRegulation = {
-        ...engine.pccRegulation,
-        mode: 'TRAFFIC_INTERRUPTED',
-        reason: `Accident routier (interruption totale)`,
-        interruptionRemainingSec: durSec,
-        interruptionHoldSignalId: null,
-        interruptionElements: [
-          {
-            id: `acc-bar-${engine.bannerSeq++}`,
-            s: contactS,
-            kind: 'ROAD_ACCIDENT',
-            label: `${summary} · Secours en cours`,
-          },
-        ],
-        disruptionAnnouncedCount: engine.pccRegulation.disruptionAnnouncedCount + 1,
-      };
-    }
-
-    engine.visibleIncidents.push(
-      {
-        id: `crash-debris-${engine.bannerSeq++}`,
-        incidentKind: 'ENCOMBREMENT_VOIE',
-        kind: 'CRASH_DEBRIS',
-        s: contactS,
-        lateralX: contactX * 0.5,
-        label: `Débris · ${summary}`,
-        phase: 'PROBLEM',
-        remainingSec: durSec,
-        totalSec: durSec,
-      },
-      {
-        id: `crash-samu-${engine.bannerSeq++}`,
-        incidentKind: 'MALAISE_VOYAGEUR',
-        kind: 'SAMU_AMBULANCE',
-        s: contactS - 7,
-        lateralX: contactX + (contactX >= 0 ? 3.4 : -3.4),
-        label: 'SAMU & Pompiers · Accident',
-        phase: 'RESPONDER_ARRIVING',
-        remainingSec: Math.min(240, durSec),
-        totalSec: Math.min(240, durSec),
-      },
-      {
+    } else if (severity === 'MODERATE') {
+      engine.visibleIncidents.push({
         id: `crash-pol-${engine.bannerSeq++}`,
         incidentKind: 'ENCOMBREMENT_VOIE',
         kind: 'POLICE_INTERVENTION',
-        s: contactS + 7,
-        lateralX: contactX - (contactX >= 0 ? 3.2 : -3.2),
-        label: 'Périmètre Police · Constatation',
+        s: contactS + 6,
+        lateralX: contactX - (contactX >= 0 ? 2.8 : -2.8),
+        label: 'Constat accident moyen',
         phase: 'RESPONDER_ARRIVING',
-        remainingSec: Math.min(240, durSec),
-        totalSec: Math.min(240, durSec),
+        remainingSec: Math.min(180, durSec),
+        totalSec: Math.min(180, durSec),
+      });
+    }
+
+    const forward = engine.tram.activeCab === 'A';
+    let nextDisembark: RouteStation | null = null;
+    let bestDist = Infinity;
+    for (const st of engine.stations) {
+      const d = forward ? st.s - engine.tram.s : engine.tram.s - st.s;
+      if (d >= -15 && d < bestDist) {
+        bestDist = d;
+        nextDisembark = st;
       }
-    );
+    }
 
     engine.accidentRecovery = {
       active: true,
       kind: 'VEHICLE_COLLISION',
-      summary,
+      summary: `${summary} (${impactKmh} km/h)`,
       contactS,
       contactX,
       isPartial,
@@ -1596,22 +1749,140 @@ export function triggerVehicleAccidentImpl(engine: TramSimulationEngine, contact
       progressTimerSec: 0,
       progressTotalSec: 0,
       allowLowSpeedHlp: false,
-      hlpMaxKmh: 20,
+      hlpMaxKmh: profile.maxSpeedAfterClearanceKmh,
+      severity,
+      impactKmh,
+      damageDetails: { ...profile.damageDetails },
+      pccCalled: false,
+      announcementMade: false,
+      power750vCut: false,
+      adjacentTrackNeutralized: false,
+      inspectionDone: false,
+      constatTimerSec: profile.constatTotalSec,
+      constatTotalSec: profile.constatTotalSec,
+      pccClearedToMove: false,
+      nextStationDisembarkId: nextDisembark?.id ?? null,
+      nextStationDisembarkName: nextDisembark?.name ?? null,
+      passengersDisembarkedAtNextStation: false,
+      targetDestinationLabel:
+        severity === 'SEVERE'
+          ? 'Relève conducteur · Fin de service'
+          : severity === 'MODERATE'
+            ? 'Prochain tiroir / garage (max 20 km/h)'
+            : 'Dépôt SMR (vitesse normale)',
     };
 
     const resumeClock = engine.formatClockHhMm(engine.telemetry.simTimeSec + durSec);
-    const msg = `ACCIDENT · ${summary} ! Trafic ${isPartial ? 'interrompu sur la parcelle' : 'totalement interrompu'} (reprise estimée ${resumeClock}). Ouvrez le SAEIV pour évacuer et retirer la rame.`;
+    const msg =
+      severity === 'SEVERE'
+        ? `${profile.label} (${impactKmh} km/h) · ${summary} ! Immobilisation totale — appelez le PCC, demandez la coupure 750V et sortez en gilet [L].`
+        : `${profile.label} (${impactKmh} km/h) · ${summary} ! Appelez le PCC, faites l’annonce micro puis constatez à l’extérieur [L] (reprise estimée ${resumeClock}).`;
     engine.pccMessage = {
       id: engine.bannerSeq++,
       text: msg,
       expiresAt: engine.telemetry.simTimeSec + 12,
     };
-    engine.pushToast(msg, 'CRITICAL');
-    engine.logPccDecision('RECOVERY', 'Accident véhicule', msg);
-    engine.triggerAnnouncement(
-      `Attention voyageurs : suite à un accident sur les voies, le trafic est ${isPartial ? 'partiellement' : 'totalement'} interrompu. Veuillez rester calmes et suivre les consignes de sécurité.`,
-      'ALERT'
-    );
+    engine.pushToast(msg, severity === 'LIGHT' ? 'WARNING' : 'CRITICAL');
+    engine.logPccDecision('RECOVERY', `${profile.label} véhicule`, msg);
+  }
+
+export function callPccForCollisionImpl(engine: TramSimulationEngine) {
+    const rec = engine.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.pccCalled = true;
+    const sev = rec.severity ?? 'MODERATE';
+    const reply =
+      sev === 'SEVERE'
+        ? 'PCC Urgence : Collision grave enregistrée + bilan blessés transmis aux secours. Restez immobilisé. Coupure 750V et neutralisation voie voisine requises avant ouverture des portes.'
+        : sev === 'MODERATE'
+          ? 'PCC Régulation : Collision moyenne notée. Effectuez une annonce micro (voyageurs à bord), descendez en gilet [L] pour le constat, puis avancez à max 20 km/h jusqu’à la prochaine station.'
+          : 'PCC Régulation : Touchette légère notée. Faites l’annonce, constatez rapidement en gilet [L], puis débarquez à la prochaine station avant retour dépôt SMR à vitesse normale.';
+    engine.pccMessage = {
+      id: engine.bannerSeq++,
+      text: reply,
+      expiresAt: engine.telemetry.simTimeSec + 12,
+    };
+    engine.pushToast(reply, sev === 'SEVERE' ? 'CRITICAL' : 'INFO');
+    engine.logPccDecision('RECOVERY', `Appel PCC collision (${sev})`, reply);
+  }
+
+export function announceCollisionImpl(engine: TramSimulationEngine) {
+    const rec = engine.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.announcementMade = true;
+    const sev = rec.severity ?? 'MODERATE';
+    const text =
+      sev === 'SEVERE'
+        ? 'Attention voyageurs : suite à une collision, notre rame est immobilisée. Restez calmes, les portes restent fermées pour votre sécurité en attendant la coupure électrique.'
+        : sev === 'MODERATE'
+          ? 'Mesdames et messieurs, suite à un accrochage routier, nous sommes temporairement arrêtés le temps du constat. Veuillez rester à bord.'
+          : 'Mesdames et messieurs, suite à un léger incident, notre rame repartira après vérification de sécurité et effectuera son terminus à la prochaine station.';
+    engine.triggerAnnouncement(text, 'ALERT');
+    engine.pushToast('Annonce micro envoyée aux voyageurs.', 'INFO');
+  }
+
+export function cut750vForCollisionImpl(engine: TramSimulationEngine) {
+    const rec = engine.accidentRecovery;
+    if (!rec || !rec.active || !rec.involvingPlayer) return;
+    rec.power750vCut = true;
+    rec.adjacentTrackNeutralized = true;
+    engine.tram.powered = false;
+    engine.tram.speedMs = 0;
+    engine.tram.speedKmh = 0;
+    engine.tram.throttleCommand = 0;
+    engine.tram.notch = 0;
+    const msg =
+      'PCC Sécurité : Courant 750V coupé sur le secteur et voie voisine neutralisée. Vous pouvez sortir à pied [L] en gilet haute visibilité pour constater les dégâts.';
+    engine.pccMessage = {
+      id: engine.bannerSeq++,
+      text: msg,
+      expiresAt: engine.telemetry.simTimeSec + 12,
+    };
+    engine.pushToast(msg, 'WARNING');
+    engine.logPccDecision('RECOVERY', 'Coupure 750V + neutralisation', rec.summary);
+  }
+
+export function completeCollisionInspectionImpl(engine: TramSimulationEngine) {
+    const rec = engine.accidentRecovery;
+    if (!rec || !rec.active) return;
+    rec.inspectionDone = true;
+    rec.constatTimerSec = 0;
+    const sev = rec.severity ?? 'MODERATE';
+    if (sev === 'SEVERE') {
+      rec.step = 'END_MISSION_RELIEF';
+      rec.pccClearedToMove = false;
+      rec.allowLowSpeedHlp = false;
+      engine.pushToast(
+        'Constat grave terminé : la rame est inapte à rouler. Une relève vous prend en charge — fin de service disponible sur le SAEIV.',
+        'CRITICAL'
+      );
+      engine.logPccDecision('RECOVERY', 'Rame inapte · Fin de mission', rec.summary);
+      return;
+    }
+    rec.pccClearedToMove = true;
+    rec.allowLowSpeedHlp = true;
+    rec.hlpMaxKmh = sev === 'MODERATE' ? 20 : 50;
+    rec.step = 'DRIVE_TO_NEXT_STATION_HLP';
+    engine.tram.isEmergencyBrake = false;
+    engine.tram.doorsLocked = true;
+    if (engine.tram.doorState !== 'CLOSED') {
+      engine.beginDoorClosing(true, true);
+    }
+    const msg =
+      sev === 'MODERATE'
+        ? `Autorisation PCC : avancez à max 20 km/h jusqu’à ${rec.nextStationDisembarkName ?? 'la prochaine station'}, passez en Sans Voyageurs et débarquez tous les passagers.`
+        : `Autorisation PCC : avancez à vitesse normale jusqu’à ${rec.nextStationDisembarkName ?? 'la prochaine station'}, passez en Sans Voyageurs et débarquez tous les passagers.`;
+    engine.pushToast(msg, 'INFO');
+    engine.logPccDecision('RECOVERY', 'Autorisation reprise après constat', msg);
+  }
+
+export function finishCollisionMissionImpl(engine: TramSimulationEngine) {
+    const rec = engine.accidentRecovery;
+    if (rec?.severity === 'SEVERE') {
+      engine.finishMissionNow();
+      return;
+    }
+    engine.finalizeAccidentRecovery();
   }
 
 export function startAccidentEvacuationImpl(engine: TramSimulationEngine) {
@@ -1822,6 +2093,50 @@ export function finalizeAccidentRecoveryImpl(engine: TramSimulationEngine) {
 export function updateAccidentRecoveryImpl(engine: TramSimulationEngine, dt: number) {
     const rec = engine.accidentRecovery;
     if (!rec || !rec.active) return;
+
+    if (rec.involvingPlayer) {
+      engine.tram.highVisVest = true;
+      if (engine.tram.controlMode === 'WALKING') {
+        engine.walk.highVisVest = true;
+      }
+
+      // Constat extérieur accéléré par la vitesse de simulation quand le conducteur est sorti en gilet
+      if (
+        !rec.inspectionDone &&
+        engine.tram.controlMode === 'WALKING' &&
+        !engine.walk.insideTram &&
+        Math.abs(engine.walk.s - rec.contactS) <= 65 &&
+        (rec.severity !== 'SEVERE' || rec.power750vCut)
+      ) {
+        const rem = Math.max(0, (rec.constatTimerSec ?? 0) - dt);
+        rec.constatTimerSec = rem;
+        if (rem <= 0) {
+          completeCollisionInspectionImpl(engine);
+        }
+      }
+
+      // Suivi du débarquement intégral à la prochaine station (COLLISION MOYENNE / LÉGÈRE)
+      if (rec.step === 'DRIVE_TO_NEXT_STATION_HLP' && !rec.passengersDisembarkedAtNextStation) {
+        const atPlat = engine.findPlatformAtTram();
+        if (
+          atPlat &&
+          engine.tram.speedKmh < 0.8 &&
+          engine.isPlayerNoPassengers() &&
+          engine.tram.passengerCount === 0 &&
+          engine.tram.doorState !== 'OPEN'
+        ) {
+          rec.passengersDisembarkedAtNextStation = true;
+          rec.step = 'ROUTE_TO_SIDING_OR_DEPOT';
+          const sev = rec.severity ?? 'MODERATE';
+          const msg =
+            sev === 'MODERATE'
+              ? 'Débarquement terminé ! Dirigez la rame à max 20 km/h vers le tiroir / voie de garage le plus proche.'
+              : 'Débarquement terminé ! Retournez au dépôt SMR à vitesse normale pour contrôle technique.';
+          engine.pushToast(msg, 'INFO');
+          engine.logPccDecision('RECOVERY', 'Débarquement post-collision OK', msg);
+        }
+      }
+    }
 
     if (rec.step === 'DRIVING_TO_DEPOT') {
       if (rec.removalMode === 'TOW_DEPOT') {

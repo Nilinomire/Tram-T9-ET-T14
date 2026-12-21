@@ -65,6 +65,7 @@ import type {
   PccRegulationState,
   PccTramDebugAction,
   PlayerRole,
+  PlayerServiceMode,
   PlayerWalkState,
   R17Aspect,
   RailStructureLandmark,
@@ -1156,6 +1157,15 @@ export class SimWorkerProxy {
   public chooseAccidentRemoval(mode: 'HLP_DEPOT' | 'TOW_DEPOT' | 'SIDING_CLEAR') { this.callRemote('chooseAccidentRemoval', mode); }
   public cancelAccidentHlpMode() { this.callRemote('cancelAccidentHlpMode'); }
   public completeAccidentClearance() { this.callRemote('completeAccidentClearance'); }
+  public setPlayerServiceMode(mode: PlayerServiceMode) {
+    this.tram.serviceMode = mode;
+    this.callRemote('setPlayerServiceMode', mode);
+  }
+  public callPccForCollision() { this.callRemote('callPccForCollision'); }
+  public announceCollision() { this.callRemote('announceCollision'); }
+  public cut750vForCollision() { this.callRemote('cut750vForCollision'); }
+  public completeCollisionInspection() { this.callRemote('completeCollisionInspection'); }
+  public finishCollisionMission() { this.callRemote('finishCollisionMission'); }
   public togglePccAutoRegulation(enabled?: boolean) { this.callRemote('togglePccAutoRegulation', enabled); }
   public setSandboxSettings(partial: Partial<SandboxSettings>) { this.callRemote('setSandboxSettings', partial); }
   public setHeadwayOverride(headwayMin: number | null) { this.callRemote('setHeadwayOverride', headwayMin); }

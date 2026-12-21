@@ -2758,7 +2758,7 @@ export class CabViewRenderer {
         tram.speedKmh
       );
       const playerActiveCabDamaged =
-        tram.damaged &&
+        (tram.damageDetails ? tram.damageDetails.windshieldCracked : Boolean(tram.damaged)) &&
         (tram.damagedWorldEnd === 'BOTH' ||
           !tram.damagedWorldEnd ||
           (tram.activeCab === 'A'

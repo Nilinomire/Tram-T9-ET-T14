@@ -1,3 +1,11 @@
+import type {
+  CollisionDamageDetails,
+  CollisionSeverity,
+  PlayerServiceMode,
+} from './collisionProcedure';
+
+export type { CollisionDamageDetails, CollisionSeverity, PlayerServiceMode };
+
 export type LineId = 'T9' | 'T14';
 
 export type Direction = 'SOUTHBOUND' | 'NORTHBOUND';
@@ -478,6 +486,7 @@ export interface PlayerWalkState {
   ridingTramId?: string | null;
   ridingRelS?: number;
   ridingRelX?: number;
+  highVisVest?: boolean;
 }
 
 export interface TramState {
@@ -547,6 +556,11 @@ export interface TramState {
   coasting: boolean;
   damaged?: boolean;
   damagedWorldEnd?: 'POS_S' | 'NEG_S' | 'BOTH';
+  serviceMode?: PlayerServiceMode;
+  hazardsOn?: boolean;
+  damageSeverity?: CollisionSeverity;
+  damageDetails?: CollisionDamageDetails;
+  highVisVest?: boolean;
 }
 
 export interface CabMotionState {
@@ -653,7 +667,15 @@ export interface AccidentRecoveryState {
   contactX: number;
   isPartial: boolean;
   involvingPlayer: boolean;
-  step: 'ASSESS_AND_EVACUATE' | 'CHOOSE_REMOVAL' | 'DRIVING_TO_DEPOT' | 'CLEARING_DEBRIS';
+  step:
+    | 'ASSESS_AND_EVACUATE'
+    | 'CHOOSE_REMOVAL'
+    | 'DRIVING_TO_DEPOT'
+    | 'CLEARING_DEBRIS'
+    | 'INSPECT_OUTSIDE'
+    | 'DRIVE_TO_NEXT_STATION_HLP'
+    | 'ROUTE_TO_SIDING_OR_DEPOT'
+    | 'END_MISSION_RELIEF';
   passengersEvacuated: boolean;
   removalMode: 'NONE' | 'HLP_DEPOT' | 'TOW_DEPOT' | 'SIDING_CLEAR';
   involvedAiIds: string[];
@@ -661,6 +683,21 @@ export interface AccidentRecoveryState {
   progressTotalSec: number;
   allowLowSpeedHlp: boolean;
   hlpMaxKmh: number;
+  severity?: CollisionSeverity;
+  impactKmh?: number;
+  damageDetails?: CollisionDamageDetails;
+  pccCalled?: boolean;
+  announcementMade?: boolean;
+  power750vCut?: boolean;
+  adjacentTrackNeutralized?: boolean;
+  inspectionDone?: boolean;
+  constatTimerSec?: number;
+  constatTotalSec?: number;
+  pccClearedToMove?: boolean;
+  nextStationDisembarkId?: string | null;
+  nextStationDisembarkName?: string | null;
+  passengersDisembarkedAtNextStation?: boolean;
+  targetDestinationLabel?: string | null;
 }
 
 export type BackgroundIncidentKind =

@@ -1,4 +1,5 @@
 import type { TramSimulationEngine } from '../tramEngine';
+import { shouldBlockStationExitR17 } from '../collisionProcedure';
 import {
   audioEngine,
   AudioListenerSpec,
@@ -1372,14 +1373,30 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
                   aheadAtExit.delayTimer <= 0 &&
                   (aheadAtExit.doorState === 'CLOSING' || aheadAtExit.doorState === 'CLOSED'))));
 
-          // Tant que la rame est à quai portes ouvertes ou déverrouillées sans commande de fermeture,
-          // le R17 reste bloqué à l'arrêt HORIZONTAL et le lancement de séquence est interdit.
-          const blockingDwelling =
-            playerAtExit && (!aheadAtExit || engine.tram.s > aheadAtExit.s + 2)
-              ? (!playerReadyToDepart || (playerDoorsOpenOrUnlocked && engine.exitSigArmedId !== ix.id && !playerNoPax))
-              : aheadAtExit !== undefined
-                ? aheadDwelling
-                : false;
+          if (playerAtExit) {
+            if (engine.tram.speedKmh <= 0.25) {
+              engine.playerStoppedAtPlatformSec += dt;
+            } else if (engine.tram.speedKmh > 0.6) {
+              engine.playerStoppedAtPlatformSec = 0;
+            }
+          } else if (engine.exitSigArmedId !== ix.id && Math.abs(dist) > 18) {
+            engine.playerStoppedAtPlatformSec = 0;
+          }
+
+          // Tant que la rame est réellement arrêtée à quai (> 2 s) ou portes ouvertes/déverrouillées
+          // sans commande de fermeture, le R17 reste bloqué à l'arrêt HORIZONTAL.
+          // En HLP / Hors Service / Dépôt sans arrêt (~20 km/h), le R17 s'ouvre normalement.
+          const blockingDwelling = shouldBlockStationExitR17({
+            playerAtExit,
+            playerReadyToDepart,
+            playerDoorsOpenOrUnlocked,
+            playerExitSigArmed: engine.exitSigArmedId === ix.id,
+            playerNoPax,
+            playerStoppedAtPlatformSec: engine.playerStoppedAtPlatformSec,
+            aheadAtExitExists: aheadAtExit !== undefined,
+            aheadTakesPrecedence: Boolean(aheadAtExit && engine.tram.s <= aheadAtExit.s + 2),
+            aheadDwelling,
+          });
 
           if (blockingDwelling) {
             ix.loopTriggered = false;

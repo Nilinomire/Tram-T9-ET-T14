@@ -1640,6 +1640,30 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               engine.cancelAccidentHlpMode();
               requestUiSync();
             }}
+            onSetServiceMode={(mode) => {
+              audioEngine.init();
+              engine.setPlayerServiceMode(mode);
+              requestUiSync();
+            }}
+            onCollisionCallPcc={() => {
+              audioEngine.init();
+              engine.callPccForCollision();
+              requestUiSync();
+            }}
+            onCollisionAnnounce={() => {
+              audioEngine.init();
+              engine.announceCollision();
+              requestUiSync();
+            }}
+            onCollisionCut750v={() => {
+              audioEngine.init();
+              engine.cut750vForCollision();
+              requestUiSync();
+            }}
+            onCollisionFinishMission={() => {
+              engine.finishCollisionMission();
+              requestUiSync();
+            }}
           />
 
           {/* Right Thumb Zone: À quai -> Gestion complète des portes + interrupteur vers actions globales ; En ligne -> grille 5x2 */}
@@ -2323,6 +2347,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           }}
           onDebugResetAllSignals={() => {
             engine.pccDebugResetAllSignals();
+            requestUiSync();
+          }}
+          onSetPlayerServiceMode={(mode) => {
+            audioEngine.init();
+            engine.setPlayerServiceMode(mode);
             requestUiSync();
           }}
           onToggleStationSectionInterruption={(stationId) => {

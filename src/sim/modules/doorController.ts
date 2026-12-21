@@ -211,7 +211,7 @@ export function getDoorDemandActiveImpl(engine: TramSimulationEngine, atStation:
     if (engine.activeStopAlightLeft > 0) return true;
     return (
       !isArrivalTermStop &&
-      !engine.evacuatedEmptyRun &&
+      !engine.isPlayerNoPassengers() &&
       atStation.platformPassengers > 0 &&
       engine.tram.passengerCount < engine.tram.maxPassengers
     );
@@ -682,6 +682,18 @@ export function pressPassengerDoorButtonImpl(engine: TramSimulationEngine, side?
       engine.pushToast('Ouverture interdite en circulation (> 0,5 km/h).', 'WARNING');
       return;
     }
+    if (
+      engine.accidentRecovery?.active &&
+      engine.accidentRecovery.involvingPlayer &&
+      engine.accidentRecovery.severity === 'SEVERE' &&
+      !engine.accidentRecovery.power750vCut
+    ) {
+      engine.pushToast(
+        'Ouverture interdite : attendez la coupure 750V et la neutralisation de voie par le PCC.',
+        'CRITICAL'
+      );
+      return;
+    }
     const platform = engine.findPlatformAtTram();
     const effSide: DoorSide =
       side ??
@@ -1149,6 +1161,18 @@ export function toggleDoorsImpl(engine: TramSimulationEngine, requestedSide?: Do
           ? 'LEFT'
           : 'RIGHT';
       const side = requestedSide ?? expectedSide;
+      if (
+        engine.accidentRecovery?.active &&
+        engine.accidentRecovery.involvingPlayer &&
+        engine.accidentRecovery.severity === 'SEVERE' &&
+        !engine.accidentRecovery.power750vCut
+      ) {
+        engine.pushToast(
+          'Portes verrouillées : attendez la coupure 750V et la neutralisation voie voisine par le PCC.',
+          'CRITICAL'
+        );
+        return;
+      }
       if (platform && side !== expectedSide && !fromAutopilot) {
         engine.pushToast(
           `Attention : le quai de ${platform.name} est à ${expectedSide === 'LEFT' ? 'GAUCHE' : 'DROITE'} !`,

@@ -1,5 +1,9 @@
 import type { TramSimulationEngine } from '../tramEngine';
 import {
+  getServiceModeDisplayLabel,
+  isNoPassengersServiceMode,
+} from '../collisionProcedure';
+import {
   audioEngine,
   AudioListenerSpec,
   AudioSourceSpec,
@@ -359,19 +363,25 @@ export function isPlayerNoPassengersImpl(engine: TramSimulationEngine) : boolean
     const phase = engine.tram.terminusPhase ?? 'NONE';
     return Boolean(
       !engine.tram.powered ||
+      isNoPassengersServiceMode(engine.tram.serviceMode) ||
       engine.evacuatedEmptyRun ||
       engine.playerLockedToOrlyDepot ||
       phase === 'TO_DEPOT' ||
       phase === 'FROM_DEPOT' ||
       engine.tram.damaged ||
-      engine.accidentRecovery?.involvingPlayer
+      (engine.accidentRecovery?.active &&
+        engine.accidentRecovery.involvingPlayer &&
+        engine.accidentRecovery.step !== 'INSPECT_OUTSIDE' &&
+        engine.accidentRecovery.step !== 'ASSESS_AND_EVACUATE')
     );
   }
 
 export function getPlayerNoPassengersDisplayImpl(engine: TramSimulationEngine) : string | null {
+    const manualLabel = getServiceModeDisplayLabel(engine.tram.serviceMode);
+    if (manualLabel) return manualLabel;
     const phase = engine.tram.terminusPhase ?? 'NONE';
     if (!engine.tram.powered) return 'HORS SERVICE';
-    if (engine.tram.damaged || engine.accidentRecovery?.involvingPlayer) {
+    if (engine.tram.damaged || (engine.accidentRecovery?.active && engine.accidentRecovery.involvingPlayer && engine.accidentRecovery.severity === 'SEVERE')) {
       return 'HORS SERVICE · DÉPÔT';
     }
     if (engine.playerLockedToOrlyDepot || phase === 'TO_DEPOT') {
@@ -422,7 +432,15 @@ export function getPlayerDestinationInfoImpl(engine: TramSimulationEngine) : {
       };
     }
 
-    if (engine.tram.activeCab === 'A') {
+    const manualMode = engine.tram.serviceMode;
+    const useForward =
+      manualMode === 'COMMERCIAL_FWD'
+        ? true
+        : manualMode === 'COMMERCIAL_REV'
+          ? false
+          : engine.tram.activeCab === 'A';
+
+    if (useForward) {
       if (engine.playerShortTurnStationId) {
         const playerTp = engine.stationById.get(engine.playerShortTurnStationId);
         if (
@@ -574,10 +592,11 @@ export function serveStationArrivalImpl(engine: TramSimulationEngine, station: R
       (station.id === activeTerm.id && !isCabB) || ((station.order === 1 || isCabBTp) && isCabB);
     const alreadyServed = isCabB ? engine.returnServedIds.has(station.id) : station.served;
 
-    if (isArrivalTerminus || engine.evacuatedEmptyRun) {
+    const isNoPaxMode = engine.isPlayerNoPassengers();
+    if (isArrivalTerminus || isNoPaxMode) {
       engine.activeStopAlightLeft = Math.max(engine.activeStopAlightLeft, engine.tram.passengerCount);
       const isSingleStopDiag =
-        !engine.evacuatedEmptyRun &&
+        !isNoPaxMode &&
         (engine.tram.onDepartureTrack ||
           isCabBTp ||
           (!isCabB && station.id === engine.playerShortTurnStationId));
@@ -585,7 +604,7 @@ export function serveStationArrivalImpl(engine: TramSimulationEngine, station: R
         if (station.platformPassengers < 14) {
           station.platformPassengers = 18 + Math.floor(Math.random() * 18);
         }
-      } else {
+      } else if (!isNoPaxMode) {
         station.platformPassengers = 0;
       }
       engine.refreshStationDynamicMeta(station);
@@ -614,7 +633,7 @@ export function serveStationArrivalImpl(engine: TramSimulationEngine, station: R
         engine.pushToast(`Arrêt précis à quai (±${Math.abs(errM).toFixed(1)} m) !`, 'INFO');
       }
 
-      if (!engine.evacuatedEmptyRun) {
+      if (!isNoPaxMode) {
         const schedArr = isCabB
           ? (engine.returnSchedule[station.order - 1]?.arrivalSec ?? station.scheduledArrivalSec)
           : station.scheduledArrivalSec;
@@ -626,8 +645,8 @@ export function serveStationArrivalImpl(engine: TramSimulationEngine, station: R
         }
       }
 
-      // Descente réaliste selon la taille de station (ou totale au terminus d'arrivée final / provisoire / rame évacuée)
-      if (isArrivalTerminus || engine.evacuatedEmptyRun) {
+      // Descente réaliste selon la taille de station (ou totale au terminus d'arrivée final / provisoire / sans voyageurs)
+      if (isArrivalTerminus || isNoPaxMode) {
         engine.activeStopAlightLeft = engine.tram.passengerCount;
       } else {
         const isMajorHub = station.connections.length > 0 || station.paxPer30Sec >= 7;

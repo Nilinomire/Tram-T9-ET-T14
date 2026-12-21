@@ -73,7 +73,7 @@ import { computeHeadwayNeighborsImpl, roundDelayToMinuteSecImpl, computeEffectiv
 import { getMaxTramAdvanceSecImpl, isTramAdvanceOver2MinImpl, hasTramRearClearedCrossingImpl, forceSignalDetectionAtCabImpl, updateIntersectionsImpl, updateIntersectionVehiclesImpl, updateTerminusSwitchImpl, updateOriginSwitchImpl, updateOrlyDepotSignalImpl, updateT3aCrossingImpl } from './modules/intersectionController';
 import { updateAntiBugWatchdogImpl, initParallelTrafficImpl, updateParallelTrafficImpl, initOppositeTramsImpl, notifyBotIncidentDecisionImpl, rollBotStationIncidentImpl, resolveBotBlockedSituationImpl, updateOppositeTramsImpl, initAheadTramsImpl, updateAheadTramsImpl } from './modules/aiTrafficController';
 import { callPccImpl, requestSignalPriorityFromPccImpl, reportCrowdToPccImpl, acknowledgePccHoldImpl, isTrafficInterruptedAtImpl, getLocalBoundingCrossoversImpl, clearLocalInterruptionStateImpl, maintainLocalParcelleTurnbacksImpl, triggerLocalParcelleInterruptionImpl, isTrack1StationPlatformOccupiedImpl, isTrack2StationPlatformOccupiedImpl, getInterruptionStationEntryStopSImpl, hasInterruptionPhysicalHazardNearImpl, getInterruptionTrackHazardStopSImpl, findNearestStationAheadForInterruptionImpl, updatePccRegulationImpl, checkTerminusSaturationReliefImpl, equalizeHeadwaysWithPccImpl, updateEndOfServicePolicyImpl, dispatchOrlyDepotTramIfNeededImpl, assignRareAiProvisionalTerminusIfNeededImpl, togglePccAutoRegulationImpl, logPccDecisionImpl, pccManualDispatchOrlyImpl, pccManualSetProvisionalTerminusImpl, pccManualForceEqualizeImpl, pccManualHoldOrReleaseTramImpl, dismissSaeivPaceNoticeImpl, scheduleOrApplyPlayerPaceImpl, pccManualSendToOrlyDepotImpl, pccManualSetTramPaceImpl, pccDebugTramActionImpl, pccDebugResetAllSignalsImpl, pccManualSkipNextStopImpl, pccManualSetTramProvisionalTerminusImpl, pccManualToggleLocalInterruptionImpl, pccToggleStationSectionInterruptionImpl, pccSetStationClosedImpl, pccStationHoldActionImpl, pccStationSignalControlImpl, pccStationCrowdActionImpl, pccStationAnnouncementImpl, pccStationIncidentActionImpl, pccTramExtraActionImpl, pccManualToggleTrafficInterruptionImpl, pccManualClearDisruptionsImpl } from './modules/pccController';
-import { resolveRadioIncidentImpl, spawnBackgroundRadioIncidentImpl, checkTramCollisionsImpl, checkRoadVehicleCollisionsImpl, triggerVehicleAccidentImpl, startAccidentEvacuationImpl, chooseAccidentRemovalImpl, cancelAccidentHlpModeImpl, completeAccidentClearanceImpl, finalizeAccidentRecoveryImpl, updateAccidentRecoveryImpl, updateVisibleIncidentsImpl } from './modules/incidentController';
+import { resolveRadioIncidentImpl, spawnBackgroundRadioIncidentImpl, checkTramCollisionsImpl, checkRoadVehicleCollisionsImpl, triggerVehicleAccidentImpl, startAccidentEvacuationImpl, chooseAccidentRemovalImpl, cancelAccidentHlpModeImpl, completeAccidentClearanceImpl, finalizeAccidentRecoveryImpl, updateAccidentRecoveryImpl, updateVisibleIncidentsImpl, callPccForCollisionImpl, announceCollisionImpl, cut750vForCollisionImpl, completeCollisionInspectionImpl, finishCollisionMissionImpl } from './modules/incidentController';
 import { stepDrivingSimulationImpl, updatePlayerTramAutopilotImpl, triggerTrackJoltImpl, updateCabMotionPhysicsImpl, initWorkZoneImpl, preparePlayerTramForAutopilotImpl } from './modules/physicsAndAutopilot';
 import {
   CAR_COLORS,
@@ -113,6 +113,7 @@ import {
   PccRegulationState,
   PccTramDebugAction,
   PlayerRole,
+  PlayerServiceMode,
   PlayerWalkState,
   R17Aspect,
   RailStructureLandmark,
@@ -475,6 +476,9 @@ export class TramSimulationEngine {
   public roundaboutScratchSample: RoundaboutRampSample = { x: 0, sOff: 0, headingRad: 0 };
   public playerGongCount = 0;
   public playerGongLastRealSec = -999;
+  public lastGongAtSimSec = -999;
+  public playerStoppedAtPlatformSec = 0;
+  public warnedStationPassIds = new Set<string>();
   public accidentRecovery: AccidentRecoveryState | null = null;
   public antiBugCheckAccumSec = 0;
 
@@ -940,6 +944,9 @@ export class TramSimulationEngine {
     this.obstacleWarnCooldownSec = 0;
     this.playerGongCount = 0;
     this.playerGongLastRealSec = -999;
+    this.lastGongAtSimSec = -999;
+    this.playerStoppedAtPlatformSec = 0;
+    this.warnedStationPassIds.clear();
     this.accidentRecovery = null;
     this.antiBugCheckAccumSec = 0;
     this.paceAssignedAtSec.clear();
@@ -1701,6 +1708,35 @@ export class TramSimulationEngine {
     return getPlayerNoPassengersDisplayImpl(this);
   }
 
+  public setPlayerServiceMode(mode: PlayerServiceMode) {
+    this.tram.serviceMode = mode;
+    this.sielCache.clear();
+    if (mode === 'SANS_VOYAGEURS' || mode === 'HORS_SERVICE' || mode === 'DEPOT') {
+      this.evacuatedEmptyRun = mode === 'SANS_VOYAGEURS';
+      this.playerRoutedToOrlyDepot = mode === 'DEPOT';
+      if (this.tram.passengerCount > 0) {
+        this.activeStopAlightLeft = Math.max(this.activeStopAlightLeft, this.tram.passengerCount);
+      }
+      const label =
+        mode === 'SANS_VOYAGEURS'
+          ? 'Sans voyageurs'
+          : mode === 'HORS_SERVICE'
+            ? 'Hors service'
+            : 'Dépôt';
+      this.pushToast(
+        `Girouette / SAEIV : ${label} — arrêts barrés, aucun embarquement (descente intégrale à quai, passage ≤ 20 km/h + gong).`,
+        'INFO'
+      );
+    } else {
+      this.evacuatedEmptyRun = false;
+      this.playerRoutedToOrlyDepot = false;
+      const destLabel =
+        mode === 'COMMERCIAL_FWD' ? this.getCanonicalForwardDest() : this.getCanonicalReverseDest();
+      this.pushToast(`Girouette / SAEIV : service commercial direction ${destLabel}.`, 'INFO');
+    }
+    this.logPccDecision('MANUAL', 'Mode girouette manuel', `Rame joueur basculée en ${mode}.`);
+  }
+
   public isAiTramNoPassengers(ai: AheadTram | OppositeTram): boolean {
     return isAiTramNoPassengersImpl(this, ai);
   }
@@ -2049,6 +2085,7 @@ export class TramSimulationEngine {
   public ringGong(fromAutopilot = false) {
     if (!this.tram.powered) return;
     this.resetVacma(false);
+    this.lastGongAtSimSec = this.telemetry.simTimeSec;
     const gongAudio = this.getPlayerTramSpatialAudio(110);
     if (gongAudio.gain > 0.02) audioEngine.playGong(gongAudio.gain, gongAudio.pan);
     if (this.tram.blockedDoorIndex !== null) {
@@ -2803,6 +2840,26 @@ export class TramSimulationEngine {
 
   public finalizeAccidentRecovery() {
     return finalizeAccidentRecoveryImpl(this);
+  }
+
+  public callPccForCollision() {
+    return callPccForCollisionImpl(this);
+  }
+
+  public announceCollision() {
+    return announceCollisionImpl(this);
+  }
+
+  public cut750vForCollision() {
+    return cut750vForCollisionImpl(this);
+  }
+
+  public completeCollisionInspection() {
+    return completeCollisionInspectionImpl(this);
+  }
+
+  public finishCollisionMission() {
+    return finishCollisionMissionImpl(this);
   }
 
   public updateAntiBugWatchdog(dt: number) {

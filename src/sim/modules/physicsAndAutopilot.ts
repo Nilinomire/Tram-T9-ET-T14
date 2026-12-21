@@ -1,4 +1,5 @@
 import { nextStationConn, type TramSimulationEngine } from '../tramEngine';
+import { evaluateStationPassThroughRules } from '../collisionProcedure';
 import {
   audioEngine,
   AudioListenerSpec,
@@ -327,7 +328,11 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       }
     }
     const anyDoorPassable = activeLeftDoors.length > 0 || activeRightDoors.length > 0;
+    const noPaxModeNow = engine.isPlayerNoPassengers();
     if (atStation && anyDoorPassable) {
+      if (noPaxModeNow && engine.tram.passengerCount > 0 && engine.activeStopAlightLeft < engine.tram.passengerCount) {
+        engine.activeStopAlightLeft = engine.tram.passengerCount;
+      }
       const openFactor = Math.min(1, (activeLeftDoors.length + activeRightDoors.length) / 3);
       engine.activeStopPaxFracAccum += dt * (2.2 + 3.0 * openFactor);
       const stepPax = Math.floor(engine.activeStopPaxFracAccum);
@@ -344,7 +349,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
           movedNow = alightNow;
         } else if (
           !isArrivalTermStop &&
-          !engine.evacuatedEmptyRun &&
+          !noPaxModeNow &&
           atStation.platformPassengers > 0
         ) {
           const freeCap = Math.max(0, engine.tram.maxPassengers - engine.tram.passengerCount);
@@ -368,7 +373,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
           };
           const paxLeftAfter =
             engine.activeStopAlightLeft +
-            (!isArrivalTermStop && !engine.evacuatedEmptyRun ? atStation.platformPassengers : 0);
+            (!isArrivalTermStop && !noPaxModeNow ? atStation.platformPassengers : 0);
           if (paxLeftAfter > 0 || movedNow > 1) {
             markDoorActivity(activeLeftDoors, engine.doorLeftBusyTimers, engine.doorLeftIdleTimers);
             markDoorActivity(activeRightDoors, engine.doorRightBusyTimers, engine.doorRightIdleTimers);
@@ -411,7 +416,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
         engine.doorOpenDurationAtStopSec += dt;
         if (atStation) {
           const boardingDone =
-            isArrivalTermStop || engine.evacuatedEmptyRun
+            isArrivalTermStop || noPaxModeNow
               ? engine.activeStopAlightLeft <= 0
               : atStation.platformPassengers === 0 ||
                 engine.tram.passengerCount >= engine.tram.maxPassengers;
@@ -790,8 +795,17 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     const resistance = 1150 + 38 * v + 4.8 * v * v;
 
     let cmd = engine.tram.throttleCommand;
-    const hlpActive = Boolean(engine.accidentRecovery?.active && engine.accidentRecovery.allowLowSpeedHlp);
-    const damagedLocked = engine.tram.damaged && !hlpActive;
+    const hlpActive = Boolean(
+      engine.accidentRecovery?.active &&
+        engine.accidentRecovery.allowLowSpeedHlp &&
+        engine.accidentRecovery.severity !== 'SEVERE'
+    );
+    const severeImmobilized = Boolean(
+      engine.accidentRecovery?.active &&
+        engine.accidentRecovery.involvingPlayer &&
+        engine.accidentRecovery.severity === 'SEVERE'
+    );
+    const damagedLocked = severeImmobilized || (engine.tram.damaged && !hlpActive);
     if ((!engine.tram.powered || damagedLocked) && cmd > 0) {
       cmd = 0;
     }
@@ -894,6 +908,29 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       : 100 / 3.6;
     if (nextSpeed > maxPhysicalSpeedMs) {
       nextSpeed = maxPhysicalSpeedMs;
+    }
+
+    // Règle de passage sans arrêt en SANS VOYAGEURS / HORS SERVICE / DÉPÔT : <= 20 km/h + gong
+    if (atStation && noPaxModeNow && nextSpeed * 3.6 > 1.5 && engine.tram.doorState === 'CLOSED') {
+      const warnKey = `${atStation.id}-${engine.tram.activeCab}`;
+      if (!engine.warnedStationPassIds.has(warnKey)) {
+        const res = evaluateStationPassThroughRules({
+          isNoPax: true,
+          speedKmh: nextSpeed * 3.6,
+          lastGongAgoSec: engine.telemetry.simTimeSec - engine.lastGongAtSimSec,
+          hasStoppedAtStation: engine.playerStoppedAtPlatformSec > 2.0,
+        });
+        if (res.overspeed || res.missingGong) {
+          engine.warnedStationPassIds.add(warnKey);
+          const reasons: string[] = [];
+          if (res.overspeed) reasons.push(`vitesse > 20 km/h (${Math.round(nextSpeed * 3.6)} km/h)`);
+          if (res.missingGong) reasons.push('coup de gong [G] manquant');
+          engine.pushToast(
+            `Passage sans arrêt (${atStation.name}) : ${reasons.join(' et ')} !`,
+            'WARNING'
+          );
+        }
+      }
     }
 
     if (!engine.wasMoving && nextSpeed > 0.15 && engine.tram.powered) {

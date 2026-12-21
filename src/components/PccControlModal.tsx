@@ -33,6 +33,7 @@ import {
   PccDecisionCategory,
   PccTramDebugAction,
   PlayerRole,
+  PlayerServiceMode,
   SandboxSettings,
   SimulationSnapshot,
   StationSielInfo,
@@ -80,6 +81,7 @@ interface PccControlModalProps {
     tramId: string,
     action: 'HOLD_30' | 'EVACUATE_HLP' | 'RADIO_CALL'
   ) => void;
+  onSetPlayerServiceMode?: (mode: PlayerServiceMode) => void;
 }
 
 interface FleetEntry {
@@ -210,6 +212,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onStationAnnouncement,
   onStationIncidentAction,
   onTramExtraAction,
+  onSetPlayerServiceMode,
 }) => {
   const [selectionMode, setSelectionMode] = useState<'TRAM' | 'STATION'>('TRAM');
   const [selectedTramId, setSelectedTramId] = useState<string>('PLAYER');
@@ -2198,6 +2201,53 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                               : 'Confier conduite IA'}
                           </span>
                         </button>
+                      )}
+
+                      {selectedTram.isPlayer && onSetPlayerServiceMode && (
+                        <div className="mt-1 flex w-full flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-300/90 mr-1">
+                            Girouette / Mission :
+                          </span>
+                          {(
+                            [
+                              { mode: 'SANS_VOYAGEURS' as const, label: 'Sans voyageur' },
+                              { mode: 'HORS_SERVICE' as const, label: 'Hors service' },
+                              { mode: 'DEPOT' as const, label: 'Dépôt' },
+                              {
+                                mode: 'COMMERCIAL_FWD' as const,
+                                label: pccRegulation.provisionalTerminusName
+                                  ? `${pccRegulation.provisionalTerminusName} / ${snapshot.stations[snapshot.stations.length - 1]?.name ?? 'Dir. A'}`
+                                  : `Dir. ${snapshot.stations[snapshot.stations.length - 1]?.name ?? 'Dir. A'}`,
+                              },
+                              {
+                                mode: 'COMMERCIAL_REV' as const,
+                                label: `Dir. ${snapshot.stations[0]?.name ?? 'Dir. B'}`,
+                              },
+                            ] as const
+                          ).map((opt) => {
+                            const active = snapshot.tram.serviceMode === opt.mode;
+                            const isNoPax =
+                              opt.mode === 'SANS_VOYAGEURS' ||
+                              opt.mode === 'HORS_SERVICE' ||
+                              opt.mode === 'DEPOT';
+                            return (
+                              <button
+                                key={opt.mode}
+                                type="button"
+                                onClick={() => onSetPlayerServiceMode(opt.mode)}
+                                className={`min-h-[30px] rounded-lg border px-2 py-1 text-[11px] font-semibold transition whitespace-nowrap shrink-0 ${
+                                  active
+                                    ? isNoPax
+                                      ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                                      : 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                    : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:border-sky-400/60'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
 
                       {onSendToOrlyDepot &&

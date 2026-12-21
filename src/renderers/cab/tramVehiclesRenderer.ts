@@ -748,7 +748,7 @@ export function pushPlayerCitadisToItemsImpl(renderer: CabViewRenderer, items: {
               powered: tram.powered,
               braking: tram.speedMs < 0.2,
               hasDriver: false,
-              hazardFlash: false,
+              hazardFlash: Boolean((tram.hazardsOn || tram.damaged) && Math.floor(timeMs / 320) % 2 === 0),
               daylight: tod.daylight,
               damaged: endDamaged,
             });

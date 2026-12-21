@@ -12,7 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { formatServiceClock } from '../sim/t9LineData';
-import { SimulationSnapshot } from '../sim/types';
+import { PlayerServiceMode, SimulationSnapshot } from '../sim/types';
 
 type SaeivTab = 'MAP' | 'ANNOUNCEMENTS' | 'PCC';
 
@@ -30,6 +30,11 @@ interface SAEIVPanelProps {
   onAccidentChooseRemoval?: (mode: 'HLP_DEPOT' | 'TOW_DEPOT' | 'SIDING_CLEAR') => void;
   onAccidentClear?: () => void;
   onAccidentCancelHlp?: () => void;
+  onSetServiceMode?: (mode: PlayerServiceMode) => void;
+  onCollisionCallPcc?: () => void;
+  onCollisionAnnounce?: () => void;
+  onCollisionCut750v?: () => void;
+  onCollisionFinishMission?: () => void;
 }
 
 const ANNOUNCEMENT_PRESETS: { id: string; title: string; subtitle: string }[] = [
@@ -154,6 +159,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   onAccidentChooseRemoval,
   onAccidentClear,
   onAccidentCancelHlp,
+  onSetServiceMode,
+  onCollisionCallPcc,
+  onCollisionAnnounce,
+  onCollisionCut750v,
+  onCollisionFinishMission,
 }) => {
   const [activeTab, setActiveTab] = useState<SaeivTab>('MAP');
   const [incidentExpanded, setIncidentExpanded] = useState(false);
@@ -472,20 +482,19 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   ) => {
     const isNext = variant === 'NEXT';
     const isAnchor = variant === 'ANCHOR';
+    const isNoPaxManual =
+      tram.serviceMode === 'SANS_VOYAGEURS' ||
+      tram.serviceMode === 'HORS_SERVICE' ||
+      tram.serviceMode === 'DEPOT';
     const isBeyondTp =
       provOrder !== null && (isCabB ? st.order < provOrder : st.order > provOrder);
     const isManualSkip =
       snapshot.playerSkipNextStop &&
       snapshot.playerSkipTargetStationName === st.name;
-    const isSkipped = isBeyondTp || isManualSkip;
+    const isSkipped = isBeyondTp || isManualSkip || isNoPaxManual || evacuatedEmptyRun;
     const isProvTerm = provOrder !== null && st.order === provOrder;
     const isHlpPass =
-      evacuatedEmptyRun &&
-      tram.activeCab === 'A' &&
-      provOrder !== null &&
-      st.order > (anchorSt?.order ?? 0) &&
-      st.order < provOrder &&
-      !st.served;
+      (isNoPaxManual || evacuatedEmptyRun) && !isProvTerm;
     const cxPct = getCurveX(yPct);
 
     return (
@@ -533,7 +542,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
             )}
             {isHlpPass && (
               <div className="text-[8px] font-extrabold text-amber-300/90">
-                SANS ARRÊT (HLP)
+                {tram.serviceMode === 'HORS_SERVICE'
+                  ? 'HORS SERVICE'
+                  : tram.serviceMode === 'DEPOT'
+                    ? 'DÉPÔT'
+                    : 'SANS VOYAGEURS'}
               </div>
             )}
           </div>
@@ -590,20 +603,35 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               SAEIV · {snapshot.lineShortCode ?? 'T9'} · {tram.activeCab}
             </span>
             <span className="truncate text-[10px] font-semibold text-slate-200">
-              {evacuatedEmptyRun
-                ? `▸ HLP DEMI-TOUR : ${activeDestination?.name ?? ''}`
-                : effectiveTermStation
-                  ? `▸ TP : ${activeDestination?.name ?? ''}`
-                  : `▸ ${activeDestination?.name ?? `Ligne ${snapshot.lineShortCode ?? 'T9'}`}`}
+              {tram.serviceMode === 'HORS_SERVICE'
+                ? '▸ HORS SERVICE'
+                : tram.serviceMode === 'DEPOT'
+                  ? '▸ DÉPÔT'
+                  : tram.serviceMode === 'SANS_VOYAGEURS' || evacuatedEmptyRun
+                    ? '▸ SANS VOYAGEURS'
+                    : tram.serviceMode === 'COMMERCIAL_FWD'
+                      ? `▸ ${stations[stations.length - 1]?.name ?? ''}`
+                      : tram.serviceMode === 'COMMERCIAL_REV'
+                        ? `▸ ${stations[0]?.name ?? ''}`
+                        : effectiveTermStation
+                          ? `▸ TP : ${activeDestination?.name ?? ''}`
+                          : `▸ ${activeDestination?.name ?? `Ligne ${snapshot.lineShortCode ?? 'T9'}`}`}
             </span>
             {snapshot.playerSkipNextStop && snapshot.playerSkipTargetStationName && (
               <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
                 SAUT {snapshot.playerSkipTargetStationName}
               </span>
             )}
-            {evacuatedEmptyRun && (
+            {(tram.serviceMode === 'SANS_VOYAGEURS' ||
+              tram.serviceMode === 'HORS_SERVICE' ||
+              tram.serviceMode === 'DEPOT' ||
+              evacuatedEmptyRun) && (
               <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
-                SANS VOYAGEURS
+                {tram.serviceMode === 'HORS_SERVICE'
+                  ? 'HORS SERVICE'
+                  : tram.serviceMode === 'DEPOT'
+                    ? 'DÉPÔT'
+                    : 'SANS VOYAGEURS'}
               </span>
             )}
           </div>
@@ -853,125 +881,207 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
 
           {(activeTab === 'PCC' || (activeRadioIncident && incidentExpanded)) && (
             <div className="saeiv-scroll flex min-h-0 flex-1 w-full flex-col gap-1.5 overflow-y-auto overscroll-contain touch-pan-y p-2 pb-3">
-              {/* Procédure réaliste de retrait de rame & rétablissement trafic après accident / collision */}
-              {accidentRecovery?.active && (
-                <div className="shrink-0 rounded-lg border border-rose-400/80 bg-[#1B1016] p-2 shadow-lg">
-                  <div className="flex items-center justify-between gap-2 border-b border-rose-500/30 pb-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                      <span className="truncate font-display text-[11px] font-extrabold text-rose-200">
-                        {accidentRecovery.kind === 'VEHICLE_COLLISION'
-                          ? 'ACCIDENT VÉHICULE · RETRAIT RAME'
-                          : 'COLLISION RAME · RETRAIT VOIES'}
+              {/* Procédure réaliste 3 niveaux (FORTE / MOYENNE / LÉGÈRE) */}
+              {accidentRecovery?.active && (() => {
+                const sev = accidentRecovery.severity ?? 'MODERATE';
+                const sevLabel =
+                  sev === 'SEVERE'
+                    ? 'COLLISION FORTE'
+                    : sev === 'MODERATE'
+                      ? 'COLLISION MOYENNE'
+                      : 'COLLISION LÉGÈRE';
+                const sevBadgeCls =
+                  sev === 'SEVERE'
+                    ? 'bg-red-500/35 text-red-100 border border-red-400/60'
+                    : sev === 'MODERATE'
+                      ? 'bg-amber-500/30 text-amber-100 border border-amber-400/60'
+                      : 'bg-sky-500/25 text-sky-100 border border-sky-400/60';
+                const d = accidentRecovery.damageDetails;
+                const dmgItems: string[] = [];
+                if (d?.windshieldCracked) dmgItems.push('Pare-brise fissuré');
+                if (d?.fairingTorn) dmgItems.push('Carénage arraché');
+                if (d?.bogieDerailed) dmgItems.push('Bogie déraillé');
+                if (!d?.fairingTorn && d?.fairingDented) dmgItems.push('Carénage enfoncé');
+                if (d?.headlightBroken) dmgItems.push('Optique cassée');
+                if (d?.obstacleSensorDamaged) dmgItems.push('Capteur obstacle touché');
+                if (!d?.fairingDented && !d?.fairingTorn && d?.skirtScratched) dmgItems.push('Jupe avant rayée');
+
+                const constatRem = Math.max(0, Math.ceil(accidentRecovery.constatTimerSec ?? 0));
+
+                return (
+                  <div className="shrink-0 rounded-lg border border-rose-400/80 bg-[#1B1016] p-2 shadow-lg">
+                    <div className="flex items-center justify-between gap-2 border-b border-rose-500/30 pb-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        <span className="truncate font-display text-[11px] font-extrabold text-rose-100">
+                          {sevLabel}
+                        </span>
+                      </div>
+                      <span className={`shrink-0 rounded px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold ${sevBadgeCls}`}>
+                        {accidentRecovery.impactKmh ?? 0} km/h
                       </span>
                     </div>
-                    <span className="shrink-0 rounded bg-rose-500/25 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-rose-200">
-                      {accidentRecovery.isPartial ? 'PARCELLE' : 'LIGNE TOTALE'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[10px] leading-snug text-rose-100/95">
-                    {accidentRecovery.summary}
-                  </p>
-
-                  {accidentRecovery.step === 'ASSESS_AND_EVACUATE' && (
-                    <div className="mt-1.5 flex flex-col gap-1">
-                      <div className="text-[9px] font-bold text-amber-300">
-                        Étape 1/3 · Sécuriser & évacuer les voyageurs
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onAccidentEvacuate?.()}
-                        className="min-h-[34px] w-full rounded-md border border-amber-400/80 bg-amber-500/25 px-2.5 py-1.5 text-[10px] font-extrabold text-amber-100 transition hover:bg-amber-500/35 active:scale-[0.99]"
-                      >
-                        1. Sécuriser & évacuer la rame (secours alertés)
-                      </button>
-                    </div>
-                  )}
-
-                  {accidentRecovery.step === 'CHOOSE_REMOVAL' && (
-                    <div className="mt-1.5 flex flex-col gap-1">
-                      <div className="text-[9px] font-bold text-sky-300">
-                        Étape 2/3 · Choisir le retrait de la rame des voies
-                      </div>
-                      {accidentRecovery.involvingPlayer && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onAccidentChooseRemoval?.('HLP_DEPOT')}
-                            className="min-h-[32px] w-full rounded-md border border-sky-400/75 bg-sky-500/20 px-2.5 py-1 text-left text-[10px] font-bold text-sky-100 transition hover:bg-sky-500/30"
+                    <p className="mt-1 text-[10px] leading-snug text-rose-100/95">
+                      {accidentRecovery.summary}
+                    </p>
+                    {dmgItems.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {dmgItems.map((item) => (
+                          <span
+                            key={item}
+                            className="rounded bg-black/40 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200"
                           >
-                            Repartir en HLP vers le dépôt (max 20 km/h · aiguillages)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onAccidentChooseRemoval?.('SIDING_CLEAR')}
-                            className="min-h-[32px] w-full rounded-md border border-emerald-400/70 bg-emerald-500/15 px-2.5 py-1 text-left text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-500/25"
-                          >
-                            Dégager via aiguillage / Cab B (max 15 km/h)
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onAccidentChooseRemoval?.('TOW_DEPOT')}
-                        className="min-h-[32px] w-full rounded-md border border-rose-400/70 bg-rose-600/25 px-2.5 py-1 text-left text-[10px] font-bold text-rose-100 transition hover:bg-rose-600/35"
-                      >
-                        Remorquage direct vers le dépôt & évacuation débris
-                      </button>
-                    </div>
-                  )}
-
-                  {accidentRecovery.step === 'DRIVING_TO_DEPOT' && (
-                    <div className="mt-1.5 flex flex-col gap-1">
-                      <div className="flex items-center justify-between text-[9px] font-bold text-sky-200">
-                        <span>
-                          {accidentRecovery.removalMode === 'TOW_DEPOT'
-                            ? 'Remorquage vers dépôt en cours…'
-                            : accidentRecovery.removalMode === 'HLP_DEPOT'
-                              ? `HLP dépôt actif (max ${accidentRecovery.hlpMaxKmh} km/h)`
-                              : `Repli aiguillage actif (max ${accidentRecovery.hlpMaxKmh} km/h)`}
-                        </span>
-                        {accidentRecovery.removalMode === 'TOW_DEPOT' ? (
-                          <span className="font-mono-tabular text-amber-300">
-                            {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
+                            {item}
                           </span>
-                        ) : (
-                          <span className="font-mono-tabular text-amber-300">
-                            {Math.round(Math.abs(tram.s - accidentRecovery.contactS))} m dégagés
-                          </span>
-                        )}
+                        ))}
                       </div>
-                      {accidentRecovery.removalMode !== 'TOW_DEPOT' && (
+                    )}
+
+                    {/* Étape 1 : Appel PCC + Annonce micro + (Coupure 750V si forte) + Constat extérieur */}
+                    {accidentRecovery.step === 'ASSESS_AND_EVACUATE' && (
+                      <div className="mt-1.5 flex flex-col gap-1">
                         <div className="grid grid-cols-2 gap-1">
                           <button
                             type="button"
-                            onClick={() => onAccidentClear?.()}
-                            className="min-h-[30px] rounded-md border border-emerald-400/75 bg-emerald-600/30 px-2 py-1 text-[10px] font-bold text-emerald-100 hover:bg-emerald-600/45"
+                            onClick={() => onCollisionCallPcc?.()}
+                            className={`min-h-[30px] rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                              accidentRecovery.pccCalled
+                                ? 'border-emerald-400/70 bg-emerald-900/40 text-emerald-100'
+                                : 'border-amber-400/80 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                            }`}
                           >
-                            Dégager & rétablir
+                            {accidentRecovery.pccCalled ? '✓ PCC prévenu' : '1. Appel urgence PCC'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => onAccidentCancelHlp?.()}
-                            className="min-h-[30px] rounded-md border border-slate-600 bg-slate-800/80 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+                            onClick={() => onCollisionAnnounce?.()}
+                            className={`min-h-[30px] rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                              accidentRecovery.announcementMade
+                                ? 'border-emerald-400/70 bg-emerald-900/40 text-emerald-100'
+                                : 'border-sky-400/70 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30'
+                            }`}
                           >
-                            Changer d’option
+                            {accidentRecovery.announcementMade ? '✓ Annonce faite' : '2. Annonce micro'}
                           </button>
                         </div>
-                      )}
-                    </div>
-                  )}
 
-                  {accidentRecovery.step === 'CLEARING_DEBRIS' && (
-                    <div className="mt-1.5 flex items-center justify-between rounded bg-emerald-950/50 px-2 py-1.5 text-[10px] font-bold text-emerald-200">
-                      <span>Nettoyage débris & contrôle des rails…</span>
-                      <span className="font-mono-tabular">
-                        {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
+                        {sev === 'SEVERE' && (
+                          <button
+                            type="button"
+                            onClick={() => onCollisionCut750v?.()}
+                            disabled={Boolean(accidentRecovery.power750vCut)}
+                            className={`min-h-[30px] w-full rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                              accidentRecovery.power750vCut
+                                ? 'border-emerald-400/60 bg-emerald-950/50 text-emerald-200'
+                                : 'border-red-400/80 bg-red-600/35 text-red-100 hover:bg-red-600/50'
+                            }`}
+                          >
+                            {accidentRecovery.power750vCut
+                              ? '✓ 750V coupé & voie voisine neutralisée (portes libres)'
+                              : '3. Couper 750V & neutraliser voie voisine'}
+                          </button>
+                        )}
+
+                        {!accidentRecovery.inspectionDone && (
+                          <div className="flex items-center justify-between rounded border border-amber-500/40 bg-amber-950/40 px-2 py-1 text-[9px] font-semibold text-amber-100">
+                            <span>
+                              {sev === 'SEVERE' && !accidentRecovery.power750vCut
+                                ? 'Attente coupure 750V avant sortie'
+                                : tram.controlMode === 'WALKING'
+                                  ? 'Constat en gilet haute visibilité…'
+                                  : 'Sortez en gilet [L] pour le constat'}
+                            </span>
+                            <span className="font-mono-tabular font-bold text-amber-300">
+                              {constatRem} s
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Étape 2 (MOYENNE / LÉGÈRE) : Rejoindre la prochaine station et débarquer */}
+                    {accidentRecovery.step === 'DRIVE_TO_NEXT_STATION_HLP' && (
+                      <div className="mt-1.5 flex flex-col gap-1">
+                        <div className="text-[10px] font-bold text-sky-200">
+                          Rejoignez {accidentRecovery.nextStationDisembarkName ?? 'la prochaine station'} (
+                          {sev === 'MODERATE' ? 'max 20 km/h' : 'vitesse normale'}), passez en Sans voyageurs et débarquez tout le monde.
+                        </div>
+                        {onSetServiceMode && tram.serviceMode !== 'SANS_VOYAGEURS' && (
+                          <button
+                            type="button"
+                            onClick={() => onSetServiceMode('SANS_VOYAGEURS')}
+                            className="min-h-[30px] w-full rounded-md border border-amber-400/80 bg-amber-500/25 px-2 py-1 text-[10px] font-bold text-amber-100 hover:bg-amber-500/35"
+                          >
+                            Passer la girouette en SANS VOYAGEURS
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Étape 3 (MOYENNE / LÉGÈRE) : Vers tiroir ou dépôt SMR */}
+                    {accidentRecovery.step === 'ROUTE_TO_SIDING_OR_DEPOT' && (
+                      <div className="mt-1.5 flex flex-col gap-1">
+                        <div className="text-[10px] font-bold text-emerald-200">
+                          {accidentRecovery.targetDestinationLabel}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onAccidentClear?.()}
+                          className="min-h-[30px] w-full rounded-md border border-emerald-400/75 bg-emerald-600/30 px-2 py-1 text-[10px] font-bold text-emerald-100 hover:bg-emerald-600/45"
+                        >
+                          Confirmer l’arrivée & clôturer l’incident
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Fin de mission (COLLISION FORTE) */}
+                    {accidentRecovery.step === 'END_MISSION_RELIEF' && (
+                      <div className="mt-1.5 flex flex-col gap-1">
+                        <div className="text-[10px] font-bold text-rose-200">
+                          Rame inapte à rouler — relève conducteur sur place.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onCollisionFinishMission?.()}
+                          className="min-h-[32px] w-full rounded-md border border-rose-400 bg-rose-600/40 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-rose-600/55"
+                        >
+                          Fin de service / Récapitulatif
+                        </button>
+                      </div>
+                    )}
+
+                    {accidentRecovery.step === 'CHOOSE_REMOVAL' && (
+                      <div className="mt-1.5 flex flex-col gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onAccidentChooseRemoval?.('TOW_DEPOT')}
+                          className="min-h-[32px] w-full rounded-md border border-rose-400/70 bg-rose-600/25 px-2.5 py-1 text-left text-[10px] font-bold text-rose-100 transition hover:bg-rose-600/35"
+                        >
+                          Remorquage direct vers le dépôt & évacuation débris
+                        </button>
+                      </div>
+                    )}
+
+                    {accidentRecovery.step === 'DRIVING_TO_DEPOT' && (
+                      <div className="mt-1.5 flex items-center justify-between text-[9px] font-bold text-sky-200">
+                        <span>Remorquage vers dépôt en cours…</span>
+                        <span className="font-mono-tabular text-amber-300">
+                          {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
+                        </span>
+                      </div>
+                    )}
+
+                    {accidentRecovery.step === 'CLEARING_DEBRIS' && (
+                      <div className="mt-1.5 flex items-center justify-between rounded bg-emerald-950/50 px-2 py-1.5 text-[10px] font-bold text-emerald-200">
+                        <span>Nettoyage débris & contrôle des rails…</span>
+                        <span className="font-mono-tabular">
+                          {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Incident radio à choix multiples pleine largeur SAEIV */}
               {activeRadioIncident && (
@@ -1210,6 +1320,76 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                   <span className="truncate">Affluence</span>
                 </button>
               </div>
+
+              {onSetServiceMode && (
+                <div className="shrink-0 rounded-lg border border-slate-700/80 bg-[#0E1722] p-1.5">
+                  <div className="mb-1 text-[9px] font-extrabold uppercase tracking-wide text-slate-400">
+                    Girouette / Mission (manuel)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        {
+                          mode: 'SANS_VOYAGEURS' as const,
+                          label: 'Sans voy.',
+                        },
+                        {
+                          mode: 'HORS_SERVICE' as const,
+                          label: 'Hors serv.',
+                        },
+                        {
+                          mode: 'DEPOT' as const,
+                          label: 'Dépôt',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = tram.serviceMode === opt.mode;
+                      return (
+                        <button
+                          key={opt.mode}
+                          type="button"
+                          onClick={() => onSetServiceMode(opt.mode)}
+                          className={`rounded border px-1.5 py-1 text-[9px] font-bold transition ${
+                            active
+                              ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                              : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-amber-400/60'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onSetServiceMode('COMMERCIAL_FWD')}
+                      className={`truncate rounded border px-1.5 py-1 text-[9px] font-bold transition ${
+                        tram.serviceMode === 'COMMERCIAL_FWD' ||
+                        (!tram.serviceMode && tram.activeCab === 'A' && !evacuatedEmptyRun)
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                          : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-sky-400/60'
+                      }`}
+                    >
+                      {pccRegulation.provisionalTerminusName
+                        ? `${pccRegulation.provisionalTerminusName} / ${stations[stations.length - 1]?.name ?? 'Dir. A'}`
+                        : `Dir. ${stations[stations.length - 1]?.name ?? 'Terminus A'}`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetServiceMode('COMMERCIAL_REV')}
+                      className={`truncate rounded border px-1.5 py-1 text-[9px] font-bold transition ${
+                        tram.serviceMode === 'COMMERCIAL_REV' ||
+                        (!tram.serviceMode && tram.activeCab === 'B' && !evacuatedEmptyRun)
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                          : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-sky-400/60'
+                      }`}
+                    >
+                      Dir. {stations[0]?.name ?? 'Terminus B'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -27,6 +27,12 @@ const LOOK_ONLY_METHODS = new Set([
 const FULL_SIEL_METHODS = new Set([
   'switchToCab',
   'switchActiveCabFree',
+  'setPlayerServiceMode',
+  'callPccForCollision',
+  'announceCollision',
+  'cut750vForCollision',
+  'completeCollisionInspection',
+  'finishCollisionMission',
   'setSandboxTimeScale',
   'setPccMode',
   'setPccRegulationMode',
