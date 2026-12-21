@@ -72,6 +72,55 @@ interface AiContinuousChannel {
   brakeGain: GainNode;
 }
 
+export interface AudioWorkerEvent {
+  method:
+    | 'setTimeScale'
+    | 'playTurnoutClatter'
+    | 'playCrossingClack'
+    | 'playSwitchMotorThrow'
+    | 'playManipulatorDetent'
+    | 'playSwitchClick'
+    | 'playWiperStroke'
+    | 'playParkingBrakeRelease'
+    | 'playBrakeStopSqueak'
+    | 'playWheelSlipChirp'
+    | 'playSacDetectionPing'
+    | 'playSignalOpenChime'
+    | 'playSignalWarningTone'
+    | 'playSaeivDepartureBeep'
+    | 'playThunderClap'
+    | 'playAirportPlaneFlyover'
+    | 'playCatenarySectionClick'
+    | 'playBreakerTrip'
+    | 'playBreakerClose'
+    | 'playTrackBrakeClamp'
+    | 'playPassingTramWhoosh'
+    | 'playSeatSwivel'
+    | 'playGong'
+    | 'playHorn'
+    | 'playSncfHorn'
+    | 'playLevelCrossingBell'
+    | 'playDoorChime'
+    | 'playHarshForceCloseSound'
+    | 'playCrashBoom'
+    | 'playEmergencyAlarm'
+    | 'playDoorBlockedBeep'
+    | 'playPassingWhoosh'
+    | 'playIdfmJingle'
+    | 'playPowerToggle'
+    | 'playCabDoor'
+    | 'playFootstep'
+    | 'playRadioChirp'
+    | 'playVacmaWarning'
+    | 'playVacmaAck'
+    | 'playEmergencySiren'
+    | 'playPrecisionStopChime'
+    | 'playPassengerAlarmBuzzer'
+    | 'speakAnnouncement'
+    | 'clearSpeechQueue';
+  args: unknown[];
+}
+
 class TramAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -161,9 +210,44 @@ class TramAudioEngine {
   private lastTramTracker: TramAudioTrackerFn | undefined = undefined;
   private forceInstantNextFrame = false;
   private timeScale = 1;
+  private workerCaptureMode = false;
+  private workerEventQueue: AudioWorkerEvent[] = [];
+
+  public setWorkerCaptureMode(enabled: boolean) {
+    this.workerCaptureMode = enabled;
+    if (!enabled) {
+      this.workerEventQueue.length = 0;
+    }
+  }
+
+  public drainWorkerEvents(): AudioWorkerEvent[] {
+    if (this.workerEventQueue.length === 0) return [];
+    const copy = this.workerEventQueue.slice();
+    this.workerEventQueue.length = 0;
+    return copy;
+  }
+
+  public replayWorkerEvents(events: AudioWorkerEvent[]) {
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      const fn = (this as unknown as Record<string, (...a: unknown[]) => void>)[ev.method];
+      if (typeof fn === 'function') {
+        fn.apply(this, ev.args);
+      }
+    }
+  }
+
+  private emitWorkerEvent(method: AudioWorkerEvent['method'], args: unknown[]): boolean {
+    if (!this.workerCaptureMode) return false;
+    if (this.workerEventQueue.length < 128) {
+      this.workerEventQueue.push({ method, args });
+    }
+    return true;
+  }
 
   public setTimeScale(scale: number) {
     this.timeScale = Number.isFinite(scale) ? Math.max(1, Math.min(20, scale)) : 1;
+    this.emitWorkerEvent('setTimeScale', [this.timeScale]);
   }
 
   public getTimeScale(): number {
@@ -845,6 +929,28 @@ class TramAudioEngine {
     return Math.max(0.18, Math.min(1, 0.35 + distScale * 0.65));
   }
 
+  /**
+   * Déconnecte et détruit automatiquement les nœuds audio temporaires une fois la lecture terminée.
+   * Évite toute accumulation de nœuds et fuite mémoire sur de longues sessions.
+   */
+  private autoCleanup(
+    source: AudioScheduledSourceNode,
+    ...downstreamNodes: (AudioNode | null | undefined)[]
+  ) {
+    source.onended = () => {
+      try {
+        source.disconnect();
+      } catch {}
+      for (const node of downstreamNodes) {
+        if (node) {
+          try {
+            node.disconnect();
+          } catch {}
+        }
+      }
+    };
+  }
+
   private acquireSpatialSlot(
     bus: 'EXT' | 'INT',
     durationSec: number,
@@ -1118,6 +1224,7 @@ class TramAudioEngine {
   }
 
   public clearSpeechQueue() {
+    if (this.emitWorkerEvent('clearSpeechQueue', [])) return;
     this.speechQueue = [];
     this.isSpeaking = false;
     this.activeUtterance = null;
@@ -1560,6 +1667,7 @@ class TramAudioEngine {
         g.connect(dest);
         osc.start(t);
         osc.stop(t + dur(0.055));
+        this.autoCleanup(osc, g);
       });
     } else if (roll < 0.64 && this.noiseBuf) {
       const rustleSrc = this.ctx.createBufferSource();
@@ -1576,6 +1684,7 @@ class TramAudioEngine {
       hp.connect(rg);
       rg.connect(dest);
       rustleSrc.start(now, Math.random() * 1.2, dur(0.16));
+      this.autoCleanup(rustleSrc, hp, rg);
 
       if (Math.random() < 0.55) {
         const thud = this.ctx.createOscillator();
@@ -1589,6 +1698,7 @@ class TramAudioEngine {
         tg.connect(dest);
         thud.start(now + dur(0.04));
         thud.stop(now + dur(0.13));
+        this.autoCleanup(thud, tg);
       }
     } else if (this.noiseBuf) {
       const syllables = 2 + (Math.random() > 0.5 ? 1 : 0);
@@ -1609,6 +1719,7 @@ class TramAudioEngine {
         bp.connect(sg);
         sg.connect(dest);
         sSrc.start(t, Math.random() * 1.3, dur(0.085));
+        this.autoCleanup(sSrc, bp, sg);
       }
     }
   }
@@ -1638,6 +1749,7 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.032));
+      this.autoCleanup(osc, filter, gain);
     }
   }
 
@@ -1661,10 +1773,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.06));
+      this.autoCleanup(osc, gain);
     });
   }
 
   public playTurnoutClatter(speedKmh = 20, isTrackChange = true, volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playTurnoutClatter', [speedKmh, isTrackChange, volumeScale, pan, source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
@@ -1692,6 +1806,7 @@ class TramAudioEngine {
       thumpG.connect(dest);
       thump.start(t);
       thump.stop(t + dur(0.07));
+      this.autoCleanup(thump, thumpG);
 
       const ring = this.ctx.createOscillator();
       const ringG = this.ctx.createGain();
@@ -1704,6 +1819,7 @@ class TramAudioEngine {
       ringG.connect(dest);
       ring.start(t);
       ring.stop(t + dur(0.1));
+      this.autoCleanup(ring, ringG);
     });
 
     if (this.noiseBuf) {
@@ -1722,6 +1838,7 @@ class TramAudioEngine {
       ng.connect(dest);
       src.start(now);
       src.stop(now + dur(0.38));
+      this.autoCleanup(src, bp, ng);
     }
 
     if (this.lastListener.insideTramId !== null && (!source?.tramId || source.tramId === this.lastListener.insideTramId)) {
@@ -1740,6 +1857,7 @@ class TramAudioEngine {
       this.playTurnoutClatter(speedKmh, kind === 'DOUBLE_TRACK', volumeScale, pan, source);
       return;
     }
+    if (this.emitWorkerEvent('playCrossingClack', [speedKmh, kind, volumeScale, pan, source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
@@ -1764,6 +1882,7 @@ class TramAudioEngine {
       thumpG.connect(dest);
       thump.start(t);
       thump.stop(t + dur(0.052));
+      this.autoCleanup(thump, thumpG);
 
       const clack = this.ctx.createOscillator();
       const clackG = this.ctx.createGain();
@@ -1776,6 +1895,7 @@ class TramAudioEngine {
       clackG.connect(dest);
       clack.start(t);
       clack.stop(t + dur(0.064));
+      this.autoCleanup(clack, clackG);
     }
 
     if (this.lastListener.insideTramId !== null && (!source?.tramId || source.tramId === this.lastListener.insideTramId)) {
@@ -1784,6 +1904,7 @@ class TramAudioEngine {
   }
 
   public playSwitchMotorThrow(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playSwitchMotorThrow', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(0.14), 1, source, volumeScale, pan);
@@ -1800,9 +1921,11 @@ class TramAudioEngine {
     g.connect(dest);
     clack.start(now);
     clack.stop(now + dur(0.12));
+    this.autoCleanup(clack, g);
   }
 
   public playManipulatorDetent(notch: number) {
+    if (this.emitWorkerEvent('playManipulatorDetent', [notch])) return;
     this.init();
     const dest = this.getIntTarget(0);
     if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.04, 3)) return;
@@ -1819,9 +1942,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.035);
+    this.autoCleanup(osc, gain);
   }
 
   public playSwitchClick(heavy = false) {
+    if (this.emitWorkerEvent('playSwitchClick', [heavy])) return;
     this.init();
     const dest = this.getIntTarget(0);
     if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.035, 3)) return;
@@ -1837,9 +1962,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + 0.03);
+    this.autoCleanup(osc, gain);
   }
 
   public playWiperStroke(fast: boolean) {
+    if (this.emitWorkerEvent('playWiperStroke', [fast])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.getIntTarget(0);
     if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(dur(0.1), 1)) return;
@@ -1855,9 +1982,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.1));
+    this.autoCleanup(osc, gain);
   }
 
   public playParkingBrakeRelease(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playParkingBrakeRelease', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(0.28), 2, source, volumeScale, pan);
@@ -1877,6 +2006,7 @@ class TramAudioEngine {
       g.connect(dest);
       src.start(now);
       src.stop(now + dur(0.26));
+      this.autoCleanup(src, filter, g);
     }
     const clunk = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
@@ -1889,9 +2019,11 @@ class TramAudioEngine {
     cg.connect(dest);
     clunk.start(now);
     clunk.stop(now + dur(0.09));
+    this.autoCleanup(clunk, cg);
   }
 
   public playBrakeStopSqueak(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playBrakeStopSqueak', [volumeScale, pan, source])) return;
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
     const dest = this.acquireSpatialSlot('EXT', dur(0.26), 2, source, volumeScale, pan);
@@ -1909,6 +2041,7 @@ class TramAudioEngine {
     sg.connect(dest);
     squeak.start(now);
     squeak.stop(now + dur(0.2));
+    this.autoCleanup(squeak, sg);
 
     const lockAt = now + 0.14 * inv;
     const lock = this.ctx.createOscillator();
@@ -1922,9 +2055,11 @@ class TramAudioEngine {
     lg.connect(dest);
     lock.start(lockAt);
     lock.stop(lockAt + dur(0.1));
+    this.autoCleanup(lock, lg);
   }
 
   public playWheelSlipChirp(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playWheelSlipChirp', [volumeScale, pan, source])) return;
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
     const dest = this.acquireSpatialSlot('EXT', dur(0.22), 2, source, volumeScale, pan);
@@ -1942,9 +2077,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.19));
+    this.autoCleanup(osc, gain);
   }
 
   public playSacDetectionPing() {
+    if (this.emitWorkerEvent('playSacDetectionPing', [])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.08), 2);
     if (!this.ctx || !dest || this.muted) return;
@@ -1959,9 +2096,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.075));
+    this.autoCleanup(osc, gain);
   }
 
   public playSignalOpenChime() {
+    if (this.emitWorkerEvent('playSignalOpenChime', [])) return;
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.016, sec * inv);
     const dest = this.acquireSpatialSlot('INT', dur(0.2), 2);
@@ -1980,10 +2119,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.12));
+      this.autoCleanup(osc, gain);
     });
   }
 
   public playSignalWarningTone() {
+    if (this.emitWorkerEvent('playSignalWarningTone', [])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.1), 2);
     if (!this.ctx || !dest || this.muted) return;
@@ -1998,9 +2139,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.09));
+    this.autoCleanup(osc, gain);
   }
 
   public playSaeivDepartureBeep(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playSaeivDepartureBeep', [volumeScale, pan, source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.02, sec * inv);
@@ -2020,10 +2163,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.27));
+      this.autoCleanup(osc, gain);
     });
   }
 
   public playThunderClap() {
+    if (this.emitWorkerEvent('playThunderClap', [])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(1.95), 1);
     if (!this.ctx || !dest || this.muted || !this.noiseBuf) return;
@@ -2043,9 +2188,11 @@ class TramAudioEngine {
     gain.connect(dest);
     src.start(now);
     src.stop(now + dur(1.95));
+    this.autoCleanup(src, filter, gain);
   }
 
   public playAirportPlaneFlyover() {
+    if (this.emitWorkerEvent('playAirportPlaneFlyover', [])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(2.35), 1);
     if (!this.ctx || !dest || this.muted || !this.noiseBuf) return;
@@ -2065,9 +2212,11 @@ class TramAudioEngine {
     gain.connect(dest);
     src.start(now);
     src.stop(now + dur(2.35));
+    this.autoCleanup(src, filter, gain);
   }
 
   public playCatenarySectionClick(volumeScale = 1.0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playCatenarySectionClick', [volumeScale, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.08), 2, source, volumeScale, 0);
@@ -2084,9 +2233,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.06));
+    this.autoCleanup(osc, gain);
   }
 
   public playBreakerTrip(volumeScale = 1.0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playBreakerTrip', [volumeScale, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.2), 3, source, volumeScale, 0);
@@ -2103,6 +2254,7 @@ class TramAudioEngine {
     clackGain.connect(dest);
     clack.start(now);
     clack.stop(now + dur(0.17));
+    this.autoCleanup(clack, clackGain);
 
     if (this.noiseBuf) {
       const arc = this.ctx.createBufferSource();
@@ -2119,10 +2271,12 @@ class TramAudioEngine {
       ag.connect(dest);
       arc.start(now);
       arc.stop(now + dur(0.1));
+      this.autoCleanup(arc, bp, ag);
     }
   }
 
   public playBreakerClose(source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playBreakerClose', [source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.18), 3, source, 1.0, 0);
@@ -2140,9 +2294,11 @@ class TramAudioEngine {
     g.connect(dest);
     thud.start(now);
     thud.stop(now + dur(0.15));
+    this.autoCleanup(thud, g);
   }
 
   public playTrackBrakeClamp(volumeScale = 1.0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playTrackBrakeClamp', [volumeScale, source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
@@ -2163,10 +2319,12 @@ class TramAudioEngine {
       g.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.13));
+      this.autoCleanup(osc, g);
     });
   }
 
   public playPassingTramWhoosh(relativeSpeedKmh = 60, volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playPassingTramWhoosh', [relativeSpeedKmh, volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(0.82), 2, source, volumeScale, pan);
@@ -2189,9 +2347,11 @@ class TramAudioEngine {
     g.connect(dest);
     src.start(now);
     src.stop(now + dur(0.8));
+    this.autoCleanup(src, bp, g);
   }
 
   public playSeatSwivel() {
+    if (this.emitWorkerEvent('playSeatSwivel', [])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.18), 2);
@@ -2208,6 +2368,7 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.16));
+    this.autoCleanup(osc, gain);
   }
 
   /**
@@ -2287,6 +2448,7 @@ class TramAudioEngine {
   }
 
   public playGong(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playGong', [volumeScale, pan, source])) return;
     this.init();
     const sfxScale = this.getSfxSpeedScale();
     const gongSpeed = Math.min(2.2, 1 + (sfxScale - 1) * 0.4);
@@ -2311,6 +2473,7 @@ class TramAudioEngine {
       bodyFilter.connect(gain);
       gain.connect(dest);
       src.start(now);
+      this.autoCleanup(src, bodyFilter, gain);
       return;
     }
 
@@ -2324,9 +2487,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.58));
+    this.autoCleanup(osc, gain);
   }
 
   public playHorn(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playHorn', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(0.52), 3, source, volumeScale, pan);
@@ -2349,10 +2514,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(now);
       osc.stop(now + dur(0.5));
+      this.autoCleanup(osc, filter, gain);
     });
   }
 
   public playSncfHorn(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playSncfHorn', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(0.66), 3, source, volumeScale, pan);
@@ -2386,10 +2553,13 @@ class TramAudioEngine {
       sub.start(now);
       osc.stop(now + dur(0.65));
       sub.stop(now + dur(0.65));
+      this.autoCleanup(osc, filter, gain);
+      this.autoCleanup(sub);
     });
   }
 
   public playLevelCrossingBell(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playLevelCrossingBell', [volumeScale, pan, source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
@@ -2413,11 +2583,13 @@ class TramAudioEngine {
         g.connect(dest);
         osc.start(t);
         osc.stop(t + dur(0.26));
+        this.autoCleanup(osc, g);
       });
     });
   }
 
   public playDoorChime(closing: boolean, volumeScale = 1.0, timeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playDoorChime', [closing, volumeScale, timeScale, pan, source])) return;
     this.init();
     const ts = this.getSfxSpeedScale(timeScale);
     const inv = 1 / ts;
@@ -2439,6 +2611,7 @@ class TramAudioEngine {
       latchG.connect(dest);
       latch.start(now);
       latch.stop(now + dur(0.12));
+      this.autoCleanup(latch, latchG);
 
       if (this.noiseBuf) {
         const hiss = this.ctx.createBufferSource();
@@ -2455,6 +2628,7 @@ class TramAudioEngine {
         hg.connect(dest);
         hiss.start(hStart);
         hiss.stop(now + dur(0.3));
+        this.autoCleanup(hiss, hp, hg);
       }
 
       const motor = this.ctx.createOscillator();
@@ -2472,6 +2646,7 @@ class TramAudioEngine {
       motorG.connect(dest);
       motor.start(mStart);
       motor.stop(now + dur(2.95));
+      this.autoCleanup(motor, motorG);
 
       const creak = this.ctx.createOscillator();
       const creakFilter = this.ctx.createBiquadFilter();
@@ -2493,6 +2668,7 @@ class TramAudioEngine {
       creakG.connect(dest);
       creak.start(cStart);
       creak.stop(now + dur(2.2));
+      this.autoCleanup(creak, creakFilter, creakG);
 
       const endStop = this.ctx.createOscillator();
       const endG = this.ctx.createGain();
@@ -2506,6 +2682,7 @@ class TramAudioEngine {
       endG.connect(dest);
       endStop.start(eStart);
       endStop.stop(now + dur(3.04));
+      this.autoCleanup(endStop, endG);
     } else {
       // Avertisseur de fermeture réaliste type tramway Citadis (Île-de-France) :
       // 1) Buzzer/ronfleur bi-tonal net et rythmé (double-impulsions de haut-parleur de porte)
@@ -2555,6 +2732,13 @@ class TramAudioEngine {
         oscHarm.start(t);
         oscMain.stop(t + dur(0.24));
         oscHarm.stop(t + dur(0.24));
+        const isLastBeep = i === beepCount - 1;
+        this.autoCleanup(
+          oscMain,
+          env,
+          ...(isLastBeep ? [speakerFilter, speakerWarm] : [])
+        );
+        this.autoCleanup(oscHarm, harmGain);
       }
 
       // 2) Impulsion pneumatique de déverrouillage & amorce du vantail (à ~2,12 s)
@@ -2576,6 +2760,7 @@ class TramAudioEngine {
         pneuG.connect(dest);
         pneu.start(pneuStart);
         pneu.stop(pneuStart + dur(0.24));
+        this.autoCleanup(pneu, pneuF, pneuG);
       }
 
       // 3) Servomoteur électrique discret & glissement sur rail (2,20 s -> 4,35 s)
@@ -2600,6 +2785,7 @@ class TramAudioEngine {
       motorG.connect(dest);
       motor.start(mStart);
       motor.stop(mStart + dur(motorDur + 0.06));
+      this.autoCleanup(motor, motorLP, motorG);
 
       // Roulement mécanique des galets dans le rail supérieur
       if (this.noiseBuf) {
@@ -2621,6 +2807,7 @@ class TramAudioEngine {
         railG.connect(dest);
         slideRail.start(mStart);
         slideRail.stop(mStart + dur(motorDur + 0.06));
+        this.autoCleanup(slideRail, railF, railG);
       }
 
       // 4) Accostage feutré des joints caoutchouc + double clic-clac du verrou électromécanique (4,35 s)
@@ -2636,6 +2823,7 @@ class TramAudioEngine {
       sealThudG.connect(dest);
       sealThud.start(sealAt);
       sealThud.stop(sealAt + dur(0.19));
+      this.autoCleanup(sealThud, sealThudG);
 
       if (this.noiseBuf) {
         const rubberBump = this.ctx.createBufferSource();
@@ -2651,6 +2839,7 @@ class TramAudioEngine {
         rbG.connect(dest);
         rubberBump.start(sealAt);
         rubberBump.stop(sealAt + dur(0.11));
+        this.autoCleanup(rubberBump, rbF, rbG);
       }
 
       // Double cliquetis sec du verrouillage de porte (pêne + gâche)
@@ -2675,11 +2864,13 @@ class TramAudioEngine {
         clG.connect(dest);
         cl.start(ct);
         cl.stop(ct + dur(0.05));
+        this.autoCleanup(cl, clF, clG);
       }
     }
   }
 
   public playHarshForceCloseSound(volumeScale = 1.0, timeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playHarshForceCloseSound', [volumeScale, timeScale, pan, source])) return;
     this.init();
     const ts = this.getSfxSpeedScale(timeScale);
     const inv = 1 / ts;
@@ -2708,6 +2899,7 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.155));
+      this.autoCleanup(osc, filter, gain);
     }
 
     if (this.noiseBuf) {
@@ -2726,6 +2918,7 @@ class TramAudioEngine {
       hg.connect(dest);
       hiss.start(hStart);
       hiss.stop(hStart + dur(0.78));
+      this.autoCleanup(hiss, hp, hg);
     }
 
     const lockAt = now + 1.35 * inv;
@@ -2744,6 +2937,7 @@ class TramAudioEngine {
     boomSubG.connect(dest);
     boomSub.start(lockAt);
     boomSub.stop(lockAt + dur(0.34));
+    this.autoCleanup(boomSub, filter, boomSubG);
 
     const metalClack = this.ctx.createOscillator();
     const metalClackG = this.ctx.createGain();
@@ -2756,9 +2950,11 @@ class TramAudioEngine {
     metalClackG.connect(dest);
     metalClack.start(lockAt + 0.005 * inv);
     metalClack.stop(lockAt + dur(0.15));
+    this.autoCleanup(metalClack, metalClackG);
   }
 
   public playCrashBoom(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playCrashBoom', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(1.48), 3, source, Math.max(0.1, Math.min(1.4, volumeScale)), pan);
@@ -2776,6 +2972,7 @@ class TramAudioEngine {
     subGain.connect(dest);
     subOsc.start(now);
     subOsc.stop(now + dur(1.45));
+    this.autoCleanup(subOsc, subGain);
 
     const metalOsc = this.ctx.createOscillator();
     const metalGain = this.ctx.createGain();
@@ -2794,6 +2991,7 @@ class TramAudioEngine {
     metalGain.connect(dest);
     metalOsc.start(now);
     metalOsc.stop(now + dur(1.15));
+    this.autoCleanup(metalOsc, metalFilter, metalGain);
 
     if (this.noiseBuf) {
       const crashNoise = this.ctx.createBufferSource();
@@ -2811,10 +3009,12 @@ class TramAudioEngine {
       ng.connect(dest);
       crashNoise.start(now);
       crashNoise.stop(now + dur(1.0));
+      this.autoCleanup(crashNoise, bp, ng);
     }
   }
 
   public playEmergencyAlarm(source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playEmergencyAlarm', [source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.015, sec * inv);
@@ -2833,10 +3033,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(start);
       osc.stop(start + dur(0.13));
+      this.autoCleanup(osc, gain);
     }
   }
 
   public playDoorBlockedBeep(volumeScale = 1.0, timeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playDoorBlockedBeep', [volumeScale, timeScale, pan, source])) return;
     this.init();
     const ts = this.getSfxSpeedScale(timeScale);
     const inv = 1 / ts;
@@ -2857,10 +3059,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(t);
       osc.stop(t + dur + 0.004);
+      this.autoCleanup(osc, gain);
     });
   }
 
   public playPassingWhoosh(relativeSpeedMs: number, volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playPassingWhoosh', [relativeSpeedMs, volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('EXT', dur(0.45), 2, source, volumeScale, pan);
@@ -2879,9 +3083,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.44));
+    this.autoCleanup(osc, gain);
   }
 
   public playIdfmJingle(source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playIdfmJingle', [source])) return;
     this.init();
     const inv = 1 / this.getVoiceSpeedScale();
     const dur = (sec: number) => Math.max(0.03, sec * inv);
@@ -2903,10 +3109,12 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(start);
       osc.stop(start + dur(0.48));
+      this.autoCleanup(osc, gain);
     });
   }
 
   public playPowerToggle(poweringOn: boolean) {
+    if (this.emitWorkerEvent('playPowerToggle', [poweringOn])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
@@ -2925,6 +3133,7 @@ class TramAudioEngine {
     clackG.connect(dest);
     clack.start(now);
     clack.stop(now + dur(0.1));
+    this.autoCleanup(clack, clackG);
 
     if (poweringOn) {
       const servo = this.ctx.createOscillator();
@@ -2939,6 +3148,7 @@ class TramAudioEngine {
       sg.connect(dest);
       servo.start(sAt);
       servo.stop(now + dur(0.5));
+      this.autoCleanup(servo, sg);
     }
 
     const hum = this.ctx.createOscillator();
@@ -2955,6 +3165,7 @@ class TramAudioEngine {
       humG.connect(dest);
       hum.start(hAt);
       hum.stop(now + dur(0.9));
+      this.autoCleanup(hum, humG);
     } else {
       const hAt = now + 0.05 * inv;
       hum.frequency.setValueAtTime(380, hAt);
@@ -2965,10 +3176,12 @@ class TramAudioEngine {
       humG.connect(dest);
       hum.start(hAt);
       hum.stop(now + dur(0.9));
+      this.autoCleanup(hum, humG);
     }
   }
 
   public playCabDoor() {
+    if (this.emitWorkerEvent('playCabDoor', [])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.15), 2);
@@ -2985,9 +3198,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.14));
+    this.autoCleanup(osc, gain);
   }
 
   public playFootstep(surface: 'SALOON' | 'CONCRETE' | 'BALLAST' = 'CONCRETE') {
+    if (this.emitWorkerEvent('playFootstep', [surface])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot(surface === 'SALOON' ? 'INT' : 'EXT', dur(0.07), 1);
     if (!this.ctx || !dest || this.muted) return;
@@ -3015,9 +3230,11 @@ class TramAudioEngine {
     gain.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.06));
+    this.autoCleanup(osc, gain);
   }
 
   public playRadioChirp(outbound = true) {
+    if (this.emitWorkerEvent('playRadioChirp', [outbound])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
@@ -3038,10 +3255,12 @@ class TramAudioEngine {
       g.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.052));
+      this.autoCleanup(osc, g);
     });
   }
 
   public playVacmaWarning(urgent = false) {
+    if (this.emitWorkerEvent('playVacmaWarning', [urgent])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.2), 3);
@@ -3057,9 +3276,11 @@ class TramAudioEngine {
     g.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.18));
+    this.autoCleanup(osc, g);
   }
 
   public playVacmaAck() {
+    if (this.emitWorkerEvent('playVacmaAck', [])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.acquireSpatialSlot('INT', dur(0.08), 3);
@@ -3076,9 +3297,11 @@ class TramAudioEngine {
     g.connect(dest);
     osc.start(now);
     osc.stop(now + dur(0.065));
+    this.autoCleanup(osc, g);
   }
 
   public playEmergencySiren(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playEmergencySiren', [volumeScale, pan, source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.02, sec * inv);
@@ -3098,10 +3321,12 @@ class TramAudioEngine {
       g.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.33));
+      this.autoCleanup(osc, g);
     }
   }
 
   public playPrecisionStopChime() {
+    if (this.emitWorkerEvent('playPrecisionStopChime', [])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.018, sec * inv);
@@ -3121,10 +3346,12 @@ class TramAudioEngine {
       g.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.24));
+      this.autoCleanup(osc, g);
     });
   }
 
   public playPassengerAlarmBuzzer(source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playPassengerAlarmBuzzer', [source])) return;
     this.init();
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.018, sec * inv);
@@ -3144,6 +3371,7 @@ class TramAudioEngine {
       g.connect(dest);
       osc.start(t);
       osc.stop(t + dur(0.15));
+      this.autoCleanup(osc, g);
     });
   }
 
@@ -3154,6 +3382,7 @@ class TramAudioEngine {
     volumeScale = 1.0,
     source?: SpeechSourceSpec
   ) {
+    if (this.emitWorkerEvent('speakAnnouncement', [text, withJingle, forceRepeat, volumeScale, source])) return;
     const trimmed = text.trim();
     if (!trimmed) return;
     if (this.muted || !this.voiceEnabled || this.voiceVolume <= 0) return;

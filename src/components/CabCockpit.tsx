@@ -37,7 +37,9 @@ import {
   TargetFpsOption,
 } from '../sim/displaySettings';
 import { formatServiceClock, getSceneryAt, getSceneryLabel } from '../sim/t9LineData';
-import { TramSimulationEngine } from '../sim/tramEngine';
+import { reconcileSnapshot } from '../sim/snapshotUtils';
+import type { TramSimulationEngine } from '../sim/tramEngine';
+import { SimWorkerProxy } from '../sim/worker/simWorkerProxy';
 import {
   ActiveWeather,
   Direction,
@@ -79,6 +81,17 @@ const WEATHER_LABELS: Record<ActiveWeather, string> = {
 
 const WEATHER_CYCLE: WeatherMode[] = ['DRY', 'LIGHT_RAIN', 'STORM', 'FOG', 'ICE', 'DYNAMIC'];
 
+/**
+ * Plafonds de Device Pixel Ratio (DPR) :
+ * - Mobile : plafonné à 1.25 pour préserver la batterie et garantir 60 FPS constants sur smartphone.
+ * - Desktop : plafonné à 1.6 pour un rendu net sans surcoût excessif sur écran 4K / Retina.
+ * - Caméra quai / rétroviseur : 1.0 (surface réduite).
+ */
+export const DPR_CAP_MOBILE_CAB = 1.25;
+export const DPR_CAP_DESKTOP_CAB = 1.6;
+export const DPR_CAP_MOBILE_CAM = 1.0;
+export const DPR_CAP_DESKTOP_CAM = 1.0;
+
 export const CabCockpit: React.FC<CabCockpitProps> = ({
   initialLineId = 'T9',
   initialDirection,
@@ -90,10 +103,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   fastClockEnabled = false,
   onExitToBriefing,
 }) => {
+  const workerProxyRef = useRef<SimWorkerProxy | null>(null);
   const engineRef = useRef<TramSimulationEngine | null>(null);
   if (!engineRef.current) {
-    const eng = new TramSimulationEngine();
-    eng.startRun(
+    const proxy = new SimWorkerProxy();
+    proxy.startRun(
       initialDirection,
       initialWeather,
       startStationIdx,
@@ -101,7 +115,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       realismLevel,
       { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
     );
-    engineRef.current = eng;
+    workerProxyRef.current = proxy;
+    engineRef.current = proxy as unknown as TramSimulationEngine;
   }
 
   const cabCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -124,6 +139,17 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   const [snapshot, setSnapshot] = useState<SimulationSnapshot>(() =>
     engineRef.current!.getSnapshot()
   );
+  const uiSyncRequestedRef = useRef(false);
+  const requestUiSync = () => {
+    uiSyncRequestedRef.current = true;
+  };
+  const syncUiNow = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    uiSyncRequestedRef.current = false;
+    const next = engine.getSnapshot();
+    setSnapshot((prev) => reconcileSnapshot(prev, next));
+  };
   const [muted, setMuted] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [sideCamCollapsed, setSideCamCollapsed] = useState(false);
@@ -150,6 +176,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     let lastTime = performance.now();
     let uiSyncAccum = 0;
     let lastMirrorRenderMs = 0;
+    let lastRenderedStatus: string | null = null;
+    let needsStaticRedraw = true;
 
     const handleFpsChanged = () => {
       targetFpsRef.current = getSavedTargetFps();
@@ -183,6 +211,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         sideCache.measuredW = sideCamCanvasRef.current.clientWidth;
         sideCache.measuredH = sideCamCanvasRef.current.clientHeight;
       }
+      needsStaticRedraw = true;
     };
     window.addEventListener('resize', updateViewportMetrics);
     let resizeObs: ResizeObserver | null = null;
@@ -194,9 +223,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           if (entry.target === cabCanvasRef.current) {
             cabCache.measuredW = Math.round(cr.width);
             cabCache.measuredH = Math.round(cr.height);
+            needsStaticRedraw = true;
           } else if (entry.target === sideCamCanvasRef.current) {
             sideCache.measuredW = Math.round(cr.width);
             sideCache.measuredH = Math.round(cr.height);
+            needsStaticRedraw = true;
           }
         }
       });
@@ -277,75 +308,98 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         // Garde la boucle d'animation active même en cas d'erreur transitoire
       }
 
-      const cabSurface = ensureCanvasSurface(cabCanvasRef.current, cabCache, 1.25, 1.6, true);
-      if (cabSurface?.ctx) {
-        try {
-          cabRendererRef.current.render(
-            cabSurface.ctx,
-            cabSurface.width,
-            cabSurface.height,
-            engine,
-            now
-          );
-        } catch {
-          // Évite le gel / écran noir si un rendu rencontre un cas limite
-        }
-      }
+      const isFrozenStatus = engine.status === 'PAUSED' || engine.status === 'FINISHED';
+      const shouldDrawCanvases =
+        !isFrozenStatus || lastRenderedStatus !== engine.status || needsStaticRedraw || uiSyncRequestedRef.current;
 
-      const mirrorIntervalMs = isFastScale
-        ? 500
-        : Math.abs(engine.tram.speedKmh) > 8 && engine.tram.doorState === 'CLOSED'
-          ? 180
-          : 110;
-      const renderMirrorThisFrame = now - lastMirrorRenderMs >= mirrorIntervalMs;
-      if (sideCamCanvasRef.current && renderMirrorThisFrame) {
-        lastMirrorRenderMs = now;
-        const sideCamSurface = ensureCanvasSurface(sideCamCanvasRef.current, sideCache, 1.0, 1.0, true);
-        if (sideCamSurface?.ctx) {
-          const activeTerm = engine.getActiveTerminusStation();
-          const atSt = engine.stations.find((st) => {
-            const isTerm = st.id === activeTerm.id;
-            const targetS = isTerm && engine.tram.activeCab === 'B' ? st.s - engine.getTramLengthM() : st.s;
-            return Math.abs(engine.tram.s - targetS) <= 14;
-          });
-          const nextSt = engine.stations[engine.nextStationIndex];
-          const autoSide: 'LEFT' | 'RIGHT' =
-            engine.tram.openSide === 'LEFT' || engine.tram.openSide === 'RIGHT'
-              ? engine.tram.openSide
-              : engine.isSingleTrack
-                ? (engine.tram.activeCab === 'A' ? 'RIGHT' : 'LEFT')
-                : (atSt
-                  ? atSt.id === activeTerm.id && engine.tram.onDepartureTrack
-                    ? engine.tram.activeCab === 'A'
-                      ? 'LEFT'
-                      : 'RIGHT'
-                    : engine.tram.activeCab === 'A'
-                      ? atSt.platformSide
-                      : 'RIGHT'
-                  : engine.tram.activeCab === 'A'
-                    ? (nextSt?.platformSide ?? 'RIGHT')
-                    : 'RIGHT');
-          const override = mirrorSideOverrideRef.current;
-          const side: 'LEFT' | 'RIGHT' = override === 'AUTO' ? autoSide : override;
+      if (shouldDrawCanvases) {
+        lastRenderedStatus = engine.status;
+        needsStaticRedraw = false;
+        const cabSurface = ensureCanvasSurface(
+          cabCanvasRef.current,
+          cabCache,
+          DPR_CAP_MOBILE_CAB,
+          DPR_CAP_DESKTOP_CAB,
+          true
+        );
+        if (cabSurface?.ctx) {
           try {
-            cabRendererRef.current.renderSideDoorCamera(
-              sideCamSurface.ctx,
-              sideCamSurface.width,
-              sideCamSurface.height,
+            cabRendererRef.current.render(
+              cabSurface.ctx,
+              cabSurface.width,
+              cabSurface.height,
               engine,
-              now,
-              side
+              now
             );
           } catch {
-            // Garde la boucle active
+            // Évite le gel / écran noir si un rendu rencontre un cas limite
+          }
+        }
+
+        const mirrorIntervalMs = isFastScale
+          ? 500
+          : Math.abs(engine.tram.speedKmh) > 8 && engine.tram.doorState === 'CLOSED'
+            ? 180
+            : 110;
+        const renderMirrorThisFrame = isFrozenStatus || now - lastMirrorRenderMs >= mirrorIntervalMs;
+        if (sideCamCanvasRef.current && renderMirrorThisFrame) {
+          lastMirrorRenderMs = now;
+          const sideCamSurface = ensureCanvasSurface(
+            sideCamCanvasRef.current,
+            sideCache,
+            DPR_CAP_MOBILE_CAM,
+            DPR_CAP_DESKTOP_CAM,
+            true
+          );
+          if (sideCamSurface?.ctx) {
+            const activeTerm = engine.getActiveTerminusStation();
+            const atSt = engine.stations.find((st) => {
+              const isTerm = st.id === activeTerm.id;
+              const targetS = isTerm && engine.tram.activeCab === 'B' ? st.s - engine.getTramLengthM() : st.s;
+              return Math.abs(engine.tram.s - targetS) <= 14;
+            });
+            const nextSt = engine.stations[engine.nextStationIndex];
+            const autoSide: 'LEFT' | 'RIGHT' =
+              engine.tram.openSide === 'LEFT' || engine.tram.openSide === 'RIGHT'
+                ? engine.tram.openSide
+                : engine.isSingleTrack
+                  ? (engine.tram.activeCab === 'A' ? 'RIGHT' : 'LEFT')
+                  : (atSt
+                    ? atSt.id === activeTerm.id && engine.tram.onDepartureTrack
+                      ? engine.tram.activeCab === 'A'
+                        ? 'LEFT'
+                        : 'RIGHT'
+                      : engine.tram.activeCab === 'A'
+                        ? atSt.platformSide
+                        : 'RIGHT'
+                    : engine.tram.activeCab === 'A'
+                      ? (nextSt?.platformSide ?? 'RIGHT')
+                      : 'RIGHT');
+            const override = mirrorSideOverrideRef.current;
+            const side: 'LEFT' | 'RIGHT' = override === 'AUTO' ? autoSide : override;
+            try {
+              cabRendererRef.current.renderSideDoorCamera(
+                sideCamSurface.ctx,
+                sideCamSurface.width,
+                sideCamSurface.height,
+                engine,
+                now,
+                side
+              );
+            } catch {
+              // Garde la boucle active
+            }
           }
         }
       }
 
       uiSyncAccum += dt;
-      if (uiSyncAccum >= (isFastScale ? 0.1 : 0.25)) {
+      const uiInterval = isFastScale ? 0.08 : 0.2;
+      if (uiSyncRequestedRef.current || (!isFrozenStatus && uiSyncAccum >= uiInterval)) {
         uiSyncAccum = 0;
-        setSnapshot(engine.getSnapshot());
+        uiSyncRequestedRef.current = false;
+        const nextSnap = engine.getSnapshot();
+        setSnapshot((prev) => reconcileSnapshot(prev, nextSnap));
       }
 
       rafId = requestAnimationFrame(tick);
@@ -362,6 +416,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         lookRafRef.current = null;
       }
       audioEngine.updateContinuous(0, 0, 0, 0, false, true, false, 0, false, 0);
+      workerProxyRef.current?.dispose();
     };
   }, []);
 
@@ -410,13 +465,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             e.preventDefault();
             if (!e.repeat) {
               engine.interactWalk();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }
             return;
           case 'KeyL':
             if (!e.repeat) {
               engine.sitBackInCab();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }
             return;
         }
@@ -431,7 +486,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           audioEngine.init();
           const nextCmd = engine.tram.throttleCommand + 0.08;
           engine.setThrottleCommand(Math.abs(nextCmd) < 0.03 ? 0 : nextCmd);
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         }
         case 'ArrowDown':
@@ -440,7 +495,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           audioEngine.init();
           const nextCmd = engine.tram.throttleCommand - 0.08;
           engine.setThrottleCommand(Math.abs(nextCmd) < 0.03 ? 0 : nextCmd);
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         }
         case 'Space':
@@ -451,13 +506,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           } else {
             engine.triggerEmergencyBrake('Freinage d’urgence clavier');
           }
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         case 'KeyD':
           audioEngine.init();
           triggerHaptic('CONTROL');
           engine.toggleDoors();
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         case 'KeyG':
           triggerHaptic('HORN');
@@ -470,18 +525,18 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         case 'KeyX':
           triggerHaptic('CONTROL');
           engine.toggleSanding();
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         case 'KeyW':
           triggerHaptic('CONTROL');
           engine.cycleWipers();
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         case 'KeyV':
           audioEngine.init();
           triggerHaptic('CONTROL');
           engine.acknowledgeVacma();
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         case 'KeyR':
           audioEngine.init();
@@ -494,20 +549,20 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           } else {
             engine.callPcc();
           }
-          setSnapshot(engine.getSnapshot());
+          requestUiSync();
           break;
         case 'KeyL':
           if (!e.repeat) {
             audioEngine.init();
             engine.standUpFromSeat();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }
           break;
         case 'Escape':
         case 'KeyP':
           if (engine.status === 'RUNNING') engine.status = 'PAUSED';
           else if (engine.status === 'PAUSED') engine.status = 'RUNNING';
-          setSnapshot(engine.getSnapshot());
+          syncUiNow();
           break;
       }
     };
@@ -678,7 +733,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     const idx = WEATHER_CYCLE.indexOf(weather.mode);
     const nextMode = WEATHER_CYCLE[(idx + 1) % WEATHER_CYCLE.length];
     engine.setWeatherMode(nextMode);
-    setSnapshot(engine.getSnapshot());
+    requestUiSync();
   };
 
   const handleRestart = () => {
@@ -691,7 +746,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       realismLevel,
       { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
     );
-    setSnapshot(engine.getSnapshot());
+    requestUiSync();
   };
 
   const handleCycleTimeScale = () => {
@@ -699,7 +754,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     const idx = order.indexOf(sandbox.timeScale);
     const nextScale = order[(idx + 1) % order.length];
     engine.setSandboxTimeScale(nextScale);
-    setSnapshot(engine.getSnapshot());
+    requestUiSync();
   };
 
   const serviceClockStr = formatServiceClock(
@@ -791,7 +846,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   aria-pressed={active}
                   onClick={() => {
                     engine.setSandboxTimeScale(active ? 1 : spd);
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   title={
                     active
@@ -854,7 +909,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             onClick={() => {
               const nextStatus = engine.status === 'PAUSED' ? 'RUNNING' : 'PAUSED';
               engine.status = nextStatus;
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             aria-label="Pause"
             className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
@@ -1166,7 +1221,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   onClick={() => {
                     triggerHaptic('VALIDATION');
                     engine.powerOffTram();
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
                   className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border border-amber-400/70 bg-amber-950/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-lg transition hover:bg-amber-900 active:scale-95"
@@ -1182,7 +1237,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   onClick={() => {
                     triggerHaptic('VALIDATION');
                     engine.standUpFromSeat();
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
                   className={`pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 ${
@@ -1206,7 +1261,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   onClick={() => {
                     triggerHaptic('VALIDATION');
                     engine.powerOnTram();
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
                   className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border border-emerald-400 bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-lg transition hover:bg-emerald-600 active:scale-95"
@@ -1228,7 +1283,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   onClick={() => {
                     triggerHaptic('INTERFACE');
                     engine.finishMissionNow();
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
                   className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-600 bg-[#0E1622]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
@@ -1257,21 +1312,21 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onWalkInput={(fwd, strafe) => engine.setWalkInput(fwd, strafe)}
               onInteract={() => {
                 engine.interactWalk();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               onRecenterLook={() => engine.recenterWalkLookTowardTarget()}
               onToggleSit={() => {
                 engine.toggleSitWalk();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               onOpenSandbox={() => setShowSandboxModal(true)}
               onTeleportWalk={(idx) => {
                 engine.teleportWalkToStation(idx);
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               onReturnToDrive={() => {
                 engine.sitBackInCab();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
             />
           )}
@@ -1318,15 +1373,15 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               isDualis={isT14}
               onSetCommand={(cmd) => {
                 engine.setThrottleCommand(cmd);
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               onEmergencyBrake={() => {
                 engine.triggerEmergencyBrake('Freinage d’urgence conducteur');
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               onReleaseEmergency={() => {
                 engine.releaseEmergencyBrake();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
             />
           </div>
@@ -1538,55 +1593,55 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             onPlayAnnouncement={(presetId) => {
               audioEngine.init();
               engine.playCustomAnnouncement(presetId);
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onResolveIncident={(optionId) => {
               audioEngine.init();
               engine.resolveRadioIncident(optionId);
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onCallPcc={() => {
               audioEngine.init();
               engine.callPcc();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onRequestPriority={() => {
               audioEngine.init();
               engine.requestSignalPriorityFromPcc();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onReportCrowd={() => {
               audioEngine.init();
               engine.reportCrowdToPcc();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onAckPccHold={() => {
               audioEngine.init();
               engine.acknowledgePccHold();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onDismissPccPaceNotice={() => {
               engine.dismissSaeivPaceNotice();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onAccidentEvacuate={() => {
               audioEngine.init();
               engine.startAccidentEvacuation();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onAccidentChooseRemoval={(mode) => {
               audioEngine.init();
               engine.chooseAccidentRemoval(mode);
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onAccidentClear={() => {
               audioEngine.init();
               engine.completeAccidentClearance();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
             onAccidentCancelHlp={() => {
               engine.cancelAccidentHlpMode();
-              setSnapshot(engine.getSnapshot());
+              requestUiSync();
             }}
           />
 
@@ -1618,7 +1673,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                       audioEngine.init();
                       triggerHaptic('CONTROL');
                       engine.pressDoorSide('LEFT');
-                      setSnapshot(engine.getSnapshot());
+                      requestUiSync();
                     }}
                     onContextMenu={(e) => e.preventDefault()}
                     className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
@@ -1676,7 +1731,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                       audioEngine.init();
                       triggerHaptic('CONTROL');
                       engine.pressDoorSide('RIGHT');
-                      setSnapshot(engine.getSnapshot());
+                      requestUiSync();
                     }}
                     onContextMenu={(e) => e.preventDefault()}
                     className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
@@ -1731,7 +1786,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                       audioEngine.init();
                       triggerHaptic('CONTROL');
                       engine.forceOpenSideDoors(targetSide);
-                      setSnapshot(engine.getSnapshot());
+                      requestUiSync();
                     }}
                     onContextMenu={(e) => e.preventDefault()}
                     className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
@@ -1754,7 +1809,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   audioEngine.init();
                   triggerHaptic('CONTROL');
                   engine.toggleDoorOpenMode();
-                  setSnapshot(engine.getSnapshot());
+                  requestUiSync();
                 }}
                 onContextMenu={(e) => e.preventDefault()}
                 title="Basculer entre Ouverture automatique de toutes les portes et Ouverture manuelle par les voyageurs (boutons)"
@@ -1788,7 +1843,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   audioEngine.init();
                   triggerHaptic('CONTROL');
                   engine.toggleDoorAutoClose();
-                  setSnapshot(engine.getSnapshot());
+                  requestUiSync();
                 }}
                 onContextMenu={(e) => e.preventDefault()}
                 title="Interrupteur ON/OFF : chaque porte vide se referme seule sans verrouiller"
@@ -1827,7 +1882,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   audioEngine.init();
                   triggerHaptic('CONTROL');
                   engine.forceCloseDoors();
-                  setSnapshot(engine.getSnapshot());
+                  requestUiSync();
                 }}
                 onContextMenu={(e) => e.preventDefault()}
                 className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
@@ -1870,7 +1925,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                     audioEngine.init();
                     triggerHaptic('CONTROL');
                     engine.pressDoorSide('LEFT');
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
                     leftBlocked
@@ -1909,7 +1964,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                     audioEngine.init();
                     triggerHaptic('CONTROL');
                     engine.pressDoorSide('RIGHT');
-                    setSnapshot(engine.getSnapshot());
+                    requestUiSync();
                   }}
                   className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
                     rightBlocked
@@ -1942,7 +1997,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   audioEngine.init();
                   triggerHaptic('CONTROL');
                   engine.pressPassengerDoorButton(expectedPlatformSide ?? undefined);
-                  setSnapshot(engine.getSnapshot());
+                  requestUiSync();
                 }}
                 className="col-span-5 flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/60 bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 active:scale-95"
               >
@@ -1983,7 +2038,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onClick={() => {
                 triggerHaptic('CONTROL');
                 engine.toggleSanding();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
                 tram.sandingActive
@@ -2001,7 +2056,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onClick={() => {
                 triggerHaptic('CONTROL');
                 engine.cycleWipers();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
                 tram.wiperLevel > 0
@@ -2021,7 +2076,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onClick={() => {
                 triggerHaptic('CONTROL');
                 engine.toggleHeadlights();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
                 tram.headlights
@@ -2040,7 +2095,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 audioEngine.init();
                 triggerHaptic('CONTROL');
                 engine.acknowledgeVacma();
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               className={`flex min-h-[54px] min-w-[62px] flex-col items-center justify-center gap-1 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 whitespace-nowrap ${
                 tram.passengerAlarmActive || tram.vacmaWarning
@@ -2077,7 +2132,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 } else {
                   engine.callPcc();
                 }
-                setSnapshot(engine.getSnapshot());
+                requestUiSync();
               }}
               className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 whitespace-nowrap ${
                 activeRadioIncident || canCallPcc
@@ -2158,43 +2213,43 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           onClose={() => setShowSandboxModal(false)}
           onSetTimeScale={(scale) => {
             engine.setSandboxTimeScale(scale);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetTimeOfDayMinute={(minute) => {
             engine.setTimeOfDayMinute(minute);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetWeather={(mode) => {
             engine.setWeatherMode(mode);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onUpdateSandbox={(partial) => {
             engine.setSandboxSettings(partial);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onTeleportTram={(idx) => {
             engine.teleportTramToStation(idx);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onTeleportWalk={(idx) => {
             engine.teleportWalkToStation(idx);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSwitchCab={(cab) => {
             engine.switchActiveCabFree(cab);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSpawnAiTram={(kind) => {
             engine.spawnExtraAiTram(kind);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSpawnIncident={(kind) => {
             engine.spawnSandboxIncident(kind);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onClearAllIncidents={() => {
             engine.clearAllSandboxIncidents();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
         />
       )}
@@ -2207,103 +2262,103 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           onClose={() => setShowPccModal(false)}
           onSetPlayerRole={(role) => {
             engine.setPlayerRole(role);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetHeadwayOverride={(headwayMin) => {
             engine.setHeadwayOverride(headwayMin);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onDispatchOrly={() => {
             engine.pccManualDispatchOrly();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetProvisionalTerminus={(stationId) => {
             engine.pccManualSetProvisionalTerminus(stationId);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onForceEqualize={() => {
             engine.pccManualForceEqualize();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onHoldOrReleaseTram={(tramId, action) => {
             engine.pccManualHoldOrReleaseTram(tramId, action);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetTramPace={(tramId, mode) => {
             engine.pccManualSetTramPace(tramId, mode);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetTramProvisionalTerminus={(tramId, stationId) => {
             engine.pccManualSetTramProvisionalTerminus(tramId, stationId);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSkipNextStop={(tramId) => {
             engine.pccManualSkipNextStop(tramId);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSendToOrlyDepot={(tramId) => {
             engine.pccManualSendToOrlyDepot(tramId);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onToggleTrafficInterruption={() => {
             engine.pccManualToggleTrafficInterruption();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onToggleLocalInterruption={() => {
             engine.pccManualToggleLocalInterruption();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onClearDisruptions={() => {
             engine.pccManualClearDisruptions();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onToggleAutoRegulation={() => {
             engine.togglePccAutoRegulation();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onUpdateSandbox={(partial) => {
             engine.setSandboxSettings(partial);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onDebugTramAction={(tramId, action) => {
             engine.pccDebugTramAction(tramId, action);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onDebugResetAllSignals={() => {
             engine.pccDebugResetAllSignals();
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onToggleStationSectionInterruption={(stationId) => {
             engine.pccToggleStationSectionInterruption(stationId);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onSetStationClosed={(stationId, closed) => {
             engine.pccSetStationClosed(stationId, closed);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onStationHoldAction={(stationId, action) => {
             engine.pccStationHoldAction(stationId, action);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onStationSignalControl={(stationId, mode) => {
             engine.pccStationSignalControl(stationId, mode);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onStationCrowdAction={(stationId, action) => {
             engine.pccStationCrowdAction(stationId, action);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onStationAnnouncement={(stationId, preset) => {
             engine.pccStationAnnouncement(stationId, preset);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onStationIncidentAction={(stationId, kind) => {
             engine.pccStationIncidentAction(stationId, kind);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onTramExtraAction={(tramId, action) => {
             engine.pccTramExtraAction(tramId, action);
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
         />
       )}
@@ -2315,7 +2370,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           isPause={snapshot.status === 'PAUSED'}
           onResume={() => {
             engine.status = 'RUNNING';
-            setSnapshot(engine.getSnapshot());
+            requestUiSync();
           }}
           onRestart={handleRestart}
           onBackToMenu={onExitToBriefing}

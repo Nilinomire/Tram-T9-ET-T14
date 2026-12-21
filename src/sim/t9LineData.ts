@@ -764,7 +764,7 @@ export function buildRouteData(
       ? southboundDist
       : TOTAL_LINE_LENGTH_M - southboundDist;
 
-  // Calculate realistic scheduled timetable (~35 min total for 22 stations)
+  // Calculate realistic scheduled timetable (~42 min total for the 27 stations)
   let accumSec = 0;
   const stations: RouteStation[] = orderedDefs.map((def, idx) => {
     const s = mapS(def.distanceM);

@@ -9,10 +9,10 @@
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/sim/*.test.ts"
   },
   "dependencies": {
-    "@google/genai": "^3.6.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/d3": "^7.4.3",
     "@vitejs/plugin-react": "^6.1.1",
