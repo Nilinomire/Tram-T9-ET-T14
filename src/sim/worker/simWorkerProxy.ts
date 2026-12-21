@@ -109,7 +109,9 @@ export class SimWorkerProxy {
 
   private stepSeq = 0;
   private inFlightSteps = 0;
+  private pendingDt = 0;
   private lastLookInputAtMs = 0;
+  private lastAudioTimeScale = 1;
   private prevAudioListenerS = 0;
   private prevAudioListenerX = 0;
   private prevAudioInsideTramId: string | null = 'PLAYER';
@@ -338,7 +340,9 @@ export class SimWorkerProxy {
             this.applyGeometry(msg.geometry);
           }
           this.applyFrame(msg.frame);
-          this.latestSnapshot = reconcileSnapshot(this.latestSnapshot, msg.snapshot);
+          if (msg.snapshot) {
+            this.latestSnapshot = reconcileSnapshot(this.latestSnapshot, msg.snapshot);
+          }
           if (msg.audioEvents.length > 0) {
             audioEngine.replayWorkerEvents(msg.audioEvents);
           }
@@ -421,24 +425,38 @@ export class SimWorkerProxy {
 
   public update(dtRaw: number) {
     if (this.useFallbackOnly && this.fallbackEngine) {
-      this.fallbackEngine.update(dtRaw);
-      const { frame } = extractWorkerRenderFrame(this.fallbackEngine, 1, 0, false);
+      const isFastScale = this.fallbackEngine.sandbox.timeScale >= 12;
+      if (!isFastScale && dtRaw > 0.025) {
+        this.fallbackEngine.update(dtRaw * 0.5);
+        this.fallbackEngine.update(dtRaw * 0.5);
+      } else {
+        this.fallbackEngine.update(dtRaw);
+      }
+      const { frame } = extractWorkerRenderFrame(this.fallbackEngine, 1, 0, false, false);
       this.applyFrame(frame);
       this.latestSnapshot = reconcileSnapshot(this.latestSnapshot, this.fallbackEngine.getSnapshot());
       return;
     }
 
     if (this.status !== 'RUNNING') {
+      this.pendingDt = 0;
       this.syncContinuousAudioNow(false);
       audioEngine.updateContinuous(0, 0, this.tram.s, 0, false, true, this.tram.powered, 0, false, 0);
       return;
     }
 
-    audioEngine.setTimeScale(this.sandbox.timeScale);
-    if (this.inFlightSteps < 2) {
+    if (this.lastAudioTimeScale !== this.sandbox.timeScale) {
+      this.lastAudioTimeScale = this.sandbox.timeScale;
+      audioEngine.setTimeScale(this.sandbox.timeScale);
+    }
+
+    this.pendingDt = Math.min(0.06, this.pendingDt + dtRaw);
+    if (this.inFlightSteps < 1 && this.pendingDt > 0) {
+      const stepDt = this.pendingDt;
+      this.pendingDt = 0;
       this.inFlightSteps += 1;
       this.stepSeq += 1;
-      this.postToWorker({ type: 'STEP', dt: dtRaw, seq: this.stepSeq });
+      this.postToWorker({ type: 'STEP', dt: stepDt, seq: this.stepSeq });
     }
     this.syncContinuousAudioNow(false);
   }

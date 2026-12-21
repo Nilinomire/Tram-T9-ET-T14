@@ -149,7 +149,7 @@ export type WorkerOutboundMessage =
       lookTs?: number;
       frame: WorkerRenderFrame;
       geometry?: WorkerGeometryBundle;
-      snapshot: SimulationSnapshot;
+      snapshot?: SimulationSnapshot;
       audioEvents: AudioWorkerEvent[];
     }
   | {

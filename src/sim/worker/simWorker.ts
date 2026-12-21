@@ -14,6 +14,29 @@ let lastGeoRouteLen = engine.routeLengthM;
 let lastGeoSegmentsRef = engine.segments;
 let sielCursor = 0;
 
+let lastSnapshotPostMs = 0;
+let lastSielPostMs = 0;
+
+const LOOK_ONLY_METHODS = new Set([
+  'adjustCabLook',
+  'adjustWalkLook',
+  'resetCabLook',
+  'setWalkInput',
+]);
+
+const FULL_SIEL_METHODS = new Set([
+  'switchToCab',
+  'switchActiveCabFree',
+  'setSandboxTimeScale',
+  'setPccMode',
+  'setPccRegulationMode',
+  'triggerPccDisruption',
+  'clearPccDisruption',
+  'teleportWalkToStation',
+  'setSandboxStartMinute',
+  'recalculateAllSignals',
+]);
+
 function checkGeometryChanged(): boolean {
   if (
     lastGeoLine !== engine.lineId ||
@@ -29,17 +52,33 @@ function checkGeometryChanged(): boolean {
   return false;
 }
 
-function postState(seq?: number, forceGeometry = false, fullSiel = false, lookTs?: number) {
+function postState(
+  seq?: number,
+  forceGeometry = false,
+  fullSiel = false,
+  lookTs?: number,
+  forceSnapshot = false
+) {
+  const now = performance.now();
   const geoChanged = checkGeometryChanged() || forceGeometry;
+  const includeSiel = fullSiel || now - lastSielPostMs >= 350;
+  if (includeSiel) lastSielPostMs = now;
+
   const { frame, nextSielCursor } = extractWorkerRenderFrame(
     engine,
     geometryVersion,
     sielCursor,
-    fullSiel
+    fullSiel,
+    includeSiel
   );
-  sielCursor = nextSielCursor;
+  if (includeSiel) sielCursor = nextSielCursor;
 
-  const snapshot = engine.getSnapshot();
+  const includeSnapshot = forceSnapshot || now - lastSnapshotPostMs >= 180;
+  let snapshot: ReturnType<TramSimulationEngine['getSnapshot']> | undefined;
+  if (includeSnapshot) {
+    lastSnapshotPostMs = now;
+    snapshot = engine.getSnapshot();
+  }
   const audioEvents = audioEngine.drainWorkerEvents();
 
   const msg: WorkerOutboundMessage = {
@@ -68,12 +107,18 @@ self.onmessage = (ev: MessageEvent<WorkerInboundMessage>) => {
           msg.realismLevel,
           msg.opts
         );
-        postState(undefined, true, true);
+        postState(undefined, true, true, undefined, true);
         break;
       }
       case 'STEP': {
-        engine.update(msg.dt);
-        postState(msg.seq, false, false);
+        const isFastScale = engine.sandbox.timeScale >= 12;
+        if (!isFastScale && msg.dt > 0.025) {
+          engine.update(msg.dt * 0.5);
+          engine.update(msg.dt * 0.5);
+        } else {
+          engine.update(msg.dt);
+        }
+        postState(msg.seq, false, false, undefined, false);
         break;
       }
       case 'CALL': {
@@ -81,12 +126,14 @@ self.onmessage = (ev: MessageEvent<WorkerInboundMessage>) => {
         if (typeof fn === 'function') {
           (fn as (...args: unknown[]) => unknown).apply(engine, msg.args);
         }
-        postState(undefined, false, true, msg.lookTs);
+        const isLookOnly = LOOK_ONLY_METHODS.has(msg.method);
+        const needFullSiel = FULL_SIEL_METHODS.has(msg.method);
+        postState(undefined, false, needFullSiel, msg.lookTs, !isLookOnly);
         break;
       }
       case 'SET_STATUS': {
         engine.status = msg.status;
-        postState(undefined, false, false);
+        postState(undefined, false, false, undefined, true);
         break;
       }
       case 'GET_SIEL': {

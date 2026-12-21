@@ -298,12 +298,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
       const isFastScale = engine.sandbox.timeScale >= 12;
       try {
-        if (!isFastScale && dt > 0.025) {
-          engine.update(dt * 0.5);
-          engine.update(dt * 0.5);
-        } else {
-          engine.update(dt);
-        }
+        engine.update(dt);
       } catch {
         // Garde la boucle d'animation active même en cas d'erreur transitoire
       }
@@ -837,7 +832,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             aria-label="Vitesse rapide de simulation"
             className="flex h-[34px] items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-800/85 font-mono-tabular text-[11px] font-bold shrink-0"
           >
-            {([2, 4, 6] as const).map((spd, idx) => {
+            {([1, 2, 4, 6] as const).map((spd, idx) => {
               const active = sandbox.timeScale === spd;
               return (
                 <button
@@ -845,13 +840,15 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
-                    engine.setSandboxTimeScale(active ? 1 : spd);
+                    engine.setSandboxTimeScale(spd === 1 || active ? 1 : spd);
                     requestUiSync();
                   }}
                   title={
-                    active
-                      ? `Revenir à la vitesse normale (×1)`
-                      : `Activer la vitesse de simulation ×${spd}`
+                    spd === 1
+                      ? `Vitesse normale (×1)`
+                      : active
+                        ? `Revenir à la vitesse normale (×1)`
+                        : `Activer la vitesse de simulation ×${spd}`
                   }
                   className={`flex h-full items-center px-2 transition ${
                     idx > 0 ? 'border-l border-slate-700/80' : ''

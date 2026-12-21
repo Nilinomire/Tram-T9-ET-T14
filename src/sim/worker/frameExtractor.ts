@@ -22,7 +22,8 @@ export function extractWorkerRenderFrame(
   engine: TramSimulationEngine,
   geometryVersion: number,
   sielCursorStart: number,
-  fullSielRefresh: boolean
+  fullSielRefresh: boolean,
+  includeSiel = true
 ): { frame: WorkerRenderFrame; nextSielCursor: number } {
   const activeTerm = engine.getActiveTerminusStation();
   const activeTermS = engine.getActiveTerminusS();
@@ -41,12 +42,33 @@ export function extractWorkerRenderFrame(
   const camRefS = engine.tram.controlMode === 'WALKING' ? engine.walk.s : engine.tram.s;
   const sielByStationId: Record<string, StationSielInfo> = {};
   const stCount = engine.stations.length;
-  for (let i = 0; i < stCount; i++) {
-    const st = engine.stations[i];
-    const nearCam = Math.abs(st.s - camRefS) <= 420;
-    const batchMatch = fullSielRefresh || i === sielCursorStart || i === (sielCursorStart + 1) % Math.max(1, stCount);
-    if (nearCam || batchMatch) {
-      sielByStationId[st.id] = engine.getStationSielInfo(st.id);
+  if (includeSiel || fullSielRefresh) {
+    for (let i = 0; i < stCount; i++) {
+      const st = engine.stations[i];
+      const nearCam = Math.abs(st.s - camRefS) <= 420;
+      const batchMatch =
+        fullSielRefresh ||
+        i === sielCursorStart ||
+        i === (sielCursorStart + 1) % Math.max(1, stCount);
+      if (nearCam || batchMatch) {
+        sielByStationId[st.id] = engine.getStationSielInfo(st.id);
+      }
+    }
+  }
+
+  // Ne sérialiser que les carrefours et véhicules visibles/audibles autour de la caméra
+  const nearbyIntersections = [];
+  for (let i = 0; i < engine.intersections.length; i++) {
+    const ix = engine.intersections[i];
+    if (Math.abs(ix.s - camRefS) <= 520) {
+      nearbyIntersections.push(ix);
+    }
+  }
+  const nearbyParallelCars = [];
+  for (let i = 0; i < engine.parallelCars.length; i++) {
+    const c = engine.parallelCars[i];
+    if (Math.abs(c.s - camRefS) <= 420) {
+      nearbyParallelCars.push(c);
     }
   }
 
@@ -62,10 +84,10 @@ export function extractWorkerRenderFrame(
     walk: engine.walk,
     weather: engine.weather,
     stations: engine.stations,
-    intersections: engine.intersections,
+    intersections: nearbyIntersections,
     aheadTrams: engine.aheadTrams,
     oppositeTrams: engine.oppositeTrams,
-    parallelCars: engine.parallelCars,
+    parallelCars: nearbyParallelCars,
     workZone: engine.workZone,
     terminusSwitch: engine.terminusSwitch,
     originSwitch: engine.originSwitch,
