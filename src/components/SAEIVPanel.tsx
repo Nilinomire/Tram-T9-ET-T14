@@ -716,6 +716,30 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
         {/* ÉCRAN CENTRAL DYNAMIQUE */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#091018]">
           {activeTab === 'MAP' && !(activeRadioIncident && incidentExpanded) && (
+            tram.serviceMode === 'SANS_VOYAGEURS' ||
+            tram.serviceMode === 'HORS_SERVICE' ||
+            tram.serviceMode === 'DEPOT' ||
+            evacuatedEmptyRun ? (
+              <div className="flex h-full w-full flex-1 items-center justify-center bg-[#070D14] p-3 select-none">
+                <div
+                  className={`flex w-full max-w-[260px] flex-col items-center justify-center rounded-xl border-2 px-4 py-5 text-center ${
+                    tram.serviceMode === 'HORS_SERVICE'
+                      ? 'border-red-500/60 bg-red-950/25 text-red-100'
+                      : tram.serviceMode === 'DEPOT'
+                        ? 'border-sky-500/60 bg-sky-950/25 text-sky-100'
+                        : 'border-amber-500/60 bg-amber-950/25 text-amber-100'
+                  }`}
+                >
+                  <div className="font-display text-lg font-extrabold tracking-widest uppercase sm:text-xl">
+                    {tram.serviceMode === 'HORS_SERVICE'
+                      ? 'HORS SERVICE'
+                      : tram.serviceMode === 'DEPOT'
+                        ? 'DÉPÔT'
+                        : 'SANS VOYAGEURS'}
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="relative h-full w-full flex-1 select-none">
               {/* Ligne thermomètre centrée (x ≈ 50%) avec points et flèche montante dynamique */}
               <svg
@@ -845,6 +869,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                 </div>
               )}
             </div>
+            )
           )}
 
           {activeTab === 'ANNOUNCEMENTS' && (

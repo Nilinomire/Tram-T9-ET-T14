@@ -2698,6 +2698,7 @@ class TramAudioEngine {
       speakerWarm.connect(dest);
 
       // 6 cycles rapides et francs sur ~2,25 s (cadence caractéristique avant fermeture)
+      const closeGainScale = 0.46;
       const beepCount = 6;
       const beepStep = 0.375;
       for (let i = 0; i < beepCount; i++) {
@@ -2718,8 +2719,8 @@ class TramAudioEngine {
         harmGain.gain.value = 0.22;
 
         env.gain.setValueAtTime(0.001, t);
-        env.gain.linearRampToValueAtTime(0.115, t + dur(0.012));
-        env.gain.setValueAtTime(0.102, t + dur(0.165));
+        env.gain.linearRampToValueAtTime(0.115 * closeGainScale, t + dur(0.012));
+        env.gain.setValueAtTime(0.102 * closeGainScale, t + dur(0.165));
         env.gain.exponentialRampToValueAtTime(0.001, t + dur(0.225));
 
         oscMain.connect(env);
@@ -2753,7 +2754,7 @@ class TramAudioEngine {
         pneuF.Q.value = 1.6;
         const pneuG = this.ctx.createGain();
         pneuG.gain.setValueAtTime(0.001, pneuStart);
-        pneuG.gain.linearRampToValueAtTime(0.075, pneuStart + dur(0.025));
+        pneuG.gain.linearRampToValueAtTime(0.075 * closeGainScale, pneuStart + dur(0.025));
         pneuG.gain.exponentialRampToValueAtTime(0.001, pneuStart + dur(0.22));
         pneu.connect(pneuF);
         pneuF.connect(pneuG);
@@ -2777,8 +2778,8 @@ class TramAudioEngine {
       motor.frequency.setValueAtTime(204, mStart + dur(1.45));
       motor.frequency.linearRampToValueAtTime(126, mStart + dur(motorDur));
       motorG.gain.setValueAtTime(0.001, mStart);
-      motorG.gain.linearRampToValueAtTime(0.052, mStart + dur(0.18));
-      motorG.gain.setValueAtTime(0.044, mStart + dur(1.85));
+      motorG.gain.linearRampToValueAtTime(0.052 * closeGainScale, mStart + dur(0.18));
+      motorG.gain.setValueAtTime(0.044 * closeGainScale, mStart + dur(1.85));
       motorG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(motorDur + 0.04));
       motor.connect(motorLP);
       motorLP.connect(motorG);
@@ -2799,8 +2800,8 @@ class TramAudioEngine {
         railF.Q.value = 2.1;
         const railG = this.ctx.createGain();
         railG.gain.setValueAtTime(0.001, mStart);
-        railG.gain.linearRampToValueAtTime(0.028, mStart + dur(0.25));
-        railG.gain.setValueAtTime(0.022, mStart + dur(1.8));
+        railG.gain.linearRampToValueAtTime(0.028 * closeGainScale, mStart + dur(0.25));
+        railG.gain.setValueAtTime(0.022 * closeGainScale, mStart + dur(1.8));
         railG.gain.exponentialRampToValueAtTime(0.001, mStart + dur(motorDur + 0.04));
         slideRail.connect(railF);
         railF.connect(railG);
@@ -2817,7 +2818,7 @@ class TramAudioEngine {
       sealThud.type = 'sine';
       sealThud.frequency.setValueAtTime(86, sealAt);
       sealThud.frequency.exponentialRampToValueAtTime(30, sealAt + dur(0.15));
-      sealThudG.gain.setValueAtTime(0.17, sealAt);
+      sealThudG.gain.setValueAtTime(0.17 * closeGainScale, sealAt);
       sealThudG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.17));
       sealThud.connect(sealThudG);
       sealThudG.connect(dest);
@@ -2832,7 +2833,7 @@ class TramAudioEngine {
         rbF.type = 'lowpass';
         rbF.frequency.value = 420;
         const rbG = this.ctx.createGain();
-        rbG.gain.setValueAtTime(0.095, sealAt);
+        rbG.gain.setValueAtTime(0.095 * closeGainScale, sealAt);
         rbG.gain.exponentialRampToValueAtTime(0.001, sealAt + dur(0.09));
         rubberBump.connect(rbF);
         rbF.connect(rbG);
@@ -2857,7 +2858,7 @@ class TramAudioEngine {
         const ct = sealAt + dur(offset);
         cl.frequency.setValueAtTime(freq, ct);
         cl.frequency.exponentialRampToValueAtTime(freq * 0.42, ct + dur(0.032));
-        clG.gain.setValueAtTime(amp, ct);
+        clG.gain.setValueAtTime(amp * closeGainScale, ct);
         clG.gain.exponentialRampToValueAtTime(0.001, ct + dur(0.042));
         cl.connect(clF);
         clF.connect(clG);
@@ -3091,8 +3092,10 @@ class TramAudioEngine {
     this.init();
     const inv = 1 / this.getVoiceSpeedScale();
     const dur = (sec: number) => Math.max(0.03, sec * inv);
+    const voiceScale = this.voiceVolume <= 0 ? 0 : Math.min(0.65, Math.pow(this.voiceVolume, 1.35) * 0.65);
+    if (voiceScale <= 0) return;
     const bus: 'INT' | 'EXT' = source && source.kind === 'AMBIENT' ? 'EXT' : 'INT';
-    const dest = this.acquireSpatialSlot(bus, dur(0.92), 3, source, 1.0, 0);
+    const dest = this.acquireSpatialSlot(bus, dur(0.92), 3, source, voiceScale, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
@@ -3103,7 +3106,7 @@ class TramAudioEngine {
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.18, start);
+      gain.gain.setValueAtTime(0.14, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur(0.45));
       osc.connect(gain);
       gain.connect(dest);
@@ -3422,7 +3425,13 @@ class TramAudioEngine {
         continue;
       }
 
-      const finalVol = Math.max(0, Math.min(1, this.voiceVolume * evalScale * (next.source ? 1 : next.volumeScale)));
+      // Courbe perceptuelle abaissée : évite une synthèse vocale trop forte même à bas volume (ex. 1 %)
+      const shapedVoiceVol =
+        this.voiceVolume <= 0 ? 0 : Math.min(0.45, Math.pow(this.voiceVolume, 1.85) * 0.45);
+      const finalVol = Math.max(
+        0,
+        Math.min(0.45, shapedVoiceVol * evalScale * (next.source ? 1 : next.volumeScale))
+      );
       const voiceScale = this.getVoiceSpeedScale();
       this.isSpeaking = true;
       this.activeSpeechSource = next.source ?? null;
@@ -3491,7 +3500,7 @@ class TramAudioEngine {
         }
       };
 
-      if (next.withJingle && this.ambientVolume > 0) {
+      if (next.withJingle && this.ambientVolume > 0 && this.voiceVolume > 0) {
         const jingleSource: AudioSourceSpec | undefined = next.source
           ? {
               kind:

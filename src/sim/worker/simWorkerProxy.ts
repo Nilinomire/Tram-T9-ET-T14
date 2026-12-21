@@ -342,7 +342,9 @@ export class SimWorkerProxy {
           }
           this.applyFrame(msg.frame);
           if (msg.snapshot) {
-            this.latestSnapshot = reconcileSnapshot(this.latestSnapshot, msg.snapshot);
+            const merged = reconcileSnapshot(this.latestSnapshot, msg.snapshot);
+            this.latestSnapshot =
+              merged.status === this._status ? merged : { ...merged, status: this._status };
           }
           if (msg.audioEvents.length > 0) {
             audioEngine.replayWorkerEvents(msg.audioEvents);
@@ -415,8 +417,11 @@ export class SimWorkerProxy {
   }
 
   public setSimulationStatus(nextStatus: 'BRIEFING' | 'RUNNING' | 'PAUSED' | 'FINISHED') {
-    if (this._status === nextStatus) return;
+    if (this._status === nextStatus && this.latestSnapshot?.status === nextStatus) return;
     this._status = nextStatus;
+    if (this.latestSnapshot && this.latestSnapshot.status !== nextStatus) {
+      this.latestSnapshot = { ...this.latestSnapshot, status: nextStatus };
+    }
     if (this.useFallbackOnly && this.fallbackEngine) {
       this.fallbackEngine.status = nextStatus;
       return;
@@ -465,6 +470,9 @@ export class SimWorkerProxy {
   public getSnapshot(): SimulationSnapshot {
     if (this.useFallbackOnly && this.fallbackEngine) {
       return this.fallbackEngine.getSnapshot();
+    }
+    if (this.latestSnapshot.status !== this._status) {
+      this.latestSnapshot = { ...this.latestSnapshot, status: this._status };
     }
     return this.latestSnapshot;
   }
@@ -1111,6 +1119,7 @@ export class SimWorkerProxy {
   public forceOpenAllDoors() { this.callRemote('forceOpenAllDoors'); }
   public forceCloseDoors(fromAutopilot = false) { this.callRemote('forceCloseDoors', fromAutopilot); }
   public toggleDoors(requestedSide?: DoorSide, fromAutopilot = false) { this.callRemote('toggleDoors', requestedSide, fromAutopilot); }
+  public toggleSingleCabDoor(side: DoorSide) { this.callRemote('toggleSingleCabDoor', side); }
   public powerOffTram() { this.callRemote('powerOffTram'); }
   public powerOnTram() { this.callRemote('powerOnTram'); }
   public standUpFromSeat() { this.callRemote('standUpFromSeat'); }

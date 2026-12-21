@@ -906,7 +906,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             onClick={() => {
               const nextStatus = engine.status === 'PAUSED' ? 'RUNNING' : 'PAUSED';
               engine.status = nextStatus;
-              requestUiSync();
+              syncUiNow();
             }}
             aria-label="Pause"
             className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
@@ -1421,6 +1421,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 blockedDoorIndex={tram.blockedDoorIndex}
                 blockedDoorSide={tram.blockedDoorSide}
                 isDualis={isT14}
+                onToggleCabDoor={(side) => {
+                  audioEngine.init();
+                  triggerHaptic('CONTROL');
+                  engine.toggleSingleCabDoor(side);
+                  requestUiSync();
+                }}
               />
             )}
 
@@ -2396,7 +2402,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           isPause={snapshot.status === 'PAUSED'}
           onResume={() => {
             engine.status = 'RUNNING';
-            requestUiSync();
+            syncUiNow();
           }}
           onRestart={handleRestart}
           onBackToMenu={onExitToBriefing}

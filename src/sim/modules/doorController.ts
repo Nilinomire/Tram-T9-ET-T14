@@ -1237,6 +1237,82 @@ export function toggleDoorsImpl(engine: TramSimulationEngine, requestedSide?: Do
     }
   }
 
+export function toggleSingleCabDoorImpl(engine: TramSimulationEngine, side: DoorSide) {
+  if (engine.status !== 'RUNNING' || engine.tram.controlMode !== 'DRIVING') return;
+  if (Math.abs(engine.tram.speedKmh) > 0.8) {
+    engine.pushToast('Ouverture impossible en circulation (> 0,8 km/h).', 'WARNING');
+    return;
+  }
+
+  const cabDoorIdx = Math.max(0, engine.getDoorCount() - 1);
+  const sideChar = side === 'LEFT' ? 'G' : 'D';
+  const iso = side === 'LEFT' ? engine.tram.isolatedLeftDoors : engine.tram.isolatedRightDoors;
+  if (iso[cabDoorIdx]) {
+    engine.pushToast(`Porte ${sideChar}1 isolée : ouverture impossible.`, 'WARNING');
+    return;
+  }
+
+  const states = side === 'LEFT' ? engine.tram.doorLeftStates : engine.tram.doorRightStates;
+  const reqs = side === 'LEFT' ? engine.tram.doorLeftRequests : engine.tram.doorRightRequests;
+  const idle = side === 'LEFT' ? engine.doorLeftIdleTimers : engine.doorRightIdleTimers;
+  const sigDelay = side === 'LEFT' ? engine.doorCloseSignalDelayLeft : engine.doorCloseSignalDelayRight;
+  const currentState = states[cabDoorIdx];
+  const platform = engine.findPlatformAtTram();
+
+  if (currentState === 'OPEN' || currentState === 'OPENING') {
+    states[cabDoorIdx] = 'CLOSING';
+    sigDelay[cabDoorIdx] = 0.25;
+    reqs[cabDoorIdx] = false;
+    idle[cabDoorIdx] = 0;
+
+    let otherActive = false;
+    for (let d = 0; d < engine.getDoorCount(); d++) {
+      if (side === 'LEFT' && d === cabDoorIdx) continue;
+      if (engine.tram.doorLeftStates[d] !== 'CLOSED' && engine.tram.doorLeftStates[d] !== 'CLOSING') {
+        otherActive = true;
+        break;
+      }
+      if (side === 'RIGHT' && d === cabDoorIdx) continue;
+      if (engine.tram.doorRightStates[d] !== 'CLOSED' && engine.tram.doorRightStates[d] !== 'CLOSING') {
+        otherActive = true;
+        break;
+      }
+    }
+    if (!otherActive && engine.tram.authorizedSide === null) {
+      engine.pendingLockOnClose = true;
+    }
+    audioEngine.playSwitchClick(false);
+    engine.pushToast(`Fermeture de la porte cabine ${sideChar}1.`, 'INFO');
+  } else {
+    states[cabDoorIdx] = 'OPENING';
+    sigDelay[cabDoorIdx] = 0;
+    reqs[cabDoorIdx] = false;
+    idle[cabDoorIdx] = 0;
+    engine.tram.doorsLocked = false;
+    engine.pendingLockOnClose = false;
+
+    const isSevereNoCut =
+      engine.accidentRecovery?.active &&
+      engine.accidentRecovery.involvingPlayer &&
+      engine.accidentRecovery.severity === 'SEVERE' &&
+      !engine.accidentRecovery.power750vCut;
+
+    if (engine.tram.powered) {
+      audioEngine.playDoorChime(false, engine.getPlayerTramSpatialScale(95), engine.sandbox.timeScale);
+    } else {
+      audioEngine.playCabDoor();
+    }
+    engine.pushToast(
+      isSevereNoCut
+        ? `Porte cabine ${sideChar}1 ouverte (prudence : 750V non coupé, surveillez la voie voisine).`
+        : `Porte cabine ${sideChar}1 ouverte — vous pouvez sortir faire le tour.`,
+      isSevereNoCut ? 'WARNING' : 'INFO'
+    );
+  }
+
+  engine.syncAggregateDoorState(platform);
+}
+
 export function getAiTramDoorOpeningImpl(engine: TramSimulationEngine, doorState: TramState['doorState'], dwellTimer: number) : number {
     if (doorState === 'OPEN') return 1;
     if (doorState === 'CLOSED') return 0;

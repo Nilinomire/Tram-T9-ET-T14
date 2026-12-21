@@ -20,6 +20,7 @@ interface DoorSynopticPanelProps {
   blockedDoorIndex?: number | null;
   blockedDoorSide?: DoorSide | null;
   isDualis?: boolean;
+  onToggleCabDoor?: (side: DoorSide) => void;
 }
 
 type LeafVisualStatus = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING' | 'BLOCKED' | 'ISOLATED';
@@ -51,6 +52,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   blockedDoorIndex = null,
   blockedDoorSide = null,
   isDualis,
+  onToggleCabDoor,
 }) => {
   // Citadis Dualis (4 modules / 4 pairs of doors) or Citadis 405 (7 modules / 6 pairs of doors)
   const is4Doors = doorLeftOpenings.length === 4;
@@ -151,9 +153,65 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
     }
 
     const doorNum = doorCount - idx; // Front door = 1, rear door = 4 (Dualis) or 6 (Citadis 405)
+    const isCabDoor = idx === doorCount - 1 && Boolean(onToggleCabDoor);
+    const doorSide: DoorSide = isLeftSide ? 'LEFT' : 'RIGHT';
+    const handleCabDoorClick = isCabDoor
+      ? (e: React.MouseEvent | React.KeyboardEvent) => {
+          if ('key' in e && e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          e.stopPropagation();
+          onToggleCabDoor?.(doorSide);
+        }
+      : undefined;
 
     return (
-      <g key={`${isLeftSide ? 'L' : 'R'}-${idx}`}>
+      <g
+        key={`${isLeftSide ? 'L' : 'R'}-${idx}`}
+        role={isCabDoor ? 'button' : undefined}
+        tabIndex={isCabDoor ? 0 : undefined}
+        aria-label={
+          isCabDoor
+            ? `${status === 'OPEN' || status === 'OPENING' ? 'Fermer' : 'Ouvrir'} porte cabine ${isLeftSide ? 'G1' : 'D1'}`
+            : undefined
+        }
+        onClick={handleCabDoorClick}
+        onKeyDown={handleCabDoorClick}
+        className={isCabDoor ? 'cursor-pointer focus:outline-none' : undefined}
+      >
+        {isCabDoor && (
+          <title>
+            {status === 'OPEN' || status === 'OPENING'
+              ? `Fermer porte cabine ${isLeftSide ? 'G1' : 'D1'}`
+              : `Ouvrir porte cabine ${isLeftSide ? 'G1' : 'D1'} (sortie conducteur)`}
+          </title>
+        )}
+
+        {/* Zone tactile agrandie + contour discret pour la 1re porte derrière la cabine (G1 / D1) */}
+        {isCabDoor && (
+          <>
+            <rect
+              x={cx - 10}
+              y={isLeftSide ? wallY - 14 : wallY - 6}
+              width={20}
+              height={20}
+              rx={3}
+              fill="transparent"
+            />
+            <rect
+              x={cx - 7.5}
+              y={wallY - 4.2 + outDir * (slideOut * 0.4)}
+              width={15}
+              height={8.4}
+              rx={2}
+              fill="none"
+              stroke={status === 'OPEN' || status === 'OPENING' ? '#34D399' : '#38BDF8'}
+              strokeWidth={1.1}
+              strokeDasharray="2.5 1.8"
+              opacity={0.85}
+            />
+          </>
+        )}
+
         {/* Open doorway void highlight when partially/fully open */}
         {effectiveProgress > 0.05 && (
           <rect
@@ -249,7 +307,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
 
   return (
     <div
-      className={`flex w-[280px] sm:w-[292px] flex-col justify-between rounded-xl border px-3 py-2 ${
+      className={`flex w-[312px] sm:w-[340px] flex-col justify-between rounded-xl border px-3 py-1.5 ${
         useDualisStyle
           ? 'border-[#00A88F]/35 bg-[#0A1724]'
           : 'border-slate-800 bg-[#0D151E]'
@@ -290,9 +348,9 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
         </span>
       </div>
 
-      {/* Full 7-Module Citadis 405 Door Schematic */}
+      {/* Full Citadis Door Schematic (zoomé + porte cabine G1/D1 cliquable) */}
       <div className="relative my-0.5 flex items-center justify-center">
-        <svg viewBox="0 0 256 76" className="h-[74px] w-[252px]">
+        <svg viewBox="2 4 252 68" className="h-[88px] w-full">
           {/* Side Indicators */}
           <text
             x="4"
@@ -458,18 +516,24 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           <span className="inline-block h-2 w-2.5 rounded-xs border border-emerald-200 bg-emerald-500" />
           Ouverte
         </span>
-        <span className="flex items-center gap-1">
-          <span
-            className={`inline-block h-2 w-2.5 rounded-xs border ${
-              hasIsolated
-                ? 'border-slate-300 bg-slate-600'
-                : !doorsLocked
-                  ? 'border-amber-200 bg-amber-600'
-                  : 'border-orange-200 bg-orange-500'
-            }`}
-          />
-          {hasIsolated ? 'Isolée' : !doorsLocked ? 'Déverr.' : 'Bloquée'}
-        </span>
+        {onToggleCabDoor ? (
+          <span className="font-mono-tabular text-[9px] font-bold text-sky-300">
+            G1/D1 : sortie
+          </span>
+        ) : (
+          <span className="flex items-center gap-1">
+            <span
+              className={`inline-block h-2 w-2.5 rounded-xs border ${
+                hasIsolated
+                  ? 'border-slate-300 bg-slate-600'
+                  : !doorsLocked
+                    ? 'border-amber-200 bg-amber-600'
+                    : 'border-orange-200 bg-orange-500'
+              }`}
+            />
+            {hasIsolated ? 'Isolée' : !doorsLocked ? 'Déverr.' : 'Bloquée'}
+          </span>
+        )}
       </div>
     </div>
   );
