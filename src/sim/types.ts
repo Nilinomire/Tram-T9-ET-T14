@@ -249,6 +249,13 @@ export interface IntersectionState {
   carGreenElapsed?: number;
   diamondDuration?: number;
   diamondElapsed?: number;
+  diamondDurationRev?: number;
+  diamondElapsedRev?: number;
+  openDurationRevSec?: number;
+  tramActiveRevElapsed?: number;
+  phaseRev?: 'ROAD_GREEN' | 'TRAM_ACTIVE' | 'TRAM_CLOSING';
+  sacExclamationActiveRev?: boolean;
+  timedOutAwaitingRedetectRev?: boolean;
   r25Active?: boolean;
   r25SyncDelay?: number;
   r25SafetyTimer?: number;

@@ -2,11 +2,12 @@
  * Machine à états pure et calculs de temporisation pour la signalisation tramway (R17 / SAC / R25).
  * Conforme aux spécifications exactes :
  *  - Détection aléatoire entre 70 m et 100 m inclus à chaque début de partie (sauf STATION_EXIT).
+ *  - Tous les signaux à l'allumage : losange (◇) clignotant -> ◇ + ! clignotants (toujours 3 s / 3 battements) -> VERTICAL.
+ *  - Tous les signaux à la fermeture auto : ! clignotant 4× (4 s) -> disque (4 s) -> HORIZONTAL.
+ *  - Seuls les signaux d'entrée de station (STATION_ENTRY) peuvent rarement avoir un minimum de 3 s de losange.
  *  - Intersections avec voitures : MIN_CAR_GREEN = 7 s, jaune = 3 s, rouge intégral = 2 s, +10 s si avance > 2 min.
- *  - Point d'exclamation (!) actif pendant les 3 dernières secondes d'attente avant ouverture.
  *  - Traversées piétonnes R25 : 85 % (losange -> 2,5 s -> ! pendant 3 s -> ouverture, STOP clignotant dès détection),
  *    15 % (attente 10 à 12 s avant STOP piéton et ouverture).
- *  - Fermeture auto : 10 à 12 s (! pendant 3 s + disque pendant 3 s inclus) si aucun tram ne passe.
  *  - Dégagement arrière : retour direct à HORIZONTAL sans ! ni disque.
  */
 
@@ -23,10 +24,18 @@ export const R25_SYNC_PROBABILITY = 0.15;
 export const R25_SYNC_MIN_SEC = 10;
 export const R25_SYNC_MAX_SEC = 12;
 
-export const SIGNAL_OPEN_MIN_SEC = 10;
-export const SIGNAL_OPEN_MAX_SEC = 12;
-export const SIGNAL_CLOSE_EXCL_SEC = 3;
-export const SIGNAL_CLOSE_DISC_SEC = 3;
+export const SIGNAL_OPEN_MIN_SEC = 12;
+export const SIGNAL_OPEN_MAX_SEC = 14;
+export const SIGNAL_CLOSE_EXCL_SEC = 4;
+export const SIGNAL_CLOSE_DISC_SEC = 4;
+
+export const STATION_ENTRY_MIN_WAIT_SEC = 3.0;
+export const STATION_ENTRY_RARE_MIN_PROB = 0.12;
+export const STATION_ENTRY_NORMAL_MIN_SEC = 4.2;
+export const STATION_ENTRY_NORMAL_MAX_SEC = 6.8;
+
+export const SPACING_SWITCH_MIN_WAIT_SEC = 4.2;
+export const SPACING_SWITCH_MAX_WAIT_SEC = 6.8;
 
 /**
  * Tire une distance de détection entière aléatoire entre 70 m et 100 m inclus.
@@ -51,6 +60,34 @@ export function computeIntersectionWaitTimeSec(
   const penalty =
     tramAdvanceSec > EARLY_REGULATION_THRESHOLD_SEC ? EARLY_REGULATION_PENALTY_SEC : 0;
   return baseWait + penalty;
+}
+
+/**
+ * Durée d'attente avant ouverture pour un signal d'entrée de station (STATION_ENTRY).
+ * Rarement (12 %), le minimum absolu de 3 s (3 clignotements de ◇ + !) est appliqué ;
+ * sinon attente normale de 4,2 à 6,8 s (dont les 3 dernières secondes avec !).
+ */
+export function computeStationEntryWaitTimeSec(rng: () => number = Math.random): number {
+  const r = Math.max(0, Math.min(0.999999, rng()));
+  if (r < STATION_ENTRY_RARE_MIN_PROB) {
+    return STATION_ENTRY_MIN_WAIT_SEC;
+  }
+  const t = (r - STATION_ENTRY_RARE_MIN_PROB) / (1 - STATION_ENTRY_RARE_MIN_PROB);
+  return (
+    STATION_ENTRY_NORMAL_MIN_SEC +
+    t * (STATION_ENTRY_NORMAL_MAX_SEC - STATION_ENTRY_NORMAL_MIN_SEC)
+  );
+}
+
+/**
+ * Durée d'attente avant ouverture pour un signal d'espacement / aiguillage (toujours > 3 s).
+ */
+export function computeSpacingSwitchWaitTimeSec(rng: () => number = Math.random): number {
+  const clamped = Math.max(0, Math.min(1, rng()));
+  return (
+    SPACING_SWITCH_MIN_WAIT_SEC +
+    clamped * (SPACING_SWITCH_MAX_WAIT_SEC - SPACING_SWITCH_MIN_WAIT_SEC)
+  );
 }
 
 /**
@@ -106,8 +143,8 @@ export function rollR25Sequence(rng: () => number = Math.random): {
 }
 
 /**
- * Tire la durée totale d'ouverture automatique d'un signal entre 10 et 12 s inclus
- * (incluant 3 s de point d'exclamation puis 3 s de disque avant fermeture).
+ * Tire la durée totale d'ouverture automatique d'un signal entre 12 et 14 s inclus
+ * (incluant 4 s de point d'exclamation 4× puis 4 s de disque avant fermeture).
  */
 export function rollSignalOpenDurationSec(rng: () => number = Math.random): number {
   const clamped = Math.max(0, Math.min(1, rng()));
@@ -116,10 +153,10 @@ export function rollSignalOpenDurationSec(rng: () => number = Math.random): numb
 
 /**
  * Retourne l'état d'affichage attendu pendant la fenêtre d'ouverture automatique (aucun tram passé).
- * Pour une durée totale T dans [10, 12] s :
- *   - [0, T - 6)     : VERTICAL seul
- *   - [T - 6, T - 3) : VERTICAL + point d'exclamation (!) pendant 3 s
- *   - [T - 3, T)     : DISC pendant 3 s
+ * Pour une durée totale T dans [12, 14] s :
+ *   - [0, T - 8)     : VERTICAL seul
+ *   - [T - 8, T - 4) : VERTICAL + point d'exclamation (!) pendant 4 s (4 clignotements)
+ *   - [T - 4, T)     : DISC pendant 4 s
  *   - >= T           : HORIZONTAL (fermé)
  */
 export function getAutoCloseStage(

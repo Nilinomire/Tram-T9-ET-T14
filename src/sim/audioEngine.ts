@@ -160,6 +160,28 @@ class TramAudioEngine {
   private lastListener: AudioListenerSpec = { s: 0, x: 0, yaw: 0, insideTramId: 'PLAYER' };
   private lastTramTracker: TramAudioTrackerFn | undefined = undefined;
   private forceInstantNextFrame = false;
+  private timeScale = 1;
+
+  public setTimeScale(scale: number) {
+    this.timeScale = Number.isFinite(scale) ? Math.max(1, Math.min(20, scale)) : 1;
+  }
+
+  public getTimeScale(): number {
+    return this.timeScale;
+  }
+
+  public getVoiceSpeedScale(): number {
+    return Math.max(1, Math.min(4, this.timeScale));
+  }
+
+  public getSfxSpeedScale(overrideScale?: number): number {
+    const raw = overrideScale !== undefined ? overrideScale : this.timeScale;
+    return Math.max(1, Math.min(4, Number.isFinite(raw) ? raw : 1));
+  }
+
+  private scaledDur(sec: number, overrideScale?: number, minSec = 0.012): number {
+    return Math.max(minSec, sec / this.getSfxSpeedScale(overrideScale));
+  }
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -191,6 +213,7 @@ class TramAudioEngine {
       }
       return;
     }
+    if (typeof window === 'undefined') return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
@@ -1442,20 +1465,21 @@ class TramAudioEngine {
               ? 0.012
               : 0) * ext
         : 0;
+    const sfxScale = this.getSfxSpeedScale();
     setParam(this.passengerMurmurLowFilter?.frequency, 380 + crowdRatio * 70, 0.25);
     setParam(this.passengerMurmurMidFilter?.frequency, 1080 + crowdRatio * 240 + (doorsOpen ? 120 : 0), 0.25);
-    setParam(this.passengerLfo1?.frequency, 0.18 + crowdRatio * 0.18, 0.4);
-    setParam(this.passengerLfo2?.frequency, 0.32 + crowdRatio * 0.24, 0.4);
+    setParam(this.passengerLfo1?.frequency, (0.18 + crowdRatio * 0.18) * sfxScale, 0.4);
+    setParam(this.passengerLfo2?.frequency, (0.32 + crowdRatio * 0.24) * sfxScale, 0.4);
     setParam(this.passengerMurmurGain?.gain, murmurBase, 0.2);
 
     if (!this.muted && !walkingOutside && ext > 0.08 && (paxCount >= 8 || doorsOpen)) {
       if (this.nextPaxCueAt === 0) {
-        this.nextPaxCueAt = now + 2.4;
+        this.nextPaxCueAt = now + 2.4 / sfxScale;
       }
       if (now >= this.nextPaxCueAt) {
         const minGap = doorsOpen ? 1.35 : 2.1;
         const maxGap = doorsOpen ? 3.4 : 6.4;
-        const gap = maxGap - crowdRatio * (maxGap - minGap) + Math.random() * 1.8;
+        const gap = (maxGap - crowdRatio * (maxGap - minGap) + Math.random() * 1.8) / sfxScale;
         this.nextPaxCueAt = now + gap;
         this.playPassengerMicroCue(crowdRatio, doorsOpen, insideSaloon, ext);
       }
@@ -1513,15 +1537,17 @@ class TramAudioEngine {
   }
 
   private playPassengerMicroCue(crowdRatio: number, doorsOpen: boolean, insideSaloon: boolean, extScale = 1.0) {
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.012, sec * inv);
     const dest = this.getIntTarget(0);
-    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.25, 1)) return;
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(dur(0.25), 1)) return;
     const now = this.ctx.currentTime;
     const scale = (0.35 + crowdRatio * 0.85) * (insideSaloon ? 1.35 : 0.9) * extScale;
     const roll = Math.random();
 
     if (doorsOpen && roll < 0.28) {
       const f1 = 1920 + Math.random() * 120;
-      [0, 0.07].forEach((off, idx) => {
+      [0, 0.07 * inv].forEach((off, idx) => {
         if (!this.ctx) return;
         const t = now + off;
         const osc = this.ctx.createOscillator();
@@ -1529,11 +1555,11 @@ class TramAudioEngine {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(idx === 0 ? f1 : f1 * 1.18, t);
         g.gain.setValueAtTime(0.022 * scale, t);
-        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.048);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + dur(0.048));
         osc.connect(g);
         g.connect(dest);
         osc.start(t);
-        osc.stop(t + 0.055);
+        osc.stop(t + dur(0.055));
       });
     } else if (roll < 0.64 && this.noiseBuf) {
       const rustleSrc = this.ctx.createBufferSource();
@@ -1544,31 +1570,31 @@ class TramAudioEngine {
       hp.Q.value = 1.6;
       const rg = this.ctx.createGain();
       rg.gain.setValueAtTime(0.001, now);
-      rg.gain.linearRampToValueAtTime(0.038 * scale, now + 0.025);
-      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      rg.gain.linearRampToValueAtTime(0.038 * scale, now + dur(0.025));
+      rg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.14));
       rustleSrc.connect(hp);
       hp.connect(rg);
       rg.connect(dest);
-      rustleSrc.start(now, Math.random() * 1.2, 0.16);
+      rustleSrc.start(now, Math.random() * 1.2, dur(0.16));
 
       if (Math.random() < 0.55) {
         const thud = this.ctx.createOscillator();
         const tg = this.ctx.createGain();
         thud.type = 'sine';
-        thud.frequency.setValueAtTime(95 + Math.random() * 25, now + 0.04);
-        thud.frequency.exponentialRampToValueAtTime(42, now + 0.11);
-        tg.gain.setValueAtTime(0.032 * scale, now + 0.04);
-        tg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        thud.frequency.setValueAtTime(95 + Math.random() * 25, now + dur(0.04));
+        thud.frequency.exponentialRampToValueAtTime(42, now + dur(0.11));
+        tg.gain.setValueAtTime(0.032 * scale, now + dur(0.04));
+        tg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.12));
         thud.connect(tg);
         tg.connect(dest);
-        thud.start(now + 0.04);
-        thud.stop(now + 0.13);
+        thud.start(now + dur(0.04));
+        thud.stop(now + dur(0.13));
       }
     } else if (this.noiseBuf) {
       const syllables = 2 + (Math.random() > 0.5 ? 1 : 0);
       const formantCenter = 880 + Math.random() * 720;
       for (let i = 0; i < syllables; i++) {
-        const t = now + i * (0.075 + Math.random() * 0.04);
+        const t = now + i * (0.075 + Math.random() * 0.04) * inv;
         const sSrc = this.ctx.createBufferSource();
         sSrc.buffer = this.noiseBuf;
         const bp = this.ctx.createBiquadFilter();
@@ -1577,71 +1603,77 @@ class TramAudioEngine {
         bp.Q.value = 3.2;
         const sg = this.ctx.createGain();
         sg.gain.setValueAtTime(0.001, t);
-        sg.gain.linearRampToValueAtTime(0.042 * scale, t + 0.018);
-        sg.gain.exponentialRampToValueAtTime(0.001, t + 0.072);
+        sg.gain.linearRampToValueAtTime(0.042 * scale, t + dur(0.018));
+        sg.gain.exponentialRampToValueAtTime(0.001, t + dur(0.072));
         sSrc.connect(bp);
         bp.connect(sg);
         sg.connect(dest);
-        sSrc.start(t, Math.random() * 1.3, 0.085);
+        sSrc.start(t, Math.random() * 1.3, dur(0.085));
       }
     }
   }
 
   private playWindowRattleTick(volume: number) {
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.012, sec * inv);
     const dest = this.getIntTarget(0);
-    if (!this.ctx || !dest || this.muted || volume <= 0.002 || !this.canSpawnVoice(0.08, 1)) return;
+    if (!this.ctx || !dest || this.muted || volume <= 0.002 || !this.canSpawnVoice(dur(0.08), 1)) return;
     const now = this.ctx.currentTime;
     const clicks = Math.random() < 0.45 ? 2 : 1;
     for (let i = 0; i < clicks; i++) {
-      const t = now + i * (0.04 + Math.random() * 0.045);
+      const t = now + i * (0.04 + Math.random() * 0.045) * inv;
       const osc = this.ctx.createOscillator();
       const filter = this.ctx.createBiquadFilter();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(2200 + Math.random() * 1400, t);
-      osc.frequency.exponentialRampToValueAtTime(980, t + 0.024);
+      osc.frequency.exponentialRampToValueAtTime(980, t + dur(0.024));
       filter.type = 'bandpass';
       filter.frequency.value = 2500 + Math.random() * 900;
       filter.Q.value = 4.2;
       gain.gain.setValueAtTime(volume * (i === 0 ? 1 : 0.65), t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.028));
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.032);
+      osc.stop(t + dur(0.032));
     }
   }
 
   private playBogieJoint(volume: number, pan = 0, source?: AudioSourceSpec) {
-    const dest = this.acquireSpatialSlot('EXT', 0.15, 1, source, volume, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.15), 1, source, volume, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
-    [0, 0.085].forEach((off, idx) => {
+    [0, 0.085 * inv].forEach((off, idx) => {
       if (!this.ctx) return;
       const t = now + off;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(idx === 0 ? 118 : 104, t);
-      osc.frequency.exponentialRampToValueAtTime(44, t + 0.045);
+      osc.frequency.exponentialRampToValueAtTime(44, t + dur(0.045));
       gain.gain.setValueAtTime(idx === 0 ? 1 : 0.8, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.055));
       osc.connect(gain);
       gain.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.06);
+      osc.stop(t + dur(0.06));
     });
   }
 
   public playTurnoutClatter(speedKmh = 20, isTrackChange = true, volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.72, 2, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.72), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const speedMs = Math.max(2.2, Math.min(20, speedKmh / 3.6));
-    const axleGap = Math.max(0.045, Math.min(0.22, 1.6 / speedMs));
-    const bogieGap = Math.max(0.18, Math.min(0.85, 7.2 / speedMs));
+    const axleGap = Math.max(0.018, Math.min(0.22, 1.6 / speedMs) * inv);
+    const bogieGap = Math.max(0.045, Math.min(0.85, 7.2 / speedMs) * inv);
     const hits = isTrackChange
       ? [0, axleGap, bogieGap, bogieGap + axleGap, bogieGap * 1.9]
       : [0, axleGap, bogieGap, bogieGap + axleGap];
@@ -1653,25 +1685,25 @@ class TramAudioEngine {
       const thumpG = this.ctx.createGain();
       thump.type = 'triangle';
       thump.frequency.setValueAtTime(idx % 2 === 0 ? 185 : 140, t);
-      thump.frequency.exponentialRampToValueAtTime(48, t + 0.055);
+      thump.frequency.exponentialRampToValueAtTime(48, t + dur(0.055));
       thumpG.gain.setValueAtTime(isTrackChange ? 0.21 : 0.16, t);
-      thumpG.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      thumpG.gain.exponentialRampToValueAtTime(0.001, t + dur(0.065));
       thump.connect(thumpG);
       thumpG.connect(dest);
       thump.start(t);
-      thump.stop(t + 0.07);
+      thump.stop(t + dur(0.07));
 
       const ring = this.ctx.createOscillator();
       const ringG = this.ctx.createGain();
       ring.type = 'sine';
       ring.frequency.setValueAtTime(idx % 2 === 0 ? 740 : 610, t);
-      ring.frequency.exponentialRampToValueAtTime(420, t + 0.09);
+      ring.frequency.exponentialRampToValueAtTime(420, t + dur(0.09));
       ringG.gain.setValueAtTime(0.055, t);
-      ringG.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+      ringG.gain.exponentialRampToValueAtTime(0.001, t + dur(0.095));
       ring.connect(ringG);
       ringG.connect(dest);
       ring.start(t);
-      ring.stop(t + 0.1);
+      ring.stop(t + dur(0.1));
     });
 
     if (this.noiseBuf) {
@@ -1683,13 +1715,13 @@ class TramAudioEngine {
       bp.Q.value = 2.0;
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.001, now);
-      ng.gain.linearRampToValueAtTime(isTrackChange ? 0.085 : 0.055, now + 0.04);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      ng.gain.linearRampToValueAtTime(isTrackChange ? 0.085 : 0.055, now + dur(0.04));
+      ng.gain.exponentialRampToValueAtTime(0.001, now + dur(0.36));
       src.connect(bp);
       bp.connect(ng);
       ng.connect(dest);
       src.start(now);
-      src.stop(now + 0.38);
+      src.stop(now + dur(0.38));
     }
 
     if (this.lastListener.insideTramId !== null && (!source?.tramId || source.tramId === this.lastListener.insideTramId)) {
@@ -1709,12 +1741,14 @@ class TramAudioEngine {
       return;
     }
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.55, 2, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.55), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const speedMs = Math.max(2.0, Math.min(20, speedKmh / 3.6));
-    const bogieGap = Math.max(0.14, Math.min(0.62, 6.2 / speedMs));
-    const axleGap = Math.max(0.038, Math.min(0.16, 1.4 / speedMs));
+    const bogieGap = Math.max(0.04, Math.min(0.62, 6.2 / speedMs) * inv);
+    const axleGap = Math.max(0.016, Math.min(0.16, 1.4 / speedMs) * inv);
     const hits = [0, axleGap, bogieGap, bogieGap + axleGap];
 
     for (let idx = 0; idx < hits.length; idx++) {
@@ -1723,25 +1757,25 @@ class TramAudioEngine {
       const thumpG = this.ctx.createGain();
       thump.type = 'triangle';
       thump.frequency.setValueAtTime(idx % 2 === 0 ? 225 : 170, t);
-      thump.frequency.exponentialRampToValueAtTime(52, t + 0.042);
+      thump.frequency.exponentialRampToValueAtTime(52, t + dur(0.042));
       thumpG.gain.setValueAtTime(0.19, t);
-      thumpG.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
+      thumpG.gain.exponentialRampToValueAtTime(0.001, t + dur(0.048));
       thump.connect(thumpG);
       thumpG.connect(dest);
       thump.start(t);
-      thump.stop(t + 0.052);
+      thump.stop(t + dur(0.052));
 
       const clack = this.ctx.createOscillator();
       const clackG = this.ctx.createGain();
       clack.type = 'sine';
       clack.frequency.setValueAtTime(idx % 2 === 0 ? 940 : 810, t);
-      clack.frequency.exponentialRampToValueAtTime(480, t + 0.055);
+      clack.frequency.exponentialRampToValueAtTime(480, t + dur(0.055));
       clackG.gain.setValueAtTime(0.068, t);
-      clackG.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      clackG.gain.exponentialRampToValueAtTime(0.001, t + dur(0.06));
       clack.connect(clackG);
       clackG.connect(dest);
       clack.start(t);
-      clack.stop(t + 0.064);
+      clack.stop(t + dur(0.064));
     }
 
     if (this.lastListener.insideTramId !== null && (!source?.tramId || source.tramId === this.lastListener.insideTramId)) {
@@ -1751,20 +1785,21 @@ class TramAudioEngine {
 
   public playSwitchMotorThrow(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.14, 1, source, volumeScale, pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.14), 1, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const clack = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     clack.type = 'square';
     clack.frequency.setValueAtTime(280, now);
-    clack.frequency.exponentialRampToValueAtTime(88, now + 0.09);
+    clack.frequency.exponentialRampToValueAtTime(88, now + dur(0.09));
     g.gain.setValueAtTime(0.11, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.11));
     clack.connect(g);
     g.connect(dest);
     clack.start(now);
-    clack.stop(now + 0.12);
+    clack.stop(now + dur(0.12));
   }
 
   public playManipulatorDetent(notch: number) {
@@ -1805,25 +1840,27 @@ class TramAudioEngine {
   }
 
   public playWiperStroke(fast: boolean) {
+    const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.getIntTarget(0);
-    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.1, 1)) return;
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(dur(0.1), 1)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(fast ? 165 : 130, now);
-    osc.frequency.exponentialRampToValueAtTime(58, now + 0.08);
+    osc.frequency.exponentialRampToValueAtTime(58, now + dur(0.08));
     gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.09));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.1);
+    osc.stop(now + dur(0.1));
   }
 
   public playParkingBrakeRelease(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.28, 2, source, volumeScale, pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.28), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     if (this.noiseBuf) {
@@ -1834,76 +1871,82 @@ class TramAudioEngine {
       filter.frequency.value = 2100;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.14, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.24));
       src.connect(filter);
       filter.connect(g);
       g.connect(dest);
       src.start(now);
-      src.stop(now + 0.26);
+      src.stop(now + dur(0.26));
     }
     const clunk = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
     clunk.type = 'triangle';
     clunk.frequency.setValueAtTime(140, now);
-    clunk.frequency.exponentialRampToValueAtTime(52, now + 0.07);
+    clunk.frequency.exponentialRampToValueAtTime(52, now + dur(0.07));
     cg.gain.setValueAtTime(0.14, now);
-    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.08));
     clunk.connect(cg);
     cg.connect(dest);
     clunk.start(now);
-    clunk.stop(now + 0.09);
+    clunk.stop(now + dur(0.09));
   }
 
   public playBrakeStopSqueak(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
-    const dest = this.acquireSpatialSlot('EXT', 0.26, 2, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.26), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const squeak = this.ctx.createOscillator();
     const sg = this.ctx.createGain();
     squeak.type = 'sine';
     squeak.frequency.setValueAtTime(1480, now);
-    squeak.frequency.exponentialRampToValueAtTime(1120, now + 0.16);
+    squeak.frequency.exponentialRampToValueAtTime(1120, now + dur(0.16));
     sg.gain.setValueAtTime(0.001, now);
-    sg.gain.linearRampToValueAtTime(0.032, now + 0.03);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    sg.gain.linearRampToValueAtTime(0.032, now + dur(0.03));
+    sg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.18));
     squeak.connect(sg);
     sg.connect(dest);
     squeak.start(now);
-    squeak.stop(now + 0.2);
+    squeak.stop(now + dur(0.2));
 
+    const lockAt = now + 0.14 * inv;
     const lock = this.ctx.createOscillator();
     const lg = this.ctx.createGain();
     lock.type = 'triangle';
-    lock.frequency.setValueAtTime(110, now + 0.14);
-    lock.frequency.exponentialRampToValueAtTime(42, now + 0.21);
-    lg.gain.setValueAtTime(0.11, now + 0.14);
-    lg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    lock.frequency.setValueAtTime(110, lockAt);
+    lock.frequency.exponentialRampToValueAtTime(42, lockAt + dur(0.07));
+    lg.gain.setValueAtTime(0.11, lockAt);
+    lg.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.08));
     lock.connect(lg);
     lg.connect(dest);
-    lock.start(now + 0.14);
-    lock.stop(now + 0.24);
+    lock.start(lockAt);
+    lock.stop(lockAt + dur(0.1));
   }
 
   public playWheelSlipChirp(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
-    const dest = this.acquireSpatialSlot('EXT', 0.22, 2, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.22), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(420, now);
-    osc.frequency.linearRampToValueAtTime(640, now + 0.09);
-    osc.frequency.linearRampToValueAtTime(360, now + 0.16);
+    osc.frequency.linearRampToValueAtTime(640, now + dur(0.09));
+    osc.frequency.linearRampToValueAtTime(360, now + dur(0.16));
     gain.gain.setValueAtTime(0.055, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.18));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.19);
+    osc.stop(now + dur(0.19));
   }
 
   public playSacDetectionPing() {
-    const dest = this.acquireSpatialSlot('INT', 0.08, 2);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.08), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -1911,35 +1954,38 @@ class TramAudioEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(1180, now);
     gain.gain.setValueAtTime(0.05, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.065));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.075);
+    osc.stop(now + dur(0.075));
   }
 
   public playSignalOpenChime() {
-    const dest = this.acquireSpatialSlot('INT', 0.2, 2);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.016, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.2), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     [880, 1174.66].forEach((f, idx) => {
       if (!this.ctx) return;
-      const t = now + idx * 0.065;
+      const t = now + idx * 0.065 * inv;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
       gain.gain.setValueAtTime(0.06, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.11));
       osc.connect(gain);
       gain.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.12);
+      osc.stop(t + dur(0.12));
     });
   }
 
   public playSignalWarningTone() {
-    const dest = this.acquireSpatialSlot('INT', 0.1, 2);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.1), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -1947,36 +1993,39 @@ class TramAudioEngine {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(980, now);
     gain.gain.setValueAtTime(0.055, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.08));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.09);
+    osc.stop(now + dur(0.09));
   }
 
   public playSaeivDepartureBeep(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.48, 3, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.02, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.48), 3, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     [587.33, 880, 1174.66].forEach((f, idx) => {
       if (!this.ctx) return;
-      const t = now + idx * 0.09;
+      const t = now + idx * 0.09 * inv;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
       gain.gain.setValueAtTime(0.14, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur(0.25));
       osc.connect(gain);
       gain.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.27);
+      osc.stop(t + dur(0.27));
     });
   }
 
   public playThunderClap() {
-    const dest = this.acquireSpatialSlot('EXT', 1.95, 1);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(1.95), 1);
     if (!this.ctx || !dest || this.muted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -1984,20 +2033,21 @@ class TramAudioEngine {
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(190, now);
-    filter.frequency.exponentialRampToValueAtTime(55, now + 1.8);
+    filter.frequency.exponentialRampToValueAtTime(55, now + dur(1.8));
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.28, now + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.9);
+    gain.gain.linearRampToValueAtTime(0.28, now + dur(0.14));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(1.9));
     src.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
     src.start(now);
-    src.stop(now + 1.95);
+    src.stop(now + dur(1.95));
   }
 
   public playAirportPlaneFlyover() {
-    const dest = this.acquireSpatialSlot('EXT', 2.35, 1);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(2.35), 1);
     if (!this.ctx || !dest || this.muted || !this.noiseBuf) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -2005,52 +2055,54 @@ class TramAudioEngine {
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(260, now);
-    filter.frequency.linearRampToValueAtTime(140, now + 2.2);
+    filter.frequency.linearRampToValueAtTime(140, now + dur(2.2));
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.11, now + 0.85);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.3);
+    gain.gain.linearRampToValueAtTime(0.11, now + dur(0.85));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(2.3));
     src.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
     src.start(now);
-    src.stop(now + 2.35);
+    src.stop(now + dur(2.35));
   }
 
   public playCatenarySectionClick(volumeScale = 1.0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.08, 2, source, volumeScale, 0);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.08), 2, source, volumeScale, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'square';
     osc.frequency.setValueAtTime(240, now);
-    osc.frequency.exponentialRampToValueAtTime(65, now + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(65, now + dur(0.045));
     gain.gain.setValueAtTime(0.12, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.05));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.06);
+    osc.stop(now + dur(0.06));
   }
 
   public playBreakerTrip(volumeScale = 1.0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.2, 3, source, volumeScale, 0);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.2), 3, source, volumeScale, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const clack = this.ctx.createOscillator();
     const clackGain = this.ctx.createGain();
     clack.type = 'sawtooth';
     clack.frequency.setValueAtTime(320, now);
-    clack.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+    clack.frequency.exponentialRampToValueAtTime(48, now + dur(0.14));
     clackGain.gain.setValueAtTime(0.28, now);
-    clackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    clackGain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.16));
     clack.connect(clackGain);
     clackGain.connect(dest);
     clack.start(now);
-    clack.stop(now + 0.17);
+    clack.stop(now + dur(0.17));
 
     if (this.noiseBuf) {
       const arc = this.ctx.createBufferSource();
@@ -2061,59 +2113,63 @@ class TramAudioEngine {
       bp.Q.value = 1.8;
       const ag = this.ctx.createGain();
       ag.gain.setValueAtTime(0.18, now);
-      ag.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      ag.gain.exponentialRampToValueAtTime(0.001, now + dur(0.09));
       arc.connect(bp);
       bp.connect(ag);
       ag.connect(dest);
       arc.start(now);
-      arc.stop(now + 0.1);
+      arc.stop(now + dur(0.1));
     }
   }
 
   public playBreakerClose(source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.18, 3, source, 1.0, 0);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.18), 3, source, 1.0, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const thud = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     thud.type = 'triangle';
     thud.frequency.setValueAtTime(110, now);
-    thud.frequency.linearRampToValueAtTime(190, now + 0.045);
-    thud.frequency.exponentialRampToValueAtTime(75, now + 0.13);
+    thud.frequency.linearRampToValueAtTime(190, now + dur(0.045));
+    thud.frequency.exponentialRampToValueAtTime(75, now + dur(0.13));
     g.gain.setValueAtTime(0.24, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.14));
     thud.connect(g);
     g.connect(dest);
     thud.start(now);
-    thud.stop(now + 0.15);
+    thud.stop(now + dur(0.15));
   }
 
   public playTrackBrakeClamp(volumeScale = 1.0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.16, 3, source, volumeScale, 0);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.16), 3, source, volumeScale, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
-    [0, 0.035].forEach((off, idx) => {
+    [0, 0.035 * inv].forEach((off, idx) => {
       if (!this.ctx) return;
       const t = now + off;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'square';
       osc.frequency.setValueAtTime(idx === 0 ? 155 : 112, t);
-      osc.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(42, t + dur(0.11));
       g.gain.setValueAtTime(0.26, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur(0.12));
       osc.connect(g);
       g.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.13);
+      osc.stop(t + dur(0.13));
     });
   }
 
   public playPassingTramWhoosh(relativeSpeedKmh = 60, volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.82, 2, source, volumeScale, pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.82), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || !this.noiseBuf || this.muted) return;
     const now = this.ctx.currentTime;
     const intensity = Math.min(1, Math.max(0.25, relativeSpeedKmh / 90));
@@ -2123,34 +2179,35 @@ class TramAudioEngine {
     bp.type = 'bandpass';
     bp.Q.value = 1.1;
     bp.frequency.setValueAtTime(620, now);
-    bp.frequency.exponentialRampToValueAtTime(190, now + 0.72);
+    bp.frequency.exponentialRampToValueAtTime(190, now + dur(0.72));
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.16 * intensity, now + 0.18);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    g.gain.linearRampToValueAtTime(0.16 * intensity, now + dur(0.18));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.78));
     src.connect(bp);
     bp.connect(g);
     g.connect(dest);
     src.start(now);
-    src.stop(now + 0.8);
+    src.stop(now + dur(0.8));
   }
 
   public playSeatSwivel() {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.18, 2);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.18), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(160, now);
-    osc.frequency.exponentialRampToValueAtTime(60, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(60, now + dur(0.14));
     gain.gain.setValueAtTime(0.16, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.15));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.16);
+    osc.stop(now + dur(0.16));
   }
 
   /**
@@ -2231,14 +2288,17 @@ class TramAudioEngine {
 
   public playGong(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 1.45, 3, source, volumeScale, pan);
+    const sfxScale = this.getSfxSpeedScale();
+    const gongSpeed = Math.min(2.2, 1 + (sfxScale - 1) * 0.4);
+    const dur = (sec: number) => Math.max(0.015, sec / gongSpeed);
+    const dest = this.acquireSpatialSlot('EXT', dur(1.45), 3, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
 
     if (this.gongSampleBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.gongSampleBuffer;
-      src.playbackRate.value = 0.994 + Math.random() * 0.012;
+      src.playbackRate.value = (0.994 + Math.random() * 0.012) * gongSpeed;
 
       const bodyFilter = this.ctx.createBiquadFilter();
       bodyFilter.type = 'lowpass';
@@ -2259,16 +2319,17 @@ class TramAudioEngine {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(659.25, now);
     gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.55));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.58);
+    osc.stop(now + dur(0.58));
   }
 
   public playHorn(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.52, 3, source, volumeScale, pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.52), 3, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     [220, 277.18].forEach((f) => {
@@ -2281,19 +2342,20 @@ class TramAudioEngine {
       filter.frequency.value = 950;
       osc.frequency.setValueAtTime(f, now);
       gain.gain.setValueAtTime(0.24, now);
-      gain.gain.setValueAtTime(0.22, now + 0.35);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      gain.gain.setValueAtTime(0.22, now + dur(0.35));
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.48));
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(dest);
       osc.start(now);
-      osc.stop(now + 0.5);
+      osc.stop(now + dur(0.5));
     });
   }
 
   public playSncfHorn(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.66, 3, source, volumeScale, pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.66), 3, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const freqs = [329.63, 415.3];
@@ -2312,9 +2374,9 @@ class TramAudioEngine {
       filter.Q.value = 1.15;
 
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.2, now + 0.035);
-      gain.gain.setValueAtTime(0.18, now + 0.42);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      gain.gain.linearRampToValueAtTime(0.2, now + dur(0.035));
+      gain.gain.setValueAtTime(0.18, now + dur(0.42));
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.62));
 
       osc.connect(filter);
       sub.connect(filter);
@@ -2322,17 +2384,19 @@ class TramAudioEngine {
       gain.connect(dest);
       osc.start(now);
       sub.start(now);
-      osc.stop(now + 0.65);
-      sub.stop(now + 0.65);
+      osc.stop(now + dur(0.65));
+      sub.stop(now + dur(0.65));
     });
   }
 
   public playLevelCrossingBell(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.56, 2, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.56), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
-    [0, 0.28].forEach((offset) => {
+    [0, 0.28 * inv].forEach((offset) => {
       if (!this.ctx) return;
       const t = now + offset;
       [940, 1410, 2180].forEach((f, idx) => {
@@ -2343,21 +2407,21 @@ class TramAudioEngine {
         osc.frequency.setValueAtTime(f, t);
         const amp = idx === 0 ? 0.14 : idx === 1 ? 0.08 : 0.04;
         g.gain.setValueAtTime(0.001, t);
-        g.gain.linearRampToValueAtTime(amp, t + 0.006);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+        g.gain.linearRampToValueAtTime(amp, t + dur(0.006));
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur(0.24));
         osc.connect(g);
         g.connect(dest);
         osc.start(t);
-        osc.stop(t + 0.26);
+        osc.stop(t + dur(0.26));
       });
     });
   }
 
   public playDoorChime(closing: boolean, volumeScale = 1.0, timeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const ts = Math.max(1, Math.min(20, timeScale));
+    const ts = this.getSfxSpeedScale(timeScale);
     const inv = 1 / ts;
-    const dur = (sec: number) => Math.max(0.004, sec * inv);
+    const dur = (sec: number) => Math.max(0.012, sec * inv);
     const totalSec = closing ? dur(6.15) : dur(3.06);
     const dest = this.acquireSpatialSlot('EXT', totalSec, 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
@@ -2617,9 +2681,9 @@ class TramAudioEngine {
 
   public playHarshForceCloseSound(volumeScale = 1.0, timeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const ts = Math.max(1, Math.min(20, timeScale));
+    const ts = this.getSfxSpeedScale(timeScale);
     const inv = 1 / ts;
-    const dur = (sec: number) => Math.max(0.004, sec * inv);
+    const dur = (sec: number) => Math.max(0.012, sec * inv);
     const dest = this.acquireSpatialSlot('EXT', dur(1.75), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
@@ -2696,7 +2760,8 @@ class TramAudioEngine {
 
   public playCrashBoom(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 1.48, 3, source, Math.max(0.1, Math.min(1.4, volumeScale)), pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(1.48), 3, source, Math.max(0.1, Math.min(1.4, volumeScale)), pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
 
@@ -2704,13 +2769,13 @@ class TramAudioEngine {
     const subGain = this.ctx.createGain();
     subOsc.type = 'sine';
     subOsc.frequency.setValueAtTime(95, now);
-    subOsc.frequency.exponentialRampToValueAtTime(18, now + 1.2);
+    subOsc.frequency.exponentialRampToValueAtTime(18, now + dur(1.2));
     subGain.gain.setValueAtTime(0.85, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + dur(1.4));
     subOsc.connect(subGain);
     subGain.connect(dest);
     subOsc.start(now);
-    subOsc.stop(now + 1.45);
+    subOsc.stop(now + dur(1.45));
 
     const metalOsc = this.ctx.createOscillator();
     const metalGain = this.ctx.createGain();
@@ -2718,17 +2783,17 @@ class TramAudioEngine {
     metalOsc.type = 'sawtooth';
     metalFilter.type = 'bandpass';
     metalFilter.frequency.setValueAtTime(320, now);
-    metalFilter.frequency.linearRampToValueAtTime(140, now + 0.6);
+    metalFilter.frequency.linearRampToValueAtTime(140, now + dur(0.6));
     metalFilter.Q.value = 3.5;
     metalOsc.frequency.setValueAtTime(185, now);
-    metalOsc.frequency.exponentialRampToValueAtTime(45, now + 0.9);
+    metalOsc.frequency.exponentialRampToValueAtTime(45, now + dur(0.9));
     metalGain.gain.setValueAtTime(0.65, now);
-    metalGain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+    metalGain.gain.exponentialRampToValueAtTime(0.001, now + dur(1.1));
     metalOsc.connect(metalFilter);
     metalFilter.connect(metalGain);
     metalGain.connect(dest);
     metalOsc.start(now);
-    metalOsc.stop(now + 1.15);
+    metalOsc.stop(now + dur(1.15));
 
     if (this.noiseBuf) {
       const crashNoise = this.ctx.createBufferSource();
@@ -2736,44 +2801,46 @@ class TramAudioEngine {
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
       bp.frequency.setValueAtTime(2100, now);
-      bp.frequency.exponentialRampToValueAtTime(800, now + 0.8);
+      bp.frequency.exponentialRampToValueAtTime(800, now + dur(0.8));
       bp.Q.value = 1.4;
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.72, now);
-      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + dur(0.95));
       crashNoise.connect(bp);
       bp.connect(ng);
       ng.connect(dest);
       crashNoise.start(now);
-      crashNoise.stop(now + 1.0);
+      crashNoise.stop(now + dur(1.0));
     }
   }
 
   public playEmergencyAlarm(source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.55, 3, source, 1.0, 0);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.015, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.55), 3, source, 1.0, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     for (let i = 0; i < 3; i++) {
-      const start = now + i * 0.18;
+      const start = now + i * 0.18 * inv;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'square';
       osc.frequency.setValueAtTime(740, start);
       gain.gain.setValueAtTime(0.16, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur(0.12));
       osc.connect(gain);
       gain.connect(dest);
       osc.start(start);
-      osc.stop(start + 0.13);
+      osc.stop(start + dur(0.13));
     }
   }
 
   public playDoorBlockedBeep(volumeScale = 1.0, timeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const ts = Math.max(1, Math.min(20, timeScale));
+    const ts = this.getSfxSpeedScale(timeScale);
     const inv = 1 / ts;
-    const dur = Math.max(0.005, 0.1 * inv);
+    const dur = Math.max(0.014, 0.1 * inv);
     const dest = this.acquireSpatialSlot('EXT', 0.28 * inv + dur + 0.02, 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
@@ -2795,7 +2862,8 @@ class TramAudioEngine {
 
   public playPassingWhoosh(relativeSpeedMs: number, volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 0.45, 2, source, volumeScale, pan);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.45), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -2803,42 +2871,46 @@ class TramAudioEngine {
     const vol = Math.min(0.28, 0.08 + (relativeSpeedMs / 30) * 0.18);
     osc.type = 'sine';
     osc.frequency.setValueAtTime(165, now);
-    osc.frequency.exponentialRampToValueAtTime(82, now + 0.38);
+    osc.frequency.exponentialRampToValueAtTime(82, now + dur(0.38));
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(vol, now + 0.1);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    gain.gain.linearRampToValueAtTime(vol, now + dur(0.1));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.42));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.44);
+    osc.stop(now + dur(0.44));
   }
 
   public playIdfmJingle(source?: AudioSourceSpec) {
     this.init();
+    const inv = 1 / this.getVoiceSpeedScale();
+    const dur = (sec: number) => Math.max(0.03, sec * inv);
     const bus: 'INT' | 'EXT' = source && source.kind === 'AMBIENT' ? 'EXT' : 'INT';
-    const dest = this.acquireSpatialSlot(bus, 0.92, 3, source, 1.0, 0);
+    const dest = this.acquireSpatialSlot(bus, dur(0.92), 3, source, 1.0, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
       if (!this.ctx) return;
-      const start = now + idx * 0.14;
+      const start = now + idx * 0.14 * inv;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.18, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur(0.45));
       osc.connect(gain);
       gain.connect(dest);
       osc.start(start);
-      osc.stop(start + 0.48);
+      osc.stop(start + dur(0.48));
     });
   }
 
   public playPowerToggle(poweringOn: boolean) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.92, 3);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.92), 3);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
 
@@ -2846,69 +2918,78 @@ class TramAudioEngine {
     const clackG = this.ctx.createGain();
     clack.type = 'square';
     clack.frequency.setValueAtTime(poweringOn ? 160 : 120, now);
-    clack.frequency.exponentialRampToValueAtTime(45, now + 0.08);
+    clack.frequency.exponentialRampToValueAtTime(45, now + dur(0.08));
     clackG.gain.setValueAtTime(0.24, now);
-    clackG.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    clackG.gain.exponentialRampToValueAtTime(0.001, now + dur(0.09));
     clack.connect(clackG);
     clackG.connect(dest);
     clack.start(now);
-    clack.stop(now + 0.1);
+    clack.stop(now + dur(0.1));
 
     if (poweringOn) {
       const servo = this.ctx.createOscillator();
       const sg = this.ctx.createGain();
       servo.type = 'triangle';
-      servo.frequency.setValueAtTime(220, now + 0.12);
-      servo.frequency.linearRampToValueAtTime(340, now + 0.45);
-      sg.gain.setValueAtTime(0.08, now + 0.12);
-      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      const sAt = now + 0.12 * inv;
+      servo.frequency.setValueAtTime(220, sAt);
+      servo.frequency.linearRampToValueAtTime(340, now + dur(0.45));
+      sg.gain.setValueAtTime(0.08, sAt);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.48));
       servo.connect(sg);
       sg.connect(dest);
-      servo.start(now + 0.12);
-      servo.stop(now + 0.5);
+      servo.start(sAt);
+      servo.stop(now + dur(0.5));
     }
 
     const hum = this.ctx.createOscillator();
     const humG = this.ctx.createGain();
     hum.type = 'sine';
     if (poweringOn) {
-      hum.frequency.setValueAtTime(110, now + 0.08);
-      hum.frequency.exponentialRampToValueAtTime(400, now + 0.75);
-      humG.gain.setValueAtTime(0.001, now + 0.08);
-      humG.gain.linearRampToValueAtTime(0.14, now + 0.25);
-      humG.gain.exponentialRampToValueAtTime(0.001, now + 0.88);
+      const hAt = now + 0.08 * inv;
+      hum.frequency.setValueAtTime(110, hAt);
+      hum.frequency.exponentialRampToValueAtTime(400, now + dur(0.75));
+      humG.gain.setValueAtTime(0.001, hAt);
+      humG.gain.linearRampToValueAtTime(0.14, now + dur(0.25));
+      humG.gain.exponentialRampToValueAtTime(0.001, now + dur(0.88));
+      hum.connect(humG);
+      humG.connect(dest);
+      hum.start(hAt);
+      hum.stop(now + dur(0.9));
     } else {
-      hum.frequency.setValueAtTime(380, now + 0.05);
-      hum.frequency.exponentialRampToValueAtTime(68, now + 0.72);
-      humG.gain.setValueAtTime(0.14, now + 0.05);
-      humG.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
+      const hAt = now + 0.05 * inv;
+      hum.frequency.setValueAtTime(380, hAt);
+      hum.frequency.exponentialRampToValueAtTime(68, now + dur(0.72));
+      humG.gain.setValueAtTime(0.14, hAt);
+      humG.gain.exponentialRampToValueAtTime(0.001, now + dur(0.76));
+      hum.connect(humG);
+      humG.connect(dest);
+      hum.start(hAt);
+      hum.stop(now + dur(0.9));
     }
-    hum.connect(humG);
-    humG.connect(dest);
-    hum.start(now + 0.05);
-    hum.stop(now + 0.9);
   }
 
   public playCabDoor() {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.15, 2);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.15), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(75, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(75, now + dur(0.12));
     gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.13));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.14);
+    osc.stop(now + dur(0.14));
   }
 
   public playFootstep(surface: 'SALOON' | 'CONCRETE' | 'BALLAST' = 'CONCRETE') {
-    const dest = this.acquireSpatialSlot(surface === 'SALOON' ? 'INT' : 'EXT', 0.07, 1);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot(surface === 'SALOON' ? 'INT' : 'EXT', dur(0.07), 1);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -2916,51 +2997,54 @@ class TramAudioEngine {
     if (surface === 'SALOON') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(92 + Math.random() * 18, now);
-      osc.frequency.exponentialRampToValueAtTime(36, now + 0.05);
+      osc.frequency.exponentialRampToValueAtTime(36, now + dur(0.05));
       gain.gain.setValueAtTime(0.075, now);
     } else if (surface === 'BALLAST') {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(195 + Math.random() * 45, now);
-      osc.frequency.exponentialRampToValueAtTime(70, now + 0.05);
+      osc.frequency.exponentialRampToValueAtTime(70, now + dur(0.05));
       gain.gain.setValueAtTime(0.1, now);
     } else {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(125 + Math.random() * 25, now);
-      osc.frequency.exponentialRampToValueAtTime(46, now + 0.045);
+      osc.frequency.exponentialRampToValueAtTime(46, now + dur(0.045));
       gain.gain.setValueAtTime(0.09, now);
     }
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.055));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.06);
+    osc.stop(now + dur(0.06));
   }
 
   public playRadioChirp(outbound = true) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.2, 2);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.014, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.2), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const tones = outbound ? [1320, 1760] : [1760, 1480, 1975];
     tones.forEach((f, idx) => {
       if (!this.ctx) return;
-      const t = now + idx * 0.055;
+      const t = now + idx * 0.055 * inv;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
       g.gain.setValueAtTime(0.11, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur(0.048));
       osc.connect(g);
       g.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.052);
+      osc.stop(t + dur(0.052));
     });
   }
 
   public playVacmaWarning(urgent = false) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.2, 3);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.2), 3);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -2968,79 +3052,86 @@ class TramAudioEngine {
     osc.type = urgent ? 'sawtooth' : 'triangle';
     osc.frequency.setValueAtTime(urgent ? 1280 : 940, now);
     g.gain.setValueAtTime(urgent ? 0.14 : 0.08, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + (urgent ? 0.16 : 0.09));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(urgent ? 0.16 : 0.09));
     osc.connect(g);
     g.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.18);
+    osc.stop(now + dur(0.18));
   }
 
   public playVacmaAck() {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.08, 3);
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('INT', dur(0.08), 3);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(640, now);
-    osc.frequency.exponentialRampToValueAtTime(860, now + 0.05);
+    osc.frequency.exponentialRampToValueAtTime(860, now + dur(0.05));
     g.gain.setValueAtTime(0.09, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.06));
     osc.connect(g);
     g.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.065);
+    osc.stop(now + dur(0.065));
   }
 
   public playEmergencySiren(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('EXT', 1.38, 2, source, volumeScale, pan);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.02, sec * inv);
+    const dest = this.acquireSpatialSlot('EXT', dur(1.38), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     for (let i = 0; i < 4; i++) {
-      const t = now + i * 0.34;
+      const t = now + i * 0.34 * inv;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(i % 2 === 0 ? 435 : 580, t);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.11, t + 0.04);
-      g.gain.exponentialRampToValueAtTime(0.002, t + 0.32);
+      g.gain.linearRampToValueAtTime(0.11, t + dur(0.04));
+      g.gain.exponentialRampToValueAtTime(0.002, t + dur(0.32));
       osc.connect(g);
       g.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.33);
+      osc.stop(t + dur(0.33));
     }
   }
 
   public playPrecisionStopChime() {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.34, 2);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.018, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.34), 2);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     [783.99, 1046.5].forEach((f, idx) => {
       if (!this.ctx) return;
-      const t = now + idx * 0.09;
+      const t = now + idx * 0.09 * inv;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
       g.gain.setValueAtTime(0.1, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur(0.22));
       osc.connect(g);
       g.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.24);
+      osc.stop(t + dur(0.24));
     });
   }
 
   public playPassengerAlarmBuzzer(source?: AudioSourceSpec) {
     this.init();
-    const dest = this.acquireSpatialSlot('INT', 0.62, 3, source, 1.0, 0);
+    const inv = 1 / this.getSfxSpeedScale();
+    const dur = (sec: number) => Math.max(0.018, sec * inv);
+    const dest = this.acquireSpatialSlot('INT', dur(0.62), 3, source, 1.0, 0);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
-    [0, 0.22, 0.44].forEach((off) => {
+    [0, 0.22 * inv, 0.44 * inv].forEach((off) => {
       if (!this.ctx) return;
       const t = now + off;
       const osc = this.ctx.createOscillator();
@@ -3048,11 +3139,11 @@ class TramAudioEngine {
       osc.type = 'square';
       osc.frequency.setValueAtTime(1020, t);
       g.gain.setValueAtTime(0.11, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur(0.14));
       osc.connect(g);
       g.connect(dest);
       osc.start(t);
-      osc.stop(t + 0.15);
+      osc.stop(t + dur(0.15));
     });
   }
 
@@ -3103,6 +3194,7 @@ class TramAudioEngine {
       }
 
       const finalVol = Math.max(0, Math.min(1, this.voiceVolume * evalScale * (next.source ? 1 : next.volumeScale)));
+      const voiceScale = this.getVoiceSpeedScale();
       this.isSpeaking = true;
       this.activeSpeechSource = next.source ?? null;
       this.speechSilentFrames = 0;
@@ -3134,13 +3226,14 @@ class TramAudioEngine {
             return;
           }
         }
+        const liveVoiceScale = this.getVoiceSpeedScale();
         const hasSpeechApi =
           typeof window !== 'undefined' &&
           'speechSynthesis' in window &&
           typeof SpeechSynthesisUtterance !== 'undefined';
 
         if (!hasSpeechApi) {
-          const estMs = Math.max(450, Math.min(4500, next.text.length * 45));
+          const estMs = Math.max(180, Math.round(Math.max(450, Math.min(4500, next.text.length * 45)) / liveVoiceScale));
           this.speechWatchdogTimer = setTimeout(finishCurrentAndAdvance, estMs);
           return;
         }
@@ -3149,7 +3242,7 @@ class TramAudioEngine {
           const utter = new SpeechSynthesisUtterance(next.text);
           this.activeUtterance = utter;
           utter.lang = 'fr-FR';
-          utter.rate = 0.98;
+          utter.rate = Math.min(4, Math.max(0.5, 0.98 * liveVoiceScale));
           utter.pitch = 1.04;
           utter.volume = finalVol;
           const voices = window.speechSynthesis.getVoices();
@@ -3160,7 +3253,7 @@ class TramAudioEngine {
           utter.onerror = () => finishCurrentAndAdvance();
 
           // Sécurité WebView Android si onend ne remonte pas
-          const watchdogMs = Math.max(4500, Math.min(18000, next.text.length * 95 + 2400));
+          const watchdogMs = Math.max(1400, Math.round(Math.max(4500, Math.min(18000, next.text.length * 95 + 2400)) / liveVoiceScale));
           this.speechWatchdogTimer = setTimeout(finishCurrentAndAdvance, watchdogMs);
 
           window.speechSynthesis.speak(utter);
@@ -3186,7 +3279,7 @@ class TramAudioEngine {
         this.speechDelayTimer = setTimeout(() => {
           this.speechDelayTimer = null;
           startSpeech();
-        }, 560);
+        }, Math.max(140, Math.round(560 / voiceScale)));
       } else {
         startSpeech();
       }

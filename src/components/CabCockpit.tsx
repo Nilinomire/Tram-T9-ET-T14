@@ -777,6 +777,41 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <div
+            role="group"
+            aria-label="Vitesse rapide de simulation"
+            className="flex h-[34px] items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-800/85 font-mono-tabular text-[11px] font-bold shrink-0"
+          >
+            {([2, 4, 6] as const).map((spd, idx) => {
+              const active = sandbox.timeScale === spd;
+              return (
+                <button
+                  key={spd}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    engine.setSandboxTimeScale(active ? 1 : spd);
+                    setSnapshot(engine.getSnapshot());
+                  }}
+                  title={
+                    active
+                      ? `Revenir à la vitesse normale (×1)`
+                      : `Activer la vitesse de simulation ×${spd}`
+                  }
+                  className={`flex h-full items-center px-2 transition ${
+                    idx > 0 ? 'border-l border-slate-700/80' : ''
+                  } ${
+                    active
+                      ? 'bg-[#0066CC] text-white'
+                      : 'text-slate-300 hover:bg-slate-700 hover:text-white'
+                  }`}
+                >
+                  ×{spd}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={() => setShowPccModal(true)}

@@ -4,6 +4,8 @@ import {
   rollSignalDetectionRangeM,
   computeIntersectionWaitTimeSec,
   computeStationExitWaitTimeSec,
+  computeStationEntryWaitTimeSec,
+  computeSpacingSwitchWaitTimeSec,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
   rollR25Sequence,
@@ -32,6 +34,18 @@ test('formule exacte waitTime intersection voiture', () => {
   assert.equal(computeIntersectionWaitTimeSec(7, 120), 5);
   assert.equal(computeIntersectionWaitTimeSec(7, 121), 15);
   assert.equal(computeIntersectionWaitTimeSec(1, 180), 21);
+});
+
+test('entrée de station : rare minimum de 3 s de losange ; espacement toujours > 3 s', () => {
+  assert.equal(computeStationEntryWaitTimeSec(() => 0.05), 3.0);
+  assert.equal(computeStationEntryWaitTimeSec(() => 0.119), 3.0);
+  const normalEntry = computeStationEntryWaitTimeSec(() => 0.5);
+  assert.ok(normalEntry >= 4.2 && normalEntry <= 6.8, `reçu ${normalEntry}`);
+
+  for (let i = 0; i < 100; i++) {
+    const sw = computeSpacingSwitchWaitTimeSec();
+    assert.ok(sw >= 4.2 && sw <= 6.8, `espacement reçu ${sw}`);
+  }
 });
 
 test('transitions feux voiture et point d exclamation dans les 3 dernières secondes', () => {
@@ -68,24 +82,24 @@ test('séquence R25 : 85 % directe (2,5 s -> 3 s !) et 15 % différée (10 à 12
   assert.equal(delayedHigh.syncDelaySec, 12);
 });
 
-test('fermeture auto entre 10 et 12 s incluant 3 s de ! et 3 s de disque', () => {
-  assert.equal(rollSignalOpenDurationSec(() => 0), 10);
-  assert.equal(rollSignalOpenDurationSec(() => 1), 12);
+test('fermeture auto entre 12 et 14 s incluant 4 s de ! (4x) et 4 s de disque', () => {
+  assert.equal(rollSignalOpenDurationSec(() => 0), 12);
+  assert.equal(rollSignalOpenDurationSec(() => 1), 14);
 
-  // T = 10 s : 0..4 OPEN, 4..7 WARN_EXCL (!), 7..10 DISC, >=10 CLOSED
-  assert.deepEqual(getAutoCloseStage(0, 10), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(3.99, 10), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(4.0, 10), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
-  assert.deepEqual(getAutoCloseStage(6.99, 10), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
-  assert.deepEqual(getAutoCloseStage(7.0, 10), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(9.99, 10), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(10.0, 10), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
-
-  // T = 12 s : 0..6 OPEN, 6..9 WARN_EXCL, 9..12 DISC, >=12 CLOSED
-  assert.deepEqual(getAutoCloseStage(5.9, 12), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(6.0, 12), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
-  assert.deepEqual(getAutoCloseStage(9.0, 12), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
+  // T = 12 s : 0..4 OPEN, 4..8 WARN_EXCL (!), 8..12 DISC, >=12 CLOSED
+  assert.deepEqual(getAutoCloseStage(0, 12), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(3.99, 12), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(4.0, 12), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
+  assert.deepEqual(getAutoCloseStage(7.99, 12), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
+  assert.deepEqual(getAutoCloseStage(8.0, 12), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(11.99, 12), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
   assert.deepEqual(getAutoCloseStage(12.0, 12), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
+
+  // T = 14 s : 0..6 OPEN, 6..10 WARN_EXCL, 10..14 DISC, >=14 CLOSED
+  assert.deepEqual(getAutoCloseStage(5.9, 14), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(6.0, 14), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
+  assert.deepEqual(getAutoCloseStage(10.0, 14), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(14.0, 14), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
 });
 
 test('temporisation dédiée signal de sortie de station (8 s dont 3 s avec !)', () => {

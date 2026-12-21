@@ -37,6 +37,8 @@ import {
 } from './t9LineData';
 import {
   computeIntersectionWaitTimeSec,
+  computeSpacingSwitchWaitTimeSec,
+  computeStationEntryWaitTimeSec,
   computeStationExitWaitTimeSec,
   DISRUPTION_DELAY_THRESHOLD_SEC,
   type DisruptionLevel,
@@ -1048,6 +1050,7 @@ export class TramSimulationEngine {
     this.sandbox.enabled = opts?.sandboxEnabled ?? true;
     this.sandbox.unlimitedMode = true;
     this.sandbox.timeScale = 1;
+    audioEngine.setTimeScale(1);
     if (opts?.fastClockEnabled !== undefined) {
       this.sandbox.fastClockEnabled = opts.fastClockEnabled;
     }
@@ -3487,22 +3490,19 @@ export class TramSimulationEngine {
       this.exitSigTimedOutId = null;
     }
     exitIx.timedOutAwaitingRedetect = false;
-    // Si le signal était déjà ouvert ou en train de se refermer (disque), repartir sur une fenêtre complète
-    if (exitIx.phase === 'TRAM_ACTIVE' || exitIx.phase === 'TRAM_CLOSING') {
-      exitIx.phase = 'TRAM_ACTIVE';
-      exitIx.r17 = 'VERTICAL';
-      exitIx.tramActiveElapsed = 0;
-      exitIx.openDurationSec = rollSignalOpenDurationSec();
-      exitIx.phaseTimer = exitIx.openDurationSec;
-      exitIx.sacDiamond = false;
-      exitIx.sacExclamation = false;
-      exitIx.sacExclamationActive = false;
-    } else {
-      exitIx.loopTriggered = true;
-      exitIx.sacDiamond = true;
-      exitIx.diamondDuration = computeStationExitWaitTimeSec();
-      exitIx.diamondElapsed = 0;
+    // Si le signal est déjà armé et en cours de séquence (losange/!, ouvert ou disque),
+    // ne jamais le réinitialiser (notamment en cas de porte bloquée ou de fermeture forcée répétée).
+    if (
+      exitIx.loopTriggered ||
+      exitIx.phase === 'TRAM_ACTIVE' ||
+      exitIx.phase === 'TRAM_CLOSING'
+    ) {
+      return;
     }
+    exitIx.loopTriggered = true;
+    exitIx.sacDiamond = true;
+    exitIx.diamondDuration = computeStationExitWaitTimeSec();
+    exitIx.diamondElapsed = 0;
   }
 
   private beginSideClosing(side: DoorSide | 'BOTH', lockOnClose: boolean, forced = false) {
@@ -6716,6 +6716,7 @@ export class TramSimulationEngine {
     }
 
     const timeScale = this.sandbox.timeScale;
+    audioEngine.setTimeScale(timeScale);
     const isFastScale = timeScale >= 12;
 
     if (isFastScale) {
@@ -7235,12 +7236,54 @@ export class TramSimulationEngine {
             const nextRelS = Math.max(1.25, Math.min(tramLen - 1.25, (this.walk.ridingRelS ?? tramLen * 0.5) + ds));
             let nextRelX = (this.walk.ridingRelX ?? 0) + dx;
 
-            // Collisions douces avec les rangées de sièges sur les côtés (hors plateformes de portes)
-            const inDoorVestibule = DOOR_CENTERS.some((dc) => Math.abs(dc - nextRelS) < 1.12);
-            if (!inDoorVestibule && Math.abs(nextRelX) > 0.62) {
-              // Ralentit/bloque dans les coffres de sièges
-              if (Math.abs(this.walk.ridingRelX ?? 0) <= 0.62) {
-                nextRelX = Math.sign(nextRelX) * 0.62;
+            const INT_R = 0.17;
+            // Collisions physiques avec toutes les rangées de sièges (hors plateformes de portes)
+            const moduleCount = this.isSingleTrack ? 4 : 7;
+            const sliceCount = moduleCount === 4 ? 32 : 26;
+            let resolvedRelS = nextRelS;
+            const pushSaloonBox = (x0: number, x1: number, s0: number, s1: number) => {
+              const minX = Math.min(x0, x1) - INT_R;
+              const maxX = Math.max(x0, x1) + INT_R;
+              const minS = Math.min(s0, s1) - INT_R;
+              const maxS = Math.max(s0, s1) + INT_R;
+              if (nextRelX > minX && nextRelX < maxX && resolvedRelS > minS && resolvedRelS < maxS) {
+                const penLeft = nextRelX - minX;
+                const penRight = maxX - nextRelX;
+                const penBack = resolvedRelS - minS;
+                const penFront = maxS - resolvedRelS;
+                const minPen = Math.min(penLeft, penRight, penBack, penFront);
+                if (minPen === penLeft) nextRelX = minX;
+                else if (minPen === penRight) nextRelX = maxX;
+                else if (minPen === penBack) resolvedRelS = Math.max(1.25, minS);
+                else resolvedRelS = Math.min(tramLen - 1.25, maxS);
+              }
+            };
+
+            for (let i = 0; i < sliceCount; i++) {
+              const s0 = 0.6 + (i / sliceCount) * (tramLen - 1.2);
+              const s1 = 0.6 + ((i + 1) / sliceCount) * (tramLen - 1.2);
+              const localM = (s0 + s1) * 0.5;
+              if (Math.abs(localM - resolvedRelS) > 1.4) continue;
+              if (DOOR_CENTERS.some((dc) => Math.abs(dc - localM) < 0.96)) continue;
+              pushSaloonBox(-1.20, -0.66, localM - 0.24, localM + 0.24);
+              pushSaloonBox(0.66, 1.20, localM - 0.24, localM + 0.24);
+            }
+
+            // Collisions avec valideurs Navigo intérieurs, cloisons pare-vent et corbeilles IDFM
+            for (let dIdx = 0; dIdx < DOOR_CENTERS.length; dIdx++) {
+              const dS = DOOR_CENTERS[dIdx];
+              if (Math.abs(dS - resolvedRelS) > 2.2) continue;
+              const valS = dS + (dIdx % 2 === 0 ? -0.92 : 0.92);
+              for (const side of [-1, 1] as const) {
+                // Valideur Navigo + poteau
+                pushSaloonBox(side * 0.80, side * 1.08, valS - 0.14, valS + 0.14);
+                // Cloisons pare-vent vitrées encadrant le vestibule
+                pushSaloonBox(side * 0.86, side * 1.22, dS - 0.75, dS - 0.69);
+                pushSaloonBox(side * 0.86, side * 1.22, dS + 0.69, dS + 0.75);
+                // Corbeille près des portes paires
+                if (dIdx % 2 === 1) {
+                  pushSaloonBox(side * 1.02, side * 1.20, dS + 0.96, dS + 1.20);
+                }
               }
             }
 
@@ -7257,11 +7300,11 @@ export class TramSimulationEngine {
               const aiOpenAmt = sideSign < 0 ? aiNegOp : aiPosOp;
               const openIdx = DOOR_CENTERS.findIndex(
                 (dc, idx) =>
-                  Math.abs(dc - nextRelS) <= 0.66 &&
+                  Math.abs(dc - resolvedRelS) <= 0.66 &&
                   (sideOpenings ? (sideOpenings[idx] ?? 0) : aiOpenAmt) >= 0.45
               );
               if (openIdx >= 0 && speedMs < 1.2) {
-                const worldS = rearS + nextRelS;
+                const worldS = rearS + resolvedRelS;
                 const centerX = getCenter(worldS);
                 this.walk.insideTram = false;
                 this.walk.seated = false;
@@ -7279,9 +7322,9 @@ export class TramSimulationEngine {
             }
 
             if (!exitedThroughDoor) {
-              this.walk.ridingRelS = nextRelS;
+              this.walk.ridingRelS = resolvedRelS;
               this.walk.ridingRelX = nextRelX;
-              this.walk.s = rearS + nextRelS;
+              this.walk.s = rearS + resolvedRelS;
               this.walk.x = getCenter(this.walk.s) + nextRelX;
               this.walk.y = 1.78;
             }
@@ -7517,13 +7560,26 @@ export class TramSimulationEngine {
                   pushCircle(shelterInnerX, supportS, 0.08);
                 }
 
-                // Banc bois + poubelle
-                const benchS = (shelterStart + shelterEnd) * 0.5;
-                const benchX = shelterOuterX - 0.46;
-                pushAABB(benchX - 0.24, benchX + 0.24, benchS - 1.45, benchS + 1.45);
+                // Bancs bois 3D sous abri + poubelle
+                for (const benchS of [
+                  shelterStart + (shelterEnd - shelterStart) * 0.28,
+                  shelterStart + (shelterEnd - shelterStart) * 0.72,
+                ]) {
+                  const benchX = shelterOuterX - 0.48;
+                  pushAABB(benchX - 0.28, benchX + 0.28, benchS - 1.55, benchS + 1.55);
+                }
                 const binS = shelterEnd + 1.25;
                 const binX = shelterOuterX - 0.52;
-                pushAABB(binX - 0.22, binX + 0.22, binS - 0.22, binS + 0.22);
+                pushAABB(binX - 0.25, binX + 0.25, binS - 0.25, binS + 0.25);
+
+                // Valideurs Navigo sur pied (T14) + Automate de vente DAT
+                for (const valS of [sStart + 5.8, shelterEnd + 3.2]) {
+                  const valX = xOuterEdge - 0.95;
+                  pushAABB(valX - 0.21, valX + 0.21, valS - 0.14, valS + 0.14);
+                }
+                const t14DatS = shelterStart - 2.6;
+                const t14DatX = xOuterEdge - 0.68;
+                pushAABB(t14DatX - 0.48, t14DatX + 0.48, t14DatS - 0.44, t14DatS + 0.44);
 
                 // Écran Infogare centré dans le quai (boardX = 4.20m)
                 const boardS = sStart + span * 0.8;
@@ -7586,14 +7642,28 @@ export class TramSimulationEngine {
 
                 // 3 bancs pierre
                 for (const benchS of [shStart + 4.5, shStart + 11.5, shStart + 18.5]) {
-                  const benchX = shBackX - dirSign * 0.48;
-                  pushAABB(benchX - 0.28, benchX + 0.28, benchS - 1.6, benchS + 1.6);
+                  const benchX = shBackX - dirSign * 0.5;
+                  pushAABB(benchX - 0.32, benchX + 0.32, benchS - 1.7, benchS + 1.7);
                 }
 
-                // Poubelle, Totem T9, Poteau 45m & Poteaux panneau fin de quai
-                const binS = isRightPlat ? shEnd + 1.1 : shStart - 1.1;
-                const binX = shBackX - dirSign * 0.95;
-                pushAABB(binX - 0.22, binX + 0.22, binS - 0.22, binS + 0.22);
+                // Poubelles Vigipirate, Valideurs Navigo, Automate DAT, Panneau MUPI, Totem T9
+                for (const binS of [shStart - 1.2, shEnd + 1.2]) {
+                  const binX = shBackX - dirSign * 0.92;
+                  pushAABB(binX - 0.26, binX + 0.26, binS - 0.26, binS + 0.26);
+                }
+
+                for (const valS of [sStart + 5.2, sEnd - 12.2]) {
+                  const valX = plat.xOuterEdge - dirSign * 1.1;
+                  pushAABB(valX - 0.21, valX + 0.21, valS - 0.14, valS + 0.14);
+                }
+
+                const datS = isRightPlat ? shStart - 4.2 : shEnd + 4.2;
+                const datX = shBackX - dirSign * 0.65;
+                pushAABB(datX - 0.52, datX + 0.52, datS - 0.46, datS + 0.46);
+
+                const mupiS = isRightPlat ? shEnd + 4.4 : shStart - 4.4;
+                const mupiX = shBackX - dirSign * 0.62;
+                pushAABB(mupiX - 0.62, mupiX + 0.62, mupiS - 0.15, mupiS + 0.15);
 
                 const totemS = isRightPlat ? sEnd - 8.2 : sStart + 8.2;
                 const totemX = plat.xOuterEdge - dirSign * 0.62;
@@ -10150,10 +10220,10 @@ export class TramSimulationEngine {
     fromBot: boolean,
     sourceLabel?: string
   ) {
-    ix.timedOutAwaitingRedetect = false;
-    ix.loopTriggered = true;
     ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 0.8);
     if (isCabA) {
+      ix.timedOutAwaitingRedetect = false;
+      ix.loopTriggered = true;
       ix.sacDiamond = true;
       if (ix.kind === 'STATION_EXIT') {
         if (!fromBot) {
@@ -10161,8 +10231,6 @@ export class TramSimulationEngine {
           this.exitSigTimedOutId = null;
           this.exitSigElapsedSec = 0;
         }
-        ix.diamondDuration = computeStationExitWaitTimeSec();
-        ix.diamondElapsed = 0;
         if (ix.phase === 'TRAM_CLOSING') {
           ix.phase = 'TRAM_ACTIVE';
           ix.r17 = 'VERTICAL';
@@ -10171,10 +10239,61 @@ export class TramSimulationEngine {
           ix.sacDiamond = false;
           ix.sacExclamation = false;
           ix.sacExclamationActive = false;
+        } else if (ix.phase === 'ROAD_GREEN' && (ix.diamondDuration == null || ix.diamondDuration <= 0)) {
+          ix.diamondDuration = computeStationExitWaitTimeSec();
+          ix.diamondElapsed = 0;
         }
+      } else if (ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH') {
+        if (ix.r17 === 'DISC') {
+          ix.r17 = 'VERTICAL';
+          ix.phase = 'TRAM_ACTIVE';
+          ix.openDurationSec = rollSignalOpenDurationSec();
+          ix.tramActiveElapsed = 0;
+          ix.sacDiamond = false;
+          ix.sacExclamation = false;
+          ix.sacExclamationActive = false;
+        } else if (ix.r17 === 'HORIZONTAL' && (ix.diamondDuration == null || ix.diamondDuration <= 0)) {
+          ix.diamondDuration =
+            ix.kind === 'STATION_ENTRY'
+              ? computeStationEntryWaitTimeSec()
+              : computeSpacingSwitchWaitTimeSec();
+          ix.diamondElapsed = 0;
+        }
+      } else if (ix.phase === 'TRAM_CLOSING') {
+        ix.phase = 'TRAM_ACTIVE';
+        ix.r17 = 'VERTICAL';
+        ix.openDurationSec = rollSignalOpenDurationSec();
+        ix.tramActiveElapsed = 0;
+        ix.sacDiamond = false;
+        ix.sacExclamation = false;
+        ix.sacExclamationActive = false;
       }
     } else {
+      ix.timedOutAwaitingRedetectRev = false;
       ix.sacDiamondRev = true;
+      if (ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH' || ix.kind === 'STATION_EXIT') {
+        if (ix.r17Rev === 'DISC') {
+          ix.r17Rev = 'VERTICAL';
+          ix.phaseRev = 'TRAM_ACTIVE';
+          ix.openDurationRevSec = rollSignalOpenDurationSec();
+          ix.tramActiveRevElapsed = 0;
+          ix.sacDiamondRev = false;
+          ix.sacExclamationRev = false;
+          ix.sacExclamationActiveRev = false;
+        } else if (
+          ix.r17Rev === 'HORIZONTAL' &&
+          (ix.diamondDurationRev == null || ix.diamondDurationRev <= 0)
+        ) {
+          ix.diamondDurationRev =
+            ix.kind === 'SPACING_SWITCH'
+              ? computeSpacingSwitchWaitTimeSec()
+              : computeStationEntryWaitTimeSec();
+          ix.diamondElapsedRev = 0;
+        }
+      } else {
+        ix.timedOutAwaitingRedetect = false;
+        ix.loopTriggered = true;
+      }
     }
     if (fromBot) {
       const gAudio = this.getPointSpatialAudio(ix.s, isCabA ? 0 : -3.6, 110);
@@ -19486,10 +19605,16 @@ export class TramSimulationEngine {
       const anyTramCrossingSignalOrBox = playerInBox || aheadInBox || oppInBox;
 
       // Signaux purement ferroviaires (Entrée station & Espacement/Aiguillage) :
-      // cantons Voie 1 et Voie 2 100 % indépendants — repos FERMÉ (HORIZONTAL) tant qu'aucune rame n'approche ou si station/canton occupé !
+      // cantons Voie 1 et Voie 2 100 % indépendants — séquence SAC unifiée :
+      //   Allumage : ◇ clignotant -> ◇ + ! (3 s) -> VERTICAL
+      //   Fermeture auto : ! clignotant 4× (4 s) -> DISC (4 s) -> HORIZONTAL
       if (isPureRailSignal) {
-        ix.sacBlinkPhase = (ix.sacBlinkPhase + dt / 0.75) % 1;
-        ix.phase = 'TRAM_ACTIVE';
+        const wasExcl1Prev = Boolean(ix.sacExclamationActive);
+        const wasExcl2Prev = Boolean(ix.sacExclamationActiveRev);
+        const wasDiamond1Prev = Boolean(ix.sacDiamond);
+        const wasDiamond2Prev = Boolean(ix.sacDiamondRev);
+
+        ix.sacBlinkPhase = (ix.sacBlinkPhase + dt) % 1;
 
         const playerRequestingTrack1 =
           isCabA &&
@@ -19508,7 +19633,7 @@ export class TramSimulationEngine {
             singleTrackLocked = this.isT14SingleTrackSectionOccupied('SOUTH', playerInApproach ? 'PLAYER' : 'NONE');
           }
         }
-        // Les signaux d'entrée de station se referment dès que la tête de la rame a franchi le mât ou si la station est occupée
+        // Les signaux d'entrée de station se referment dès que la tête de la rame a franchi le mât
         const playerPassedEntryMast =
           isCabA &&
           ix.kind === 'STATION_ENTRY' &&
@@ -19520,42 +19645,148 @@ export class TramSimulationEngine {
           !blockOccupiedByAhead &&
           !singleTrackLocked &&
           !playerPassedEntryMast;
+        const crossingTrack1 = playerInBox || aheadInBox;
+        const closeMovingTrack1 =
+          (playerRequestingTrack1 &&
+            dist >= signalDist - 1 &&
+            dist <= 52 &&
+            (this.tram.speedMs > 1.0 || dist <= 22)) ||
+          aheadCloseMoving;
+
+        if (!track1DemandActive && !crossingTrack1) {
+          ix.timedOutAwaitingRedetect = false;
+        }
+
+        let sacDiamond1 = false;
         let sacExcl1 = false;
-        if (ix.r17 === 'VERTICAL') {
-          if (
+        let sacExclActive1 = false;
+
+        if (ix.r17 === 'VERTICAL' || ix.r17 === 'DISC') {
+          const forceCloseEntryOrHazard =
             playerPassedEntryMast ||
-            (!canOpenTrack1 && (ix.kind === 'STATION_ENTRY' || (!playerInBox && !aheadInBox)))
-          ) {
+            hazardNearIx ||
+            (!crossingTrack1 && (blockOccupiedByAhead || singleTrackLocked)) ||
+            (!crossingTrack1 && ix.kind === 'STATION_ENTRY' && !track1DemandActive);
+          const rearCleared1 =
+            !crossingTrack1 && this.hasTramRearClearedCrossing(ix) && !track1DemandActive;
+
+          if (forceCloseEntryOrHazard || rearCleared1) {
             ix.r17 = 'HORIZONTAL';
+            ix.phase = 'ROAD_GREEN';
+            ix.tramActiveElapsed = 0;
+            ix.diamondDuration = undefined;
+            ix.diamondElapsed = undefined;
+          } else {
+            ix.tramActiveElapsed += dt;
+            const openDur1 =
+              ix.openDurationSec && ix.openDurationSec >= 12 && ix.openDurationSec <= 14
+                ? ix.openDurationSec
+                : 13.0;
+            if (
+              (crossingTrack1 || closeMovingTrack1) &&
+              ix.tramActiveElapsed >= openDur1 - 8.1 &&
+              ix.r17 === 'VERTICAL'
+            ) {
+              ix.tramActiveElapsed = openDur1 - 8.1;
+            }
+            const closeStage1 = getAutoCloseStage(ix.tramActiveElapsed, openDur1);
+            if (closeStage1.stage === 'OPEN') {
+              ix.phase = 'TRAM_ACTIVE';
+              ix.r17 = 'VERTICAL';
+            } else if (closeStage1.stage === 'WARN_EXCL') {
+              if (!wasExcl1Prev && !wasDiamond2Prev && !wasExcl2Prev) {
+                ix.sacBlinkPhase = 0;
+              }
+              ix.phase = 'TRAM_ACTIVE';
+              ix.r17 = 'VERTICAL';
+              sacExclActive1 = true;
+              sacExcl1 = ix.sacBlinkPhase < 0.5;
+            } else if (closeStage1.stage === 'DISC') {
+              if (ix.r17 !== 'DISC') {
+                ix.discTriggerDist = isCabA ? ix.s - this.tram.s : this.tram.s - ix.s;
+                ix.discTriggerSpeedKmh = this.tram.speedKmh;
+              }
+              ix.phase = 'TRAM_CLOSING';
+              ix.r17 = 'DISC';
+            } else if (!crossingTrack1) {
+              ix.phase = 'ROAD_GREEN';
+              ix.r17 = 'HORIZONTAL';
+              ix.tramActiveElapsed = 0;
+              ix.timedOutAwaitingRedetect = true;
+            }
           }
           ix.preOpenTimer = 0;
-        } else if (canOpenTrack1) {
-          if (playerInBox || aheadInBox) {
-            ix.r17 = ix.kind === 'STATION_ENTRY' && playerPassedEntryMast ? 'HORIZONTAL' : 'VERTICAL';
-            ix.preOpenTimer = 0;
+        } else if (canOpenTrack1 && !ix.timedOutAwaitingRedetect) {
+          if (crossingTrack1) {
+            ix.r17 = 'VERTICAL';
+            ix.phase = 'TRAM_ACTIVE';
+            ix.openDurationSec = rollSignalOpenDurationSec();
+            ix.tramActiveElapsed = 0;
+            ix.diamondDuration = undefined;
+            ix.diamondElapsed = undefined;
           } else {
-            if ((ix.preOpenTimer ?? 0) <= 0) {
-              ix.preOpenTimer = 2.25;
-              if ((ix.preOpenRevTimer ?? 0) <= 0) ix.sacBlinkPhase = 0;
-            } else {
-              ix.preOpenTimer = Math.max(0, (ix.preOpenTimer ?? 0) - dt);
+            if (ix.diamondDuration == null || ix.diamondDuration <= 0) {
+              ix.diamondDuration =
+                ix.kind === 'STATION_ENTRY'
+                  ? computeStationEntryWaitTimeSec()
+                  : computeSpacingSwitchWaitTimeSec();
+              ix.diamondElapsed = 0;
+              if (!wasDiamond1Prev && !wasDiamond2Prev && !wasExcl2Prev) {
+                ix.sacBlinkPhase = 0;
+              }
             }
-            if ((ix.preOpenTimer ?? 0) <= 0) {
+            ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
+            const rem1 = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
+            sacDiamond1 = true;
+            const inLast3s1 = isPreOpenExclamationActive(rem1);
+            if (inLast3s1 && !wasExcl1Prev && !wasExcl2Prev) {
+              ix.sacBlinkPhase = 0;
+            }
+            sacExclActive1 = inLast3s1;
+            sacExcl1 = inLast3s1 && ix.sacBlinkPhase < 0.5;
+            ix.preOpenTimer = rem1;
+            if (rem1 <= 0) {
               ix.r17 = 'VERTICAL';
+              ix.phase = 'TRAM_ACTIVE';
+              ix.openDurationSec = rollSignalOpenDurationSec();
+              ix.tramActiveElapsed = 0;
+              ix.diamondDuration = undefined;
+              ix.diamondElapsed = undefined;
+              sacDiamond1 = false;
+              sacExcl1 = false;
+              sacExclActive1 = false;
+              ix.preOpenTimer = 0;
               if (isCabA && dist > -2 && dist < 110 && this.tram.controlMode === 'DRIVING') {
                 audioEngine.playSignalOpenChime();
               }
-            } else {
-              sacExcl1 = ix.sacBlinkPhase < 0.65;
             }
           }
         } else {
+          ix.diamondDuration = undefined;
+          ix.diamondElapsed = undefined;
           ix.preOpenTimer = 0;
+          ix.phase = 'ROAD_GREEN';
+          if (track1DemandActive && !ix.timedOutAwaitingRedetect && !playerPassedEntryMast) {
+            sacDiamond1 = true;
+          }
         }
 
+        // Voie 2 (sens retour -s) indépendante : même séquence SAC allumage + fermeture auto
+        let sacDiamond2 = false;
         let sacExcl2 = false;
+        let sacExclActive2 = false;
+        const track2DemandActive = track2OppApproaching || cabBInOppApproach;
+        if (!track2DemandActive && !oppInBox) {
+          ix.timedOutAwaitingRedetectRev = false;
+        }
+
+        let oppDwellingAtExit = false;
+        let oppCrossingNow = oppInBox;
+        let canOpenTrack2 = false;
+        let waitIsEntryMinAllowed = false;
+
         if (ix.kind === 'STATION_ENTRY') {
-          // Pour la Voie 2, st-in sert de signal de départ en bout de quai : fermé tant que la rame est à quai portes ouvertes ou si trafic interrompu
+          waitIsEntryMinAllowed = true;
           const cabBAtPlat =
             cabBOnTrack2 && this.tram.s >= ix.s - 2 && this.tram.s <= ix.s + 42;
           const cabBDwellingAtExit =
@@ -19564,7 +19795,7 @@ export class TramSimulationEngine {
               this.tram.doorState === 'OPENING' ||
               playerUnattendedParked ||
               !this.tram.powered);
-          const oppDwellingAtExit =
+          oppDwellingAtExit =
             (oppAtPlatform !== undefined &&
               (oppAtPlatform.doorState === 'OPEN' ||
                 oppAtPlatform.doorState === 'OPENING' ||
@@ -19577,79 +19808,137 @@ export class TramSimulationEngine {
             (cabBAtPlat &&
               !cabBDwellingAtExit &&
               (this.tram.doorState === 'CLOSED' || this.tram.doorState === 'CLOSING'));
-          const oppCrossingNow = oppInBox || (cabBOnTrack2 && Math.abs(this.tram.s - ix.s) < ix.widthM * 0.5 + 3);
-          const allowRevOpen =
+          oppCrossingNow = oppInBox || (cabBOnTrack2 && Math.abs(this.tram.s - ix.s) < ix.widthM * 0.5 + 3);
+          canOpenTrack2 =
             !ixInterrupted &&
+            !hazardNearIx &&
             (!track2BlockOccupied || oppCrossingNow) &&
             !oppDwellingAtExit &&
             (oppReadyToLeave || oppCrossingNow);
-          if (ix.r17Rev === 'VERTICAL') {
-            if (!allowRevOpen && !oppCrossingNow) {
-              ix.r17Rev = 'HORIZONTAL';
-            }
-            ix.preOpenRevTimer = 0;
-          } else if (allowRevOpen) {
-            if (oppCrossingNow) {
-              ix.r17Rev = 'VERTICAL';
-              ix.preOpenRevTimer = 0;
-            } else {
-              if ((ix.preOpenRevTimer ?? 0) <= 0) {
-                ix.preOpenRevTimer = 2.25;
-                if ((ix.preOpenTimer ?? 0) <= 0) ix.sacBlinkPhase = 0;
-              } else {
-                ix.preOpenRevTimer = Math.max(0, (ix.preOpenRevTimer ?? 0) - dt);
-              }
-              if ((ix.preOpenRevTimer ?? 0) <= 0) {
-                ix.r17Rev = 'VERTICAL';
-              } else {
-                sacExcl2 = ix.sacBlinkPhase < 0.65;
-              }
-            }
-          } else {
-            ix.preOpenRevTimer = 0;
-          }
-          ix.sacDiamondRev =
-            ix.r17Rev === 'HORIZONTAL' &&
-            (oppDwellingAtExit || (track2OppApproaching && !allowRevOpen) || sacExcl2);
         } else {
-          const track2Demand =
-            track2OppApproaching || cabBInOppApproach || oppInBox;
-          const canOpenTrack2 = !hazardNearIx && track2Demand && (!track2BlockOccupied || oppInBox);
-          if (ix.r17Rev === 'VERTICAL') {
-            if (!canOpenTrack2 && !oppInBox) {
-              ix.r17Rev = 'HORIZONTAL';
-            }
-            ix.preOpenRevTimer = 0;
-          } else if (canOpenTrack2) {
-            if (oppInBox) {
-              ix.r17Rev = 'VERTICAL';
-              ix.preOpenRevTimer = 0;
-            } else {
-              if ((ix.preOpenRevTimer ?? 0) <= 0) {
-                ix.preOpenRevTimer = 2.25;
-                if ((ix.preOpenTimer ?? 0) <= 0) ix.sacBlinkPhase = 0;
-              } else {
-                ix.preOpenRevTimer = Math.max(0, (ix.preOpenRevTimer ?? 0) - dt);
-              }
-              if ((ix.preOpenRevTimer ?? 0) <= 0) {
-                ix.r17Rev = 'VERTICAL';
-              } else {
-                sacExcl2 = ix.sacBlinkPhase < 0.65;
-              }
-            }
-          } else {
-            ix.preOpenRevTimer = 0;
-          }
-          ix.sacDiamondRev = ix.r17Rev === 'HORIZONTAL' && (track2OppApproaching || cabBInOppApproach);
+          canOpenTrack2 =
+            !hazardNearIx &&
+            (track2DemandActive || oppInBox) &&
+            (!track2BlockOccupied || oppInBox);
         }
-        ix.loopTriggered =
-          (ix.r17 === 'HORIZONTAL' && (playerRequestingTrack1 || aheadRequestingTrack1)) ||
-          (ix.r17Rev === 'HORIZONTAL' && (track2OppApproaching || cabBInOppApproach));
-        ix.sacDiamond = ix.r17 === 'HORIZONTAL' && (playerRequestingTrack1 || aheadRequestingTrack1);
+
+        const closeMovingTrack2 =
+          oppCloseMoving ||
+          (cabBInOppApproach &&
+            this.tram.s - ix.s >= signalDist - 1 &&
+            this.tram.s - ix.s <= 52 &&
+            (this.tram.speedMs > 1.0 || this.tram.s - ix.s <= 22));
+
+        if (ix.r17Rev === 'VERTICAL' || ix.r17Rev === 'DISC') {
+          const revMustDrop =
+            hazardNearIx ||
+            (!oppCrossingNow && (track2BlockOccupied || oppDwellingAtExit)) ||
+            (!oppCrossingNow && ix.kind === 'STATION_ENTRY' && !canOpenTrack2);
+          if (revMustDrop) {
+            ix.r17Rev = 'HORIZONTAL';
+            ix.phaseRev = 'ROAD_GREEN';
+            ix.tramActiveRevElapsed = 0;
+            ix.diamondDurationRev = undefined;
+            ix.diamondElapsedRev = undefined;
+          } else {
+            ix.tramActiveRevElapsed = (ix.tramActiveRevElapsed ?? 0) + dt;
+            const openDur2 =
+              ix.openDurationRevSec && ix.openDurationRevSec >= 12 && ix.openDurationRevSec <= 14
+                ? ix.openDurationRevSec
+                : 13.0;
+            if (
+              (oppCrossingNow || closeMovingTrack2) &&
+              ix.tramActiveRevElapsed >= openDur2 - 8.1 &&
+              ix.r17Rev === 'VERTICAL'
+            ) {
+              ix.tramActiveRevElapsed = openDur2 - 8.1;
+            }
+            const closeStage2 = getAutoCloseStage(ix.tramActiveRevElapsed, openDur2);
+            if (closeStage2.stage === 'OPEN') {
+              ix.phaseRev = 'TRAM_ACTIVE';
+              ix.r17Rev = 'VERTICAL';
+            } else if (closeStage2.stage === 'WARN_EXCL') {
+              if (!wasExcl2Prev && !sacExclActive1 && !sacDiamond1) {
+                ix.sacBlinkPhase = 0;
+              }
+              ix.phaseRev = 'TRAM_ACTIVE';
+              ix.r17Rev = 'VERTICAL';
+              sacExclActive2 = true;
+              sacExcl2 = ix.sacBlinkPhase < 0.5;
+            } else if (closeStage2.stage === 'DISC') {
+              ix.phaseRev = 'TRAM_CLOSING';
+              ix.r17Rev = 'DISC';
+            } else if (!oppCrossingNow) {
+              ix.phaseRev = 'ROAD_GREEN';
+              ix.r17Rev = 'HORIZONTAL';
+              ix.tramActiveRevElapsed = 0;
+              ix.timedOutAwaitingRedetectRev = true;
+            }
+          }
+          ix.preOpenRevTimer = 0;
+        } else if (canOpenTrack2 && !ix.timedOutAwaitingRedetectRev) {
+          if (oppCrossingNow) {
+            ix.r17Rev = 'VERTICAL';
+            ix.phaseRev = 'TRAM_ACTIVE';
+            ix.openDurationRevSec = rollSignalOpenDurationSec();
+            ix.tramActiveRevElapsed = 0;
+            ix.diamondDurationRev = undefined;
+            ix.diamondElapsedRev = undefined;
+          } else {
+            if (ix.diamondDurationRev == null || ix.diamondDurationRev <= 0) {
+              ix.diamondDurationRev = waitIsEntryMinAllowed
+                ? computeStationEntryWaitTimeSec()
+                : computeSpacingSwitchWaitTimeSec();
+              ix.diamondElapsedRev = 0;
+              if (!wasDiamond2Prev && !sacDiamond1 && !sacExclActive1) {
+                ix.sacBlinkPhase = 0;
+              }
+            }
+            ix.diamondElapsedRev = (ix.diamondElapsedRev ?? 0) + dt;
+            const rem2 = Math.max(0, ix.diamondDurationRev - ix.diamondElapsedRev);
+            sacDiamond2 = true;
+            const inLast3s2 = isPreOpenExclamationActive(rem2);
+            if (inLast3s2 && !wasExcl2Prev && !sacExclActive1) {
+              ix.sacBlinkPhase = 0;
+            }
+            sacExclActive2 = inLast3s2;
+            sacExcl2 = inLast3s2 && ix.sacBlinkPhase < 0.5;
+            ix.preOpenRevTimer = rem2;
+            if (rem2 <= 0) {
+              ix.r17Rev = 'VERTICAL';
+              ix.phaseRev = 'TRAM_ACTIVE';
+              ix.openDurationRevSec = rollSignalOpenDurationSec();
+              ix.tramActiveRevElapsed = 0;
+              ix.diamondDurationRev = undefined;
+              ix.diamondElapsedRev = undefined;
+              sacDiamond2 = false;
+              sacExcl2 = false;
+              sacExclActive2 = false;
+              ix.preOpenRevTimer = 0;
+              if (cabBOnTrack2 && this.tram.s - ix.s > -2 && this.tram.s - ix.s < 110 && this.tram.controlMode === 'DRIVING') {
+                audioEngine.playSignalOpenChime();
+              }
+            }
+          }
+        } else {
+          ix.diamondDurationRev = undefined;
+          ix.diamondElapsedRev = undefined;
+          ix.preOpenRevTimer = 0;
+          ix.phaseRev = 'ROAD_GREEN';
+          if (ix.kind === 'STATION_ENTRY' && (oppDwellingAtExit || (track2OppApproaching && !canOpenTrack2))) {
+            sacDiamond2 = true;
+          } else if (ix.kind !== 'STATION_ENTRY' && track2DemandActive && !ix.timedOutAwaitingRedetectRev) {
+            sacDiamond2 = true;
+          }
+        }
+
+        ix.loopTriggered = sacDiamond1 || sacDiamond2 || ix.r17 !== 'HORIZONTAL' || ix.r17Rev !== 'HORIZONTAL';
+        ix.sacDiamond = sacDiamond1;
+        ix.sacDiamondRev = sacDiamond2;
         ix.sacExclamation = sacExcl1;
         ix.sacExclamationRev = sacExcl2;
-        ix.sacExclamationActive =
-          sacExcl1 || sacExcl2 || (ix.preOpenTimer ?? 0) > 0 || (ix.preOpenRevTimer ?? 0) > 0;
+        ix.sacExclamationActive = sacExclActive1;
+        ix.sacExclamationActiveRev = sacExclActive2;
       } else {
         const wasLoopTriggered = ix.loopTriggered;
         const wasExclamationActive = Boolean(ix.sacExclamationActive);
@@ -19756,11 +20045,11 @@ export class TramSimulationEngine {
             !this.tram.doorsLocked ||
             this.tram.authorizedSide !== null;
 
-          // Le signal de sortie s'active pour le joueur lorsqu'on a appuyé sur fermer les portes,
+          // Le signal de sortie s'active pour le joueur lorsqu'on a appuyé sur fermer les portes
+          // (et continue son cycle même si une porte reste bloquée ou si le conducteur sort dégager la porte),
           // OU automatiquement dès l'approche si la rame circule sans voyageurs.
           const playerArmedForExit =
-            (this.exitSigArmedId === ix.id || playerNoPax) &&
-            !playerUnattendedParked &&
+            (this.exitSigArmedId === ix.id || (playerNoPax && !playerUnattendedParked)) &&
             this.tram.powered;
 
           const playerReadyToDepart =
@@ -19869,14 +20158,14 @@ export class TramSimulationEngine {
         }
 
         ix.phaseTimer -= dt;
-        const blinkPeriod = ix.phase === 'ALL_RED_CLEARANCE' ? 0.75 : 0.9;
+        const blinkPeriod = 1.0;
         ix.sacBlinkPhase = (ix.sacBlinkPhase + dt / blinkPeriod) % 1;
 
-        const track1Demand =
-          !blockOccupiedByAhead &&
-          (ix.kind === 'STATION_EXIT'
+        const rawTrack1Demand =
+          ix.kind === 'STATION_EXIT'
             ? stationExitHasDemand || playerInBox || aheadInBox
-            : playerCloseToTrigger || aheadInApproach);
+            : playerCloseToTrigger || aheadInApproach;
+        const track1Demand = !blockOccupiedByAhead && rawTrack1Demand;
         const track2Demand =
           ix.kind !== 'STATION_EXIT' &&
           !track2BlockOccupied &&
@@ -19911,6 +20200,7 @@ export class TramSimulationEngine {
               // 85 % : STOP rouge piéton clignote dès la détection par losange.
               // 15 % : attente 10 à 12 s avant d'allumer le STOP piéton.
               ix.r25Active = !seq.isDelayedSync;
+              if (!wasLoopTriggered) ix.sacBlinkPhase = 0;
             }
             if (ix.r25SyncDelay > 0) {
               ix.r25SyncDelay = Math.max(0, ix.r25SyncDelay - dt);
@@ -19929,11 +20219,12 @@ export class TramSimulationEngine {
                 ix.sacExclamation = false;
                 ix.sacExclamationActive = false;
               } else if ((ix.r25ExclTimer ?? 0) > 0) {
+                if (!wasExclamationActive) ix.sacBlinkPhase = 0;
                 ix.r25ExclTimer = Math.max(0, (ix.r25ExclTimer ?? 0) - dt);
                 ix.r17 = 'HORIZONTAL';
                 ix.sacDiamond = true;
                 ix.sacExclamationActive = true;
-                ix.sacExclamation = ix.sacBlinkPhase < 0.65;
+                ix.sacExclamation = ix.sacBlinkPhase < 0.5;
               } else {
                 // Fin de séquence R25 : extinction du losange et !, ouverture R17 au VERTICAL
                 ix.phase = 'TRAM_ACTIVE';
@@ -19987,6 +20278,7 @@ export class TramSimulationEngine {
                           this.getMaxTramAdvanceSec(ix)
                         );
                   ix.diamondElapsed = 0;
+                  if (!wasLoopTriggered) ix.sacBlinkPhase = 0;
                 }
 
                 ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
@@ -20006,11 +20298,14 @@ export class TramSimulationEngine {
                 }
                 ix.phaseTimer = Math.max(0.1, remainingWait);
 
-                // Losange (◇) allumé pendant tout waitTime, point d'exclamation (!) pendant les 3 dernières secondes
+                // Losange (◇) clignotant pendant tout waitTime, point d'exclamation (!) pendant les 3 dernières secondes
                 ix.sacDiamond = true;
                 const inLast3s = isPreOpenExclamationActive(remainingWait);
+                if (inLast3s && !wasExclamationActive) {
+                  ix.sacBlinkPhase = 0;
+                }
                 ix.sacExclamationActive = inLast3s;
-                ix.sacExclamation = inLast3s && ix.sacBlinkPhase < 0.65;
+                ix.sacExclamation = inLast3s && ix.sacBlinkPhase < 0.5;
 
                 // Garde de sécurité T3a si un tram T3a occupe le croisement
                 let t3aBusy = false;
@@ -20051,16 +20346,24 @@ export class TramSimulationEngine {
                   }
                 }
               } else {
-                // Plus aucune demande active dans la boucle -> retour à ROAD_GREEN
-                if (ix.phase !== 'ROAD_GREEN') {
-                  ix.phase = 'ROAD_GREEN';
-                  ix.phaseTimer = 14;
+                if (ix.loopTriggered && rawTrack1Demand) {
+                  // Canton aval occupé : maintien du losange sans relancer la séquence
+                  ix.r17 = 'HORIZONTAL';
+                  ix.sacDiamond = true;
+                  ix.sacExclamation = false;
+                  ix.sacExclamationActive = false;
+                } else {
+                  // Plus aucune demande active dans la boucle -> retour à ROAD_GREEN
+                  if (ix.phase !== 'ROAD_GREEN') {
+                    ix.phase = 'ROAD_GREEN';
+                    ix.phaseTimer = 14;
+                  }
+                  ix.sacDiamond = false;
+                  ix.sacExclamation = false;
+                  ix.sacExclamationActive = false;
+                  ix.diamondDuration = undefined;
+                  ix.diamondElapsed = undefined;
                 }
-                ix.sacDiamond = false;
-                ix.sacExclamation = false;
-                ix.sacExclamationActive = false;
-                ix.diamondDuration = undefined;
-                ix.diamondElapsed = undefined;
               }
             } else {
               // Traversée piétonne standard legacy (PEDESTRIAN)
@@ -20070,13 +20373,15 @@ export class TramSimulationEngine {
                 if (ix.diamondDuration == null || ix.diamondDuration <= 0) {
                   ix.diamondDuration = computeIntersectionWaitTimeSec(ix.carGreenElapsed ?? 0, 0);
                   ix.diamondElapsed = 0;
+                  if (!wasLoopTriggered) ix.sacBlinkPhase = 0;
                 }
                 ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
                 const rem = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
                 ix.sacDiamond = true;
                 const inLast3s = isPreOpenExclamationActive(rem);
+                if (inLast3s && !wasExclamationActive) ix.sacBlinkPhase = 0;
                 ix.sacExclamationActive = inLast3s;
-                ix.sacExclamation = inLast3s && ix.sacBlinkPhase < 0.65;
+                ix.sacExclamation = inLast3s && ix.sacBlinkPhase < 0.5;
                 ix.phase = getCarPhaseFromRemainingWait(rem);
                 if (rem <= 0) {
                   ix.phase = 'TRAM_ACTIVE';
@@ -20110,13 +20415,15 @@ export class TramSimulationEngine {
           case 'TRAM_ACTIVE':
           case 'TRAM_CLOSING': {
             ix.sacDiamond = false;
-            // Tant que les portes du joueur sont encore en cours de fermeture/verrouillage devant un STATION_EXIT,
-            // ne pas décompter la fenêtre d'ouverture afin que le joueur dispose de toute la durée (10–12 s) une fois verrouillé.
+            // Tant que les portes du joueur se referment normalement (sans blocage) devant un STATION_EXIT,
+            // maintenir le compteur pour laisser la fenêtre d'ouverture complète une fois verrouillé ;
+            // si une porte est bloquée, le cycle continue normalement sans se réinitialiser.
             const holdExitOpenWhileClosing =
               ix.kind === 'STATION_EXIT' &&
               isCabA &&
               this.exitSigArmedId === ix.id &&
-              this.tram.doorState === 'CLOSING';
+              this.tram.doorState === 'CLOSING' &&
+              this.tram.blockedDoorIndex === null;
             if (holdExitOpenWhileClosing) {
               ix.tramActiveElapsed = 0;
             } else {
@@ -20154,20 +20461,20 @@ export class TramSimulationEngine {
             }
 
             const openDur =
-              ix.openDurationSec && ix.openDurationSec >= 10 && ix.openDurationSec <= 12
+              ix.openDurationSec && ix.openDurationSec >= 12 && ix.openDurationSec <= 14
                 ? ix.openDurationSec
-                : 11.0;
+                : 13.0;
 
             // Si un tram est en train de franchir activement le carrefour, maintien ouvert sans fermer dessus
             if (
               (anyTramCrossingSignalOrBox || anyCloseMovingApproach) &&
-              ix.tramActiveElapsed >= openDur - 6.1 &&
+              ix.tramActiveElapsed >= openDur - 8.1 &&
               ix.phase === 'TRAM_ACTIVE'
             ) {
-              ix.tramActiveElapsed = openDur - 6.1;
+              ix.tramActiveElapsed = openDur - 8.1;
             }
 
-            // Fermeture automatique après 10 à 12 s (! pendant 3 s + disque pendant 3 s inclus avant fermeture)
+            // Fermeture automatique : ! clignotant 4× (4 s) + disque (4 s) avant fermeture
             const closeStage = getAutoCloseStage(ix.tramActiveElapsed, openDur);
 
             if (closeStage.stage === 'OPEN') {
@@ -20186,6 +20493,7 @@ export class TramSimulationEngine {
               }
               if (!ix.sacExclamationActive) {
                 ix.sacExclamationActive = true;
+                ix.sacBlinkPhase = 0;
                 if (
                   !wasExclamationActive &&
                   isCabA &&
@@ -20196,7 +20504,7 @@ export class TramSimulationEngine {
                   audioEngine.playSignalWarningTone();
                 }
               }
-              ix.sacExclamation = ix.sacBlinkPhase < 0.55;
+              ix.sacExclamation = ix.sacBlinkPhase < 0.5;
             } else if (closeStage.stage === 'DISC') {
               if (ix.phase !== 'TRAM_CLOSING') {
                 ix.phase = 'TRAM_CLOSING';
@@ -20261,7 +20569,9 @@ export class TramSimulationEngine {
           ix.sacExclamationRev = ix.sacExclamation;
         } else {
           // STATION_EXIT : optique voie 2 = signal d'entrée de quai en sens retour (-s).
-          // Se referme au repos (HORIZONTAL) et dès que la tête de la rame franchit le mât ou si le quai est occupé.
+          // Même séquence unifiée SAC/R17 : ◇ -> ◇+! (3 s) -> VERTICAL -> ! (4 s) -> DISC (4 s) -> HORIZONTAL.
+          const wasRevDiamondPrev = Boolean(ix.sacDiamondRev);
+          const wasRevExclPrev = Boolean(ix.sacExclamationActiveRev);
           const cabBPassedEntryRev =
             cabBOnTrack2 &&
             this.tram.s - ix.s < signalDist - 2.0 &&
@@ -20270,39 +20580,110 @@ export class TramSimulationEngine {
             hazardNearIx ||
             cabBPassedEntryRev ||
             (!bypassTrack2TermExitForShunt && !bypassTrack2OrigExitForDiag && track2BlockOccupied && !oppInBox);
+          const revDemand = !bypassTrack2TermExitForShunt && !bypassTrack2OrigExitForDiag && (track2OppApproaching || cabBInOppApproach);
+          if (!revDemand && !oppInBox) {
+            ix.timedOutAwaitingRedetectRev = false;
+          }
+          const closeMovingRev =
+            oppCloseMoving ||
+            (cabBInOppApproach &&
+              this.tram.s - ix.s >= signalDist - 1 &&
+              this.tram.s - ix.s <= 52 &&
+              (this.tram.speedMs > 1.0 || this.tram.s - ix.s <= 22));
+
+          let sacDiamRevExit = false;
           let sacExclRevExit = false;
+          let sacExclActRevExit = false;
+
           if (revBlocked) {
             ix.r17Rev = 'HORIZONTAL';
+            ix.phaseRev = 'ROAD_GREEN';
             ix.preOpenRevTimer = 0;
-          } else if (ix.r17Rev === 'HORIZONTAL') {
-            if ((track2OppApproaching || cabBInOppApproach) && !oppInBox) {
-              if ((ix.preOpenRevTimer ?? 0) <= 0) {
-                ix.preOpenRevTimer = 2.25;
-              } else {
-                ix.preOpenRevTimer = Math.max(0, (ix.preOpenRevTimer ?? 0) - dt);
-              }
-              if ((ix.preOpenRevTimer ?? 0) <= 0) {
-                ix.r17Rev = 'VERTICAL';
-              } else {
-                sacExclRevExit = ix.sacBlinkPhase < 0.65;
-              }
-            } else {
+            ix.diamondDurationRev = undefined;
+            ix.diamondElapsedRev = undefined;
+            ix.tramActiveRevElapsed = 0;
+          } else if (ix.r17Rev === 'VERTICAL' || ix.r17Rev === 'DISC') {
+            if (!revDemand && !oppInBox) {
               ix.r17Rev = 'HORIZONTAL';
-              ix.preOpenRevTimer = 0;
+              ix.phaseRev = 'ROAD_GREEN';
+              ix.tramActiveRevElapsed = 0;
+            } else {
+              ix.tramActiveRevElapsed = (ix.tramActiveRevElapsed ?? 0) + dt;
+              const openDurRev =
+                ix.openDurationRevSec && ix.openDurationRevSec >= 12 && ix.openDurationRevSec <= 14
+                  ? ix.openDurationRevSec
+                  : 13.0;
+              if ((oppInBox || closeMovingRev) && ix.tramActiveRevElapsed >= openDurRev - 8.1 && ix.r17Rev === 'VERTICAL') {
+                ix.tramActiveRevElapsed = openDurRev - 8.1;
+              }
+              const closeStRev = getAutoCloseStage(ix.tramActiveRevElapsed, openDurRev);
+              if (closeStRev.stage === 'OPEN') {
+                ix.r17Rev = 'VERTICAL';
+                ix.phaseRev = 'TRAM_ACTIVE';
+              } else if (closeStRev.stage === 'WARN_EXCL') {
+                ix.r17Rev = 'VERTICAL';
+                ix.phaseRev = 'TRAM_ACTIVE';
+                sacExclActRevExit = true;
+                sacExclRevExit = ix.sacBlinkPhase < 0.5;
+              } else if (closeStRev.stage === 'DISC') {
+                ix.r17Rev = 'DISC';
+                ix.phaseRev = 'TRAM_CLOSING';
+              } else if (!oppInBox) {
+                ix.r17Rev = 'HORIZONTAL';
+                ix.phaseRev = 'ROAD_GREEN';
+                ix.tramActiveRevElapsed = 0;
+                ix.timedOutAwaitingRedetectRev = true;
+              }
+            }
+          } else if (revDemand && !ix.timedOutAwaitingRedetectRev) {
+            if (oppInBox) {
+              ix.r17Rev = 'VERTICAL';
+              ix.phaseRev = 'TRAM_ACTIVE';
+              ix.openDurationRevSec = rollSignalOpenDurationSec();
+              ix.tramActiveRevElapsed = 0;
+              ix.diamondDurationRev = undefined;
+              ix.diamondElapsedRev = undefined;
+            } else {
+              if (ix.diamondDurationRev == null || ix.diamondDurationRev <= 0) {
+                ix.diamondDurationRev = computeStationEntryWaitTimeSec();
+                ix.diamondElapsedRev = 0;
+                if (!wasRevDiamondPrev && !ix.sacDiamond && !ix.sacExclamationActive) {
+                  ix.sacBlinkPhase = 0;
+                }
+              }
+              ix.diamondElapsedRev = (ix.diamondElapsedRev ?? 0) + dt;
+              const remRev = Math.max(0, ix.diamondDurationRev - ix.diamondElapsedRev);
+              sacDiamRevExit = true;
+              const inLast3sRev = isPreOpenExclamationActive(remRev);
+              if (inLast3sRev && !wasRevExclPrev && !ix.sacExclamationActive) {
+                ix.sacBlinkPhase = 0;
+              }
+              sacExclActRevExit = inLast3sRev;
+              sacExclRevExit = inLast3sRev && ix.sacBlinkPhase < 0.5;
+              ix.preOpenRevTimer = remRev;
+              if (remRev <= 0) {
+                ix.r17Rev = 'VERTICAL';
+                ix.phaseRev = 'TRAM_ACTIVE';
+                ix.openDurationRevSec = rollSignalOpenDurationSec();
+                ix.tramActiveRevElapsed = 0;
+                ix.diamondDurationRev = undefined;
+                ix.diamondElapsedRev = undefined;
+                sacDiamRevExit = false;
+                sacExclRevExit = false;
+                sacExclActRevExit = false;
+                ix.preOpenRevTimer = 0;
+              }
             }
           } else {
-            // Referme l'entrée de quai voie 2 dès qu'aucune rame ne demande le passage
-            if (!track2OppApproaching && !cabBInOppApproach && !oppInBox) {
-              ix.r17Rev = 'HORIZONTAL';
-            }
+            ix.r17Rev = 'HORIZONTAL';
+            ix.phaseRev = 'ROAD_GREEN';
             ix.preOpenRevTimer = 0;
+            ix.diamondDurationRev = undefined;
+            ix.diamondElapsedRev = undefined;
           }
-          ix.sacDiamondRev =
-            !bypassTrack2TermExitForShunt &&
-            !bypassTrack2OrigExitForDiag &&
-            (track2OppApproaching || cabBInOppApproach) &&
-            ix.r17Rev === 'HORIZONTAL';
+          ix.sacDiamondRev = sacDiamRevExit;
           ix.sacExclamationRev = sacExclRevExit;
+          ix.sacExclamationActiveRev = sacExclActRevExit;
         }
       }
 
@@ -20342,7 +20723,7 @@ export class TramSimulationEngine {
           ix.phase = 'TRAM_ACTIVE';
           ix.r17 = 'VERTICAL';
           if (isRoadOrPed) ix.r17Rev = 'VERTICAL';
-          ix.openDurationSec = 8.0 + Math.random() * 2.0 + 3.0;
+          ix.openDurationSec = rollSignalOpenDurationSec();
           ix.phaseTimer = ix.openDurationSec;
           ix.tramActiveElapsed = 0;
           ix.preOpenTimer = 0;
@@ -20399,9 +20780,11 @@ export class TramSimulationEngine {
           ix.phase = 'TRAM_ACTIVE';
           ix.r17Rev = 'VERTICAL';
           if (isRoadOrPed) ix.r17 = 'VERTICAL';
-          ix.openDurationSec = 8.0 + Math.random() * 2.0 + 3.0;
+          ix.openDurationSec = rollSignalOpenDurationSec();
+          ix.openDurationRevSec = ix.openDurationSec;
           ix.phaseTimer = ix.openDurationSec;
           ix.tramActiveElapsed = 0;
+          ix.tramActiveRevElapsed = 0;
           ix.preOpenRevTimer = 0;
           ix.sacDiamond = false;
           ix.sacDiamondRev = false;
@@ -23278,6 +23661,7 @@ export class TramSimulationEngine {
 
   public setSandboxTimeScale(scale: 1 | 2 | 4 | 6 | 8 | 12 | 16 | 20) {
     this.sandbox.timeScale = scale;
+    audioEngine.setTimeScale(scale);
     this.pushToast(`Vitesse simulation : ×${scale}`, 'INFO');
   }
 
@@ -24787,7 +25171,14 @@ export class TramSimulationEngine {
       ix.sacExclamationActive = false;
       ix.diamondDuration = undefined;
       ix.diamondElapsed = undefined;
+      ix.diamondDurationRev = undefined;
+      ix.diamondElapsedRev = undefined;
       ix.openDurationSec = undefined;
+      ix.openDurationRevSec = undefined;
+      ix.tramActiveRevElapsed = 0;
+      ix.phaseRev = 'ROAD_GREEN';
+      ix.sacExclamationActiveRev = false;
+      ix.timedOutAwaitingRedetectRev = false;
       ix.r25SyncDelay = undefined;
       ix.r25PreExclTimer = undefined;
       ix.r25ExclTimer = undefined;

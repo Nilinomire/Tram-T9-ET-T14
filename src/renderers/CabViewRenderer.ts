@@ -10825,73 +10825,96 @@ export class CabViewRenderer {
       const seatShade = powered
         ? this.lastEngine?.lineId === 'T14' ? '#007F73' : '#0055A4'
         : '#0B2F59';
+      const seatDarkSide = powered
+        ? this.lastEngine?.lineId === 'T14' ? '#0F5E56' : '#093B75'
+        : '#081D3B';
       const seatEdge = powered
         ? this.lastEngine?.lineId === 'T14' ? '#2DD4BF' : '#0284C7'
         : '#1E3A5F';
 
-      this.drawClippedLine(
+      // Piètement métallique 3D sous l'assise
+      this.drawWorldBox(
         ctx,
         cam,
-        cam.projectRaw(cSeat + side * 0.93, 0.36, seatS),
-        cam.projectRaw(cSeat + side * 0.93, 0.68, seatS),
-        '#64748B',
-        2.2
-      );
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xWall, 0.72, sFront),
-          cam.projectRaw(xAisle, 0.72, sFront),
-          cam.projectRaw(xAisle, 0.72, sBack),
-          cam.projectRaw(xWall, 0.72, sBack),
-        ],
-        seatShade,
-        seatEdge,
-        0.9
-      );
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xWall, 0.63, sFront),
-          cam.projectRaw(xAisle, 0.63, sFront),
-          cam.projectRaw(xAisle, 0.72, sFront),
-          cam.projectRaw(xWall, 0.72, sFront),
-        ],
-        '#0F172A'
-      );
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xWall, 0.72, sBack),
-          cam.projectRaw(xAisle, 0.72, sBack),
-          cam.projectRaw(xAisle, 1.32, sBack - facingSign * 0.05),
-          cam.projectRaw(xWall, 1.32, sBack - facingSign * 0.05),
-        ],
-        seatShade,
-        seatEdge,
-        0.9
-      );
-      this.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(xWall - side * 0.04, 1.24, sBack - facingSign * 0.04),
-          cam.projectRaw(xAisle + side * 0.04, 1.24, sBack - facingSign * 0.04),
-          cam.projectRaw(xAisle + side * 0.04, 1.38, sBack - facingSign * 0.06),
-          cam.projectRaw(xWall - side * 0.04, 1.38, sBack - facingSign * 0.06),
-        ],
-        '#1E293B'
-      );
-      this.drawClippedLine(
-        ctx,
-        cam,
-        cam.projectRaw(xAisle, 0.88, sBack),
-        cam.projectRaw(xAisle, 0.88, sFront - facingSign * 0.04),
+        cSeat + side * 0.93 - 0.055,
+        cSeat + side * 0.93 + 0.055,
+        0.36,
+        0.64,
+        seatS - 0.045,
+        seatS + 0.045,
         '#475569',
-        2.0
+        '#334155',
+        '#64748B',
+        '#1E293B',
+        0.7
+      );
+
+      // Assise 3D épaisse
+      this.drawWorldBox(
+        ctx,
+        cam,
+        xWall,
+        xAisle,
+        0.64,
+        0.74,
+        sBack,
+        sFront,
+        seatDarkSide,
+        '#0F172A',
+        seatShade,
+        seatEdge,
+        0.8
+      );
+
+      // Dossier 3D épais
+      this.drawWorldBox(
+        ctx,
+        cam,
+        xWall,
+        xAisle,
+        0.74,
+        1.25,
+        sBack - facingSign * 0.045,
+        sBack + facingSign * 0.045,
+        seatShade,
+        seatDarkSide,
+        seatEdge,
+        seatEdge,
+        0.8
+      );
+
+      // Appui-tête 3D
+      this.drawWorldBox(
+        ctx,
+        cam,
+        xWall - side * 0.04,
+        xAisle + side * 0.04,
+        1.25,
+        1.40,
+        sBack - facingSign * 0.055,
+        sBack + facingSign * 0.035,
+        '#1E293B',
+        '#0F172A',
+        '#334155',
+        '#475569',
+        0.7
+      );
+
+      // Accoudoir côté couloir en volume 3D
+      this.drawWorldBox(
+        ctx,
+        cam,
+        xAisle - 0.024,
+        xAisle + 0.024,
+        0.85,
+        0.91,
+        sBack,
+        sFront - facingSign * 0.04,
+        '#475569',
+        '#334155',
+        '#64748B',
+        '#1E293B',
+        0.6
       );
     };
 
@@ -11294,20 +11317,25 @@ export class CabViewRenderer {
         dist: pVest.rz + 0.05,
         draw: () => {
           for (const side of [-1, 1] as const) {
-            // Cloisons pare-vent vitrées encadrant le vestibule de porte
+              // Cloisons pare-vent vitrées 3D encadrant le vestibule de porte
             for (const endSign of [-1, 1] as const) {
               const partS = dS + endSign * 0.72;
               const pCx = getCenterX(partS);
               const xOuter = pCx + side * 1.22;
               const xInner = pCx + side * 0.86;
-              // Montant vertical anthracite
-              this.drawClippedLine(
+              // Montant vertical anthracite 3D
+              this.drawWorldBox(
                 ctx,
                 cam,
-                cam.projectRaw(xInner, 0.36, partS),
-                cam.projectRaw(xInner, 2.08, partS),
+                xInner - 0.025,
+                xInner + 0.025,
+                0.36,
+                2.08,
+                partS - 0.025,
+                partS + 0.025,
                 '#334155',
-                2.0
+                '#1E293B',
+                '#475569'
               );
               // Vitre feuilletée translucide
               this.drawClippedQuad(
@@ -11316,8 +11344,8 @@ export class CabViewRenderer {
                 [
                   cam.projectRaw(xOuter, 0.76, partS),
                   cam.projectRaw(xInner, 0.76, partS),
-                  cam.projectRaw(xInner, 1.98, partS),
-                  cam.projectRaw(xOuter, 1.98, partS),
+                  cam.projectRaw(xInner, 2.02, partS),
+                  cam.projectRaw(xOuter, 2.02, partS),
                 ],
                 'rgba(186, 230, 253, 0.16)',
                 '#475569',
@@ -11337,32 +11365,53 @@ export class CabViewRenderer {
                 '#FFFFFF',
                 0.55
               );
-              // Cadre bas plein
-              this.drawClippedQuad(
+              // Traverse supérieure & caisson bas plein 3D
+              this.drawWorldBox(
                 ctx,
                 cam,
-                [
-                  cam.projectRaw(xOuter, 0.36, partS),
-                  cam.projectRaw(xInner, 0.36, partS),
-                  cam.projectRaw(xInner, 0.76, partS),
-                  cam.projectRaw(xOuter, 0.76, partS),
-                ],
-                '#1E293B'
+                xOuter,
+                xInner,
+                2.02,
+                2.08,
+                partS - 0.022,
+                partS + 0.022,
+                '#334155',
+                '#1E293B',
+                '#475569'
+              );
+              this.drawWorldBox(
+                ctx,
+                cam,
+                xOuter,
+                xInner,
+                0.36,
+                0.76,
+                partS - 0.028,
+                partS + 0.028,
+                '#1E293B',
+                '#0F172A',
+                '#334155',
+                '#475569',
+                0.7
               );
             }
 
-            // Valideur Navigo / IDFM monté sur poteau vertical près de chaque porte
+            // Valideur Navigo / IDFM monté sur poteau vertical 3D près de chaque porte
             const valS = dS + (dIdx % 2 === 0 ? -0.92 : 0.92);
             const vCx = getCenterX(valS);
             const poleX = vCx + side * 0.94;
-            // Poteau inox/jaune supportant le valideur
-            this.drawClippedLine(
+            this.drawWorldBox(
               ctx,
               cam,
-              cam.projectRaw(poleX, 0.36, valS),
-              cam.projectRaw(poleX, 2.66, valS),
-              '#FACC15',
-              2.6
+              poleX - 0.025,
+              poleX + 0.025,
+              0.36,
+              2.66,
+              valS - 0.025,
+              valS + 0.025,
+              '#EAB308',
+              '#CA8A04',
+              '#FEF08A'
             );
             // Bouton d'ouverture / arrêt demandé sur le poteau
             const btnP = cam.project(poleX - side * 0.03, 1.18, valS - 0.02);
@@ -11443,35 +11492,39 @@ export class CabViewRenderer {
               );
             }
 
-            // Corbeille de propreté IDFM compacte près des portes paires
+            // Corbeille de propreté IDFM 3D compacte près des portes paires
             if (dIdx % 2 === 1) {
               const binS = dS + 1.08;
               const bCx = getCenterX(binS);
               const bx0 = bCx + side * 1.19;
               const bx1 = bCx + side * 1.02;
-              this.drawClippedQuad(
+              this.drawWorldBox(
                 ctx,
                 cam,
-                [
-                  cam.projectRaw(bx0, 0.36, binS + 0.11),
-                  cam.projectRaw(bx1, 0.36, binS + 0.11),
-                  cam.projectRaw(bx1, 0.84, binS + 0.11),
-                  cam.projectRaw(bx0, 0.84, binS + 0.11),
-                ],
+                bx0,
+                bx1,
+                0.36,
+                0.82,
+                binS - 0.11,
+                binS + 0.11,
                 '#334155',
                 '#1E293B',
+                '#475569',
+                '#0F172A',
                 0.7
               );
-              this.drawClippedQuad(
+              this.drawWorldBox(
                 ctx,
                 cam,
-                [
-                  cam.projectRaw(bx0, 0.84, binS + 0.12),
-                  cam.projectRaw(bx1, 0.84, binS + 0.12),
-                  cam.projectRaw(bx1, 0.84, binS - 0.12),
-                  cam.projectRaw(bx0, 0.84, binS - 0.12),
-                ],
+                bx0,
+                bx1,
+                0.82,
+                0.88,
+                binS - 0.12,
+                binS + 0.12,
                 idfmPrimary,
+                '#0B2545',
+                idfmAccent,
                 '#0F172A',
                 0.6
               );
