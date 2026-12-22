@@ -68,7 +68,11 @@ interface PccControlModalProps {
     stationId: string,
     mode: 'AUTO' | 'FORCE_OPEN' | 'HOLD_RED'
   ) => void;
-  onStationCrowdAction?: (stationId: string, action: 'EVACUATE' | 'SURGE') => void;
+  onStationCrowdAction?: (
+    stationId: string,
+    action: 'EVACUATE' | 'SURGE',
+    direction?: 'DIR1' | 'DIR2' | 'BOTH'
+  ) => void;
   onStationAnnouncement?: (
     stationId: string,
     preset: 'PERTURBATION' | 'RETARD' | 'EVACUATION' | 'NORMAL'
@@ -512,12 +516,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         retiringToOrlyDepot: Boolean(a.retiringToOrlyDepot) || phase === 'TO_DEPOT',
         inInterruptedZone: Boolean(a.inInterruptedZone),
         noPassengers:
-          Boolean(a.retiringToOrlyDepot) ||
           Boolean(a.inInterruptedZone) ||
           Boolean(a.damaged) ||
+          phase === 'SHUNT_TO_TIROIR' ||
+          phase === 'IN_TIROIR' ||
           phase === 'TO_DEPOT' ||
           phase === 'FROM_DEPOT' ||
-          /sans voyageur|hors service|d[ée]p[ôo]t/i.test(a.destinationLabel ?? ''),
+          /sans voyageur|hors service/i.test(a.destinationLabel ?? ''),
       });
     }
 
@@ -569,12 +574,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         retiringToOrlyDepot: Boolean(o.retiringToOrlyDepot) || phase === 'TO_DEPOT',
         inInterruptedZone: Boolean(o.inInterruptedZone),
         noPassengers:
-          Boolean(o.retiringToOrlyDepot) ||
           Boolean(o.inInterruptedZone) ||
           Boolean(o.damaged) ||
+          phase === 'SHUNT_TO_TIROIR' ||
+          phase === 'IN_TIROIR' ||
           phase === 'TO_DEPOT' ||
           phase === 'FROM_DEPOT' ||
-          /sans voyageur|hors service|d[ée]p[ôo]t/i.test(o.destinationLabel ?? ''),
+          /sans voyageur|hors service/i.test(o.destinationLabel ?? ''),
       });
     }
 
@@ -1794,7 +1800,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       PK {(st.s / 1000).toFixed(2)} km
                     </span>
                     <span className="rounded border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-200">
-                      {st.platformPassengers} voy. à quai
+                      V1 : {st.platformPassengers} · V2 : {st.oppositePlatformPassengers ?? 0} voy.
                     </span>
                     {isClosed && (
                       <span className="rounded border border-red-500/60 bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
@@ -2457,7 +2463,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                           </span>
                         </div>
                         <span className="font-mono-tabular text-[11px] text-slate-300">
-                          {st.platformPassengers} voy. sur quai
+                          V1 : {st.platformPassengers} · V2 : {st.oppositePlatformPassengers ?? 0} voy.
                         </span>
                       </div>
 
@@ -2610,35 +2616,80 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                           </div>
                         )}
 
-                        {onStationCrowdAction && (
-                          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
-                            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                              <span className="flex items-center gap-1">
-                                <Users className="h-3 w-3 text-sky-300" />
-                                Gestion affluence quai
-                              </span>
-                              <span className="font-mono-tabular text-slate-200">
-                                {st.platformPassengers} voy.
-                              </span>
+                        {onStationCrowdAction && (() => {
+                          const dir1Name =
+                            selectedStationSiel?.dir1Label ??
+                            stations[stations.length - 1]?.name ??
+                            'Voie 1';
+                          const dir2Name =
+                            selectedStationSiel?.dir2Label ??
+                            stations[0]?.name ??
+                            'Voie 2';
+                          const oppPax = st.oppositePlatformPassengers ?? 0;
+                          return (
+                            <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">
+                              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                                <span className="flex items-center gap-1">
+                                  <Users className="h-3 w-3 text-sky-300" />
+                                  Gestion affluence quais
+                                </span>
+                                <span className="font-mono-tabular text-slate-200">
+                                  {st.platformPassengers + oppPax} voy. total
+                                </span>
+                              </div>
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-1.5 rounded border border-slate-800/90 bg-slate-950/60 px-2 py-1 text-[10px]">
+                                  <span className="truncate font-semibold text-sky-200" title={`Voie 1 · ${dir1Name}`}>
+                                    V1 → {dir1Name}
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <span className="min-w-[42px] text-right font-mono-tabular font-bold text-white">
+                                      {st.platformPassengers} voy.
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onStationCrowdAction(st.id, 'SURGE', 'DIR1')}
+                                      className="rounded border border-amber-500/50 bg-amber-950/60 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-900/70"
+                                    >
+                                      +65
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onStationCrowdAction(st.id, 'EVACUATE', 'DIR1')}
+                                      className="rounded border border-emerald-500/45 bg-emerald-950/55 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 transition hover:bg-emerald-900/70"
+                                    >
+                                      0
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-1.5 rounded border border-slate-800/90 bg-slate-950/60 px-2 py-1 text-[10px]">
+                                  <span className="truncate font-semibold text-teal-200" title={`Voie 2 · ${dir2Name}`}>
+                                    V2 → {dir2Name}
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <span className="min-w-[42px] text-right font-mono-tabular font-bold text-white">
+                                      {oppPax} voy.
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onStationCrowdAction(st.id, 'SURGE', 'DIR2')}
+                                      className="rounded border border-amber-500/50 bg-amber-950/60 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-900/70"
+                                    >
+                                      +65
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onStationCrowdAction(st.id, 'EVACUATE', 'DIR2')}
+                                      className="rounded border border-emerald-500/45 bg-emerald-950/55 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 transition hover:bg-emerald-900/70"
+                                    >
+                                      0
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onStationCrowdAction(st.id, 'EVACUATE')}
-                                className="min-h-[32px] rounded border border-emerald-500/50 bg-emerald-950/50 px-2 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-900/65"
-                              >
-                                Évacuer quai (0)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onStationCrowdAction(st.id, 'SURGE')}
-                                className="min-h-[32px] rounded border border-amber-500/50 bg-amber-950/50 px-2 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-900/65"
-                              >
-                                +Affluence (+65)
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
 
                       {/* Annonces sonores quai & Incidents locaux station */}

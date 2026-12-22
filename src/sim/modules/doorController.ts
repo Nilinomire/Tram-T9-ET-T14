@@ -1124,7 +1124,11 @@ export function forceCloseDoorsImpl(engine: TramSimulationEngine, fromAutopilot 
         engine.tram.serviceMode === 'HORS_SERVICE' ||
         engine.tram.serviceMode === 'DEPOT';
       const paxOnPlat =
-        atStation && !isArrivalTermStop && !noPaxModeNow ? atStation.platformPassengers : 0;
+        atStation && !isArrivalTermStop && !noPaxModeNow
+          ? engine.tram.activeCab === 'B'
+            ? (atStation.oppositePlatformPassengers ?? 0)
+            : atStation.platformPassengers
+          : 0;
       const closingWarnActive =
         engine.telemetry.simTimeSec - engine.doorClosingWarningSimSec <= CLOSING_WARNING_WINDOW_SEC;
       const jamProb =

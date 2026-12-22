@@ -923,9 +923,9 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
               opp.doorState = 'OPEN';
               if (!opp.alightBeforeBoardPending) {
                 const freeCap = opp.maxPassengers ?? 300;
-                const fromPlat = Math.min(freeCap, boardTermSt.platformPassengers);
-                boardTermSt.platformPassengers = Math.max(0, boardTermSt.platformPassengers - fromPlat);
-                engine.refreshStationDynamicMeta(boardTermSt);
+                const oppPlatCount = boardTermSt.oppositePlatformPassengers ?? 0;
+                const fromPlat = Math.min(freeCap, oppPlatCount);
+                boardTermSt.oppositePlatformPassengers = Math.max(0, oppPlatCount - fromPlat);
                 const targetBoard = Math.max(
                   fromPlat,
                   Math.min(freeCap, 32 + Math.floor(Math.random() * 48))
@@ -943,9 +943,9 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
               }
               opp.alightBeforeBoardPending = false;
               const freeCap = opp.maxPassengers ?? 300;
-              const fromPlat = Math.min(freeCap, boardTermSt.platformPassengers);
-              boardTermSt.platformPassengers = Math.max(0, boardTermSt.platformPassengers - fromPlat);
-              engine.refreshStationDynamicMeta(boardTermSt);
+              const oppPlatCount = boardTermSt.oppositePlatformPassengers ?? 0;
+              const fromPlat = Math.min(freeCap, oppPlatCount);
+              boardTermSt.oppositePlatformPassengers = Math.max(0, oppPlatCount - fromPlat);
               opp.passengerCount = Math.max(
                 fromPlat,
                 Math.min(freeCap, 28 + Math.floor(Math.random() * 42))
@@ -2003,6 +2003,19 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
                   );
           } else {
             targetStationObj!.lastServedOppSimSec = engine.telemetry.simTimeSec;
+            const oppMaxPax = opp.maxPassengers ?? 300;
+            const oppCurPax = opp.passengerCount ?? 95;
+            const isHubOpp =
+              targetStationObj!.connections.length > 0 || targetStationObj!.paxPer30Sec >= 7;
+            const oppAlight = Math.min(
+              oppCurPax,
+              Math.round(oppCurPax * (isHubOpp ? 0.28 : 0.12))
+            );
+            const oppAfterAlight = oppCurPax - oppAlight;
+            const oppPlatAvail = targetStationObj!.oppositePlatformPassengers ?? 0;
+            const oppBoard = Math.min(Math.max(0, oppMaxPax - oppAfterAlight), oppPlatAvail);
+            opp.passengerCount = oppAfterAlight + oppBoard;
+            targetStationObj!.oppositePlatformPassengers = Math.max(0, oppPlatAvail - oppBoard);
             const basePaxDwell =
               oppPaceCmd === 'CATCHUP'
                 ? Math.min(11.0, 6.8 + targetStationObj!.paxPer30Sec * 0.30)

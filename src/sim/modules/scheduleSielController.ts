@@ -56,6 +56,11 @@ import {
   rollSignalOpenDurationSec,
 } from '../signalStateMachine';
 import {
+  computeArrivingPassengersPerTick,
+  computeSeedPlatformPassengers,
+  getPassengerDemandProfile,
+} from '../passengerDemandModel';
+import {
   getPccNominalReply,
   getPccPassengerAlarmReply,
   getPccInterruptionReply,
@@ -365,7 +370,8 @@ export function isPlayerNoPassengersImpl(engine: TramSimulationEngine) : boolean
       !engine.tram.powered ||
       isNoPassengersServiceMode(engine.tram.serviceMode) ||
       engine.evacuatedEmptyRun ||
-      engine.playerLockedToOrlyDepot ||
+      phase === 'SHUNT_TO_TIROIR' ||
+      phase === 'IN_TIROIR' ||
       phase === 'TO_DEPOT' ||
       phase === 'FROM_DEPOT' ||
       engine.tram.damaged ||
@@ -384,10 +390,18 @@ export function getPlayerNoPassengersDisplayImpl(engine: TramSimulationEngine) :
     if (engine.tram.damaged || (engine.accidentRecovery?.active && engine.accidentRecovery.involvingPlayer && engine.accidentRecovery.severity === 'SEVERE')) {
       return 'HORS SERVICE · DÉPÔT';
     }
-    if (engine.playerLockedToOrlyDepot || phase === 'TO_DEPOT') {
+    if (
+      phase === 'TO_DEPOT' ||
+      (engine.playerLockedToOrlyDepot && (phase === 'SHUNT_TO_TIROIR' || phase === 'IN_TIROIR'))
+    ) {
       return 'SANS VOYAGEURS · DÉPÔT';
     }
-    if (engine.evacuatedEmptyRun || phase === 'FROM_DEPOT') {
+    if (
+      engine.evacuatedEmptyRun ||
+      phase === 'FROM_DEPOT' ||
+      phase === 'SHUNT_TO_TIROIR' ||
+      phase === 'IN_TIROIR'
+    ) {
       return 'SANS VOYAGEURS';
     }
     return null;
@@ -396,12 +410,13 @@ export function getPlayerNoPassengersDisplayImpl(engine: TramSimulationEngine) :
 export function isAiTramNoPassengersImpl(engine: TramSimulationEngine, ai: AheadTram | OppositeTram) : boolean {
     const phase = ai.turnaroundPhase ?? 'NONE';
     return Boolean(
-      ai.retiringToOrlyDepot ||
       ai.inInterruptedZone ||
       ai.damaged ||
+      phase === 'SHUNT_TO_TIROIR' ||
+      phase === 'IN_TIROIR' ||
       phase === 'TO_DEPOT' ||
       phase === 'FROM_DEPOT' ||
-      /sans voyageur|hors service|d[ée]p[ôo]t/i.test(ai.destinationLabel ?? '')
+      /sans voyageur|hors service/i.test(ai.destinationLabel ?? '')
     );
   }
 
@@ -409,8 +424,11 @@ export function getAiNoPassengersDisplayImpl(engine: TramSimulationEngine, ai: A
     if (!engine.isAiTramNoPassengers(ai)) return null;
     const phase = ai.turnaroundPhase ?? 'NONE';
     if (ai.damaged) return 'HORS SERVICE';
-    if (ai.retiringToOrlyDepot || phase === 'TO_DEPOT') {
+    if (phase === 'TO_DEPOT') {
       return 'SANS VOYAGEURS · DÉPÔT';
+    }
+    if (phase === 'SHUNT_TO_TIROIR' || phase === 'IN_TIROIR') {
+      return ai.retiringToOrlyDepot ? 'SANS VOYAGEURS · DÉPÔT' : 'SANS VOYAGEURS';
     }
     return 'SANS VOYAGEURS';
   }
@@ -523,22 +541,12 @@ export function seedInitialStationPassengersImpl(engine: TramSimulationEngine, s
     const headwayClockSec = engine.getHeadwayMinutes() * 60;
     const headwayPhysicalSec = engine.getEffectiveHeadwayPhysicalSec();
     const hour = engine.getCurrentHourDecimal();
-    const todFactor =
-      (hour >= 7 && hour < 9) || (hour >= 16 && hour < 20)
-        ? 1.15
-        : hour >= 20 || hour < 6
-          ? 0.72
-          : 1.0;
+    const demandProfile = getPassengerDemandProfile(hour);
+    const lastIdx = engine.stations.length - 1;
 
     for (let i = 0; i < engine.stations.length; i++) {
       const st = engine.stations[i];
-      if (i === engine.stations.length - 1) {
-        st.platformPassengers = 0;
-        st.lastServedSimSec = -headwayPhysicalSec * 0.5;
-        st.lastServedOppSimSec = -headwayPhysicalSec * 0.5;
-        engine.refreshStationDynamicMeta(st);
-        continue;
-      }
+      st.paxAccumOppTimerSec = st.paxAccumOppTimerSec ?? 0;
 
       // Temps écoulé depuis le passage du tram IA précédent sur cette station (Voie 1 & Voie 2)
       let bestGapSec = headwayPhysicalSec * (0.65 + (i % 3) * 0.12);
@@ -563,23 +571,52 @@ export function seedInitialStationPassengersImpl(engine: TramSimulationEngine, s
         }
       }
 
-      if (i === startStationIdx) {
-        // Quai de départ : pleine période d'intervalle accumulée prête à monter
+      // Direction 1 (Voie 1) : 0 sur le quai d'arrivée du terminus final
+      if (i === lastIdx) {
+        st.platformPassengers = 0;
+        st.lastServedSimSec = -headwayPhysicalSec * 0.5;
+      } else if (i === startStationIdx) {
         const intervals30s = Math.max(4, (headwayClockSec / 30) * 0.92);
-        st.platformPassengers = Math.round(st.paxPer30Sec * intervals30s * todFactor);
+        st.platformPassengers = Math.min(
+          320,
+          Math.round(st.paxPer30Sec * intervals30s * demandProfile.rateMultiplier)
+        );
         st.lastServedSimSec = -headwayPhysicalSec;
-        st.lastServedOppSimSec = -bestOppGapSec;
-        engine.refreshStationDynamicMeta(st);
-        continue;
+      } else {
+        st.platformPassengers = computeSeedPlatformPassengers(
+          st.paxPer30Sec,
+          bestGapSec,
+          clockMult,
+          hour,
+          0.9 + Math.random() * 0.2,
+          320
+        );
+        st.lastServedSimSec = -bestGapSec;
       }
 
-      const intervals30s = Math.max(0.15, (bestGapSec * clockMult) / 30);
-      st.platformPassengers = Math.min(
-        320,
-        Math.round(st.paxPer30Sec * intervals30s * todFactor * (0.9 + Math.random() * 0.2))
-      );
-      st.lastServedSimSec = -bestGapSec;
-      st.lastServedOppSimSec = -bestOppGapSec;
+      // Direction 2 (Voie 2) : 0 sur le quai d'arrivée du terminus origine
+      if (i === 0) {
+        st.oppositePlatformPassengers = 0;
+        st.lastServedOppSimSec = -headwayPhysicalSec * 0.5;
+      } else if (i === lastIdx) {
+        const intervals30s = Math.max(4, (headwayClockSec / 30) * 0.9);
+        st.oppositePlatformPassengers = Math.min(
+          320,
+          Math.round(st.paxPer30Sec * intervals30s * demandProfile.rateMultiplier)
+        );
+        st.lastServedOppSimSec = -headwayPhysicalSec;
+      } else {
+        st.oppositePlatformPassengers = computeSeedPlatformPassengers(
+          st.paxPer30Sec,
+          bestOppGapSec,
+          clockMult,
+          hour,
+          0.9 + Math.random() * 0.2,
+          320
+        );
+        st.lastServedOppSimSec = -bestOppGapSec;
+      }
+
       engine.refreshStationDynamicMeta(st);
     }
   }
@@ -601,11 +638,19 @@ export function serveStationArrivalImpl(engine: TramSimulationEngine, station: R
           isCabBTp ||
           (!isCabB && station.id === engine.playerShortTurnStationId));
       if (isSingleStopDiag) {
-        if (station.platformPassengers < 14) {
+        if (isCabB) {
+          if ((station.oppositePlatformPassengers ?? 0) < 14) {
+            station.oppositePlatformPassengers = 18 + Math.floor(Math.random() * 18);
+          }
+        } else if (station.platformPassengers < 14) {
           station.platformPassengers = 18 + Math.floor(Math.random() * 18);
         }
       } else if (!isNoPaxMode) {
-        station.platformPassengers = 0;
+        if (isCabB) {
+          station.oppositePlatformPassengers = 0;
+        } else {
+          station.platformPassengers = 0;
+        }
       }
       engine.refreshStationDynamicMeta(station);
     }
@@ -1083,67 +1128,105 @@ export function getTargetTotalFleetCountImpl(engine: TramSimulationEngine) : num
 
 export function updateStationPassengersImpl(engine: TramSimulationEngine, dt: number) {
     const hour = engine.getCurrentHourDecimal();
-    const todFactor =
-      (hour >= 7 && hour < 9) || (hour >= 16 && hour < 20)
-        ? 1.18
-        : hour >= 20 || hour < 6
-          ? 0.68
-          : 1.0;
+    const demandProfile = getPassengerDemandProfile(hour);
+    const tickIntervalSec = demandProfile.tickIntervalSec;
     const headwaySec = engine.getEffectiveHeadwayPhysicalSec();
-    const minRecentlyServedSec = 75;
+    const minRecentlyServedSec = Math.max(45, headwaySec * 0.28);
     const lineTerm = engine.getLineTerminusStation();
     const disruptionFactor =
       engine.pccRegulation.mode === 'TRAFFIC_INTERRUPTED' ||
       engine.pccRegulation.mode === 'DISRUPTED_ANNOUNCED'
         ? 1.25
         : 1.0;
+    const demandMult = Math.max(0.25, Math.min(3.0, engine.sandbox.passengerDemandMultiplier ?? 1));
+    const lastIdx = engine.stations.length - 1;
 
     for (let i = 0; i < engine.stations.length; i++) {
       const st = engine.stations[i];
-      // Pas d'attente sur le quai d'arrivée du terminus de la ligne
-      if (
-        i === engine.stations.length - 1 ||
-        st.id === lineTerm.id
-      ) {
-        st.platformPassengers = 0;
-        engine.refreshStationDynamicMeta(st);
-        continue;
+      let metaDirty = false;
+
+      // Direction 1 (Voie 1) : 0 sur le quai d'arrivée du terminus final
+      if (i === lastIdx || st.id === lineTerm.id) {
+        if (st.platformPassengers !== 0) {
+          st.platformPassengers = 0;
+          metaDirty = true;
+        }
+      } else {
+        st.paxAccumTimerSec += dt;
+        if (st.paxAccumTimerSec >= tickIntervalSec) {
+          st.paxAccumTimerSec -= tickIntervalSec;
+          const sinceServed = engine.telemetry.simTimeSec - st.lastServedSimSec;
+          const aiCloseAhead = engine.aheadTrams.some(
+            (a) => a.s < engine.routeLengthM - 100 && a.s >= st.s - 260 && a.s <= st.s + 110
+          );
+          const aiUpstreamPresent = engine.aheadTrams.some(
+            (a) => a.s < engine.routeLengthM - 100 && a.s >= st.s - 1600 && a.s < st.s
+          );
+          let aiFactor = 1.0;
+          if (aiCloseAhead || sinceServed < minRecentlyServedSec) {
+            aiFactor = 0.25;
+          } else if (!aiUpstreamPresent || sinceServed > headwaySec * 1.25) {
+            aiFactor = 1.45;
+          }
+
+          const arrivingNow = computeArrivingPassengersPerTick({
+            paxPer30Sec: st.paxPer30Sec,
+            hourDecimal: hour,
+            aiFactor,
+            disruptionFactor,
+            demandMultiplier: demandMult,
+            jitter: 0.85 + Math.random() * 0.3,
+          });
+          if (arrivingNow > 0) {
+            st.platformPassengers = Math.min(360, st.platformPassengers + arrivingNow);
+            metaDirty = true;
+          }
+        }
       }
 
-      st.paxAccumTimerSec += dt;
-      if (st.paxAccumTimerSec >= 30) {
-        st.paxAccumTimerSec -= 30;
-        const sinceServed = engine.telemetry.simTimeSec - st.lastServedSimSec;
-        const aiCloseAhead = engine.aheadTrams.some(
-          (a) => a.s < engine.routeLengthM - 100 && a.s >= st.s - 260 && a.s <= st.s + 110
-        );
-        const aiUpstreamPresent = engine.aheadTrams.some(
-          (a) => a.s < engine.routeLengthM - 100 && a.s >= st.s - 1600 && a.s < st.s
-        );
-        // Suivi rapproché derrière une rame IA -> très peu de monde ; absence de rame IA en amont -> forte affluence
-        let aiFactor = 1.0;
-        if (aiCloseAhead || sinceServed < minRecentlyServedSec) {
-          aiFactor = 0.25;
-        } else if (!aiUpstreamPresent || sinceServed > headwaySec * 1.25) {
-          aiFactor = 1.55;
-        }
+      // Direction 2 (Voie 2) : 0 sur le quai d'arrivée du terminus origine
+      if (i === 0) {
+        st.oppositePlatformPassengers = 0;
+      } else {
+        const oppTimer = (st.paxAccumOppTimerSec ?? 0) + dt;
+        if (oppTimer >= tickIntervalSec) {
+          st.paxAccumOppTimerSec = oppTimer - tickIntervalSec;
+          const oppStopS = st.s - 45;
+          const sinceServedOpp = engine.telemetry.simTimeSec - (st.lastServedOppSimSec ?? -headwaySec);
+          const oppCloseAhead = engine.oppositeTrams.some(
+            (o) => o.s > 100 && o.s <= oppStopS + 260 && o.s >= oppStopS - 110
+          );
+          const oppUpstreamPresent = engine.oppositeTrams.some(
+            (o) => o.s > 100 && o.s <= oppStopS + 1600 && o.s > oppStopS
+          );
+          let aiOppFactor = 1.0;
+          if (oppCloseAhead || sinceServedOpp < minRecentlyServedSec) {
+            aiOppFactor = 0.25;
+          } else if (!oppUpstreamPresent || sinceServedOpp > headwaySec * 1.25) {
+            aiOppFactor = 1.45;
+          }
 
-        const demandMult = Math.max(0.25, Math.min(3.0, engine.sandbox.passengerDemandMultiplier ?? 1));
-        const arrivingNow = Math.max(
-          0,
-          Math.round(
-            st.paxPer30Sec *
-              todFactor *
-              aiFactor *
-              disruptionFactor *
-              demandMult *
-              (0.85 + Math.random() * 0.3)
-          )
-        );
-        if (arrivingNow > 0) {
-          st.platformPassengers = Math.min(360, st.platformPassengers + arrivingNow);
-          engine.refreshStationDynamicMeta(st);
+          const arrivingOpp = computeArrivingPassengersPerTick({
+            paxPer30Sec: st.paxPer30Sec,
+            hourDecimal: hour,
+            aiFactor: aiOppFactor,
+            disruptionFactor,
+            demandMultiplier: demandMult,
+            jitter: 0.85 + Math.random() * 0.3,
+          });
+          if (arrivingOpp > 0) {
+            st.oppositePlatformPassengers = Math.min(
+              360,
+              (st.oppositePlatformPassengers ?? 0) + arrivingOpp
+            );
+          }
+        } else {
+          st.paxAccumOppTimerSec = oppTimer;
         }
+      }
+
+      if (metaDirty) {
+        engine.refreshStationDynamicMeta(st);
       }
     }
   }

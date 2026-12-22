@@ -490,6 +490,7 @@ export class TramSimulationEngine {
   public antiBugCheckAccumSec = 0;
   public signalCloseStopSec = new Map<string, number>();
   public signalCloseStopCooldownSec = new Map<string, number>();
+  public aiAutopilotSignalWaitSec = 0;
 
   constructor() {
     this.tram = this.createInitialTramState(0);
@@ -907,6 +908,7 @@ export class TramSimulationEngine {
     this.exitSigTimeoutS = 0;
     this.signalCloseStopSec.clear();
     this.signalCloseStopCooldownSec.clear();
+    this.aiAutopilotSignalWaitSec = 0;
     this.pccEvalAccum = 0;
     this.pccInterruptionRolled = false;
     this.pccProvisionalRolled = false;
@@ -4245,8 +4247,12 @@ export class TramSimulationEngine {
     return pccStationSignalControlImpl(this, stationId, mode);
   }
 
-  public pccStationCrowdAction(stationId: string, action: 'EVACUATE' | 'SURGE') {
-    return pccStationCrowdActionImpl(this, stationId, action);
+  public pccStationCrowdAction(
+    stationId: string,
+    action: 'EVACUATE' | 'SURGE',
+    direction: 'DIR1' | 'DIR2' | 'BOTH' = 'BOTH'
+  ) {
+    return pccStationCrowdActionImpl(this, stationId, action, direction);
   }
 
   public pccStationAnnouncement(

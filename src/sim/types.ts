@@ -170,8 +170,10 @@ export interface RouteStation {
   dwellSeconds: number;
   crowdLevel: CrowdLevel;
   platformPassengers: number;
+  oppositePlatformPassengers?: number;
   paxPer30Sec: number;
   paxAccumTimerSec: number;
+  paxAccumOppTimerSec?: number;
   lastServedSimSec: number;
   lastServedOppSimSec?: number;
 }

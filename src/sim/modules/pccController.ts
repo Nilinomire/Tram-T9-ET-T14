@@ -4209,25 +4209,53 @@ export function pccStationSignalControlImpl(engine: TramSimulationEngine, statio
     audioEngine.playRadioChirp(mode === 'HOLD_RED');
   }
 
-export function pccStationCrowdActionImpl(engine: TramSimulationEngine, stationId: string, action: 'EVACUATE' | 'SURGE') {
+export function pccStationCrowdActionImpl(
+  engine: TramSimulationEngine,
+  stationId: string,
+  action: 'EVACUATE' | 'SURGE',
+  direction: 'DIR1' | 'DIR2' | 'BOTH' = 'BOTH'
+) {
     const st = engine.stationById.get(stationId);
     if (!st) return;
+    const dir1Name = engine.getCanonicalForwardDest();
+    const dir2Name = engine.getCanonicalReverseDest();
+    const dirLabel =
+      direction === 'DIR1'
+        ? `dir. ${dir1Name}`
+        : direction === 'DIR2'
+          ? `dir. ${dir2Name}`
+          : 'les 2 directions';
+    const applyDir1 = direction === 'DIR1' || direction === 'BOTH';
+    const applyDir2 = direction === 'DIR2' || direction === 'BOTH';
+
     if (action === 'EVACUATE') {
-      st.platformPassengers = 0;
+      if (applyDir1) st.platformPassengers = 0;
+      if (applyDir2) st.oppositePlatformPassengers = 0;
+      engine.refreshStationDynamicMeta(st);
       engine.logPccDecision(
         'MANUAL',
         `Évacuation quai · ${st.name}`,
-        'Quai évacué par les équipes d’exploitation.'
+        `Quai évacué (${dirLabel}) par les équipes d’exploitation.`
       );
-      engine.pushToast(`Quais de ${st.name} évacués.`, 'INFO');
+      engine.pushToast(`Quai de ${st.name} évacué (${dirLabel}).`, 'INFO');
     } else {
-      st.platformPassengers = Math.min(260, (st.platformPassengers ?? 25) + 65);
+      if (applyDir1) {
+        st.platformPassengers = Math.min(360, (st.platformPassengers ?? 0) + 65);
+      }
+      if (applyDir2) {
+        st.oppositePlatformPassengers = Math.min(360, (st.oppositePlatformPassengers ?? 0) + 65);
+      }
+      engine.refreshStationDynamicMeta(st);
+      const countText = `${st.platformPassengers} / ${st.oppositePlatformPassengers ?? 0} voy.`;
       engine.logPccDecision(
         'MANUAL',
         `Affluence accrue · ${st.name}`,
-        `Flux voyageurs augmenté à ${st.platformPassengers} personnes en attente.`
+        `+65 voyageurs ajoutés (${dirLabel}) → ${countText}`
       );
-      engine.pushToast(`Forte affluence injectée à ${st.name} (${st.platformPassengers} voy.).`, 'WARNING');
+      engine.pushToast(
+        `Affluence injectée à ${st.name} (${dirLabel}) : ${countText}`,
+        'WARNING'
+      );
     }
     engine.sielCache.clear();
   }

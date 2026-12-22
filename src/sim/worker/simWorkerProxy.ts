@@ -1214,7 +1214,13 @@ export class SimWorkerProxy {
   public pccSetStationClosed(stationId: string, closed?: boolean) { this.callRemote('pccSetStationClosed', stationId, closed); }
   public pccStationHoldAction(stationId: string, action: 'HOLD_60' | 'RELEASE') { this.callRemote('pccStationHoldAction', stationId, action); }
   public pccStationSignalControl(stationId: string, mode: 'AUTO' | 'FORCE_OPEN' | 'HOLD_RED') { this.callRemote('pccStationSignalControl', stationId, mode); }
-  public pccStationCrowdAction(stationId: string, action: 'EVACUATE' | 'SURGE') { this.callRemote('pccStationCrowdAction', stationId, action); }
+  public pccStationCrowdAction(
+    stationId: string,
+    action: 'EVACUATE' | 'SURGE',
+    direction: 'DIR1' | 'DIR2' | 'BOTH' = 'BOTH'
+  ) {
+    this.callRemote('pccStationCrowdAction', stationId, action, direction);
+  }
   public pccStationAnnouncement(stationId: string, preset: 'DELAY' | 'EVAC' | 'PICKPOCKET' | 'DISRUPT') { this.callRemote('pccStationAnnouncement', stationId, preset); }
   public pccStationIncidentAction(stationId: string, kind: 'CLEAR' | 'BAG' | 'PAX' | 'SIGNAL') { this.callRemote('pccStationIncidentAction', stationId, kind); }
   public pccTramExtraAction(tramId: string, action: 'DOORS_OPEN' | 'DOORS_CLOSE' | 'EMERGENCY_BRAKE' | 'CLEAR_INCIDENT') { this.callRemote('pccTramExtraAction', tramId, action); }

@@ -355,15 +355,26 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
         } else if (
           !isArrivalTermStop &&
           !noPaxModeNow &&
-          atStation.platformPassengers > 0
+          (engine.tram.activeCab === 'B'
+            ? (atStation.oppositePlatformPassengers ?? 0) > 0
+            : atStation.platformPassengers > 0)
         ) {
           const freeCap = Math.max(0, engine.tram.maxPassengers - engine.tram.passengerCount);
-          if (freeCap > 0) {
-            const boardNow = Math.min(freeCap, atStation.platformPassengers, stepPax);
+          const isCabBPlat = engine.tram.activeCab === 'B';
+          const availPlatPax = isCabBPlat
+            ? (atStation.oppositePlatformPassengers ?? 0)
+            : atStation.platformPassengers;
+          if (freeCap > 0 && availPlatPax > 0) {
+            const boardNow = Math.min(freeCap, availPlatPax, stepPax);
             engine.tram.passengerCount += boardNow;
-            atStation.platformPassengers -= boardNow;
-            atStation.lastServedSimSec = engine.telemetry.simTimeSec;
-            engine.refreshStationDynamicMeta(atStation);
+            if (isCabBPlat) {
+              atStation.oppositePlatformPassengers = Math.max(0, availPlatPax - boardNow);
+              atStation.lastServedOppSimSec = engine.telemetry.simTimeSec;
+            } else {
+              atStation.platformPassengers -= boardNow;
+              atStation.lastServedSimSec = engine.telemetry.simTimeSec;
+              engine.refreshStationDynamicMeta(atStation);
+            }
             movedNow = boardNow;
             isBoarding = true;
           }
@@ -376,9 +387,13 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
             busyArr[d] = 0.75 + Math.random() * 0.55;
             idleArr[d] = 0;
           };
+          const paxOnActivePlat =
+            engine.tram.activeCab === 'B'
+              ? (atStation.oppositePlatformPassengers ?? 0)
+              : atStation.platformPassengers;
           const paxLeftAfter =
             engine.activeStopAlightLeft +
-            (!isArrivalTermStop && !noPaxModeNow ? atStation.platformPassengers : 0);
+            (!isArrivalTermStop && !noPaxModeNow ? paxOnActivePlat : 0);
           if (paxLeftAfter > 0 || movedNow > 1) {
             markDoorActivity(activeLeftDoors, engine.doorLeftBusyTimers, engine.doorLeftIdleTimers);
             markDoorActivity(activeRightDoors, engine.doorRightBusyTimers, engine.doorRightIdleTimers);
@@ -513,10 +528,14 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       if (engine.tram.doorState === 'OPEN' || engine.tram.doorState === 'OPENING') {
         engine.doorOpenDurationAtStopSec += dt;
         if (atStation) {
+          const activePlatPax =
+            engine.tram.activeCab === 'B'
+              ? (atStation.oppositePlatformPassengers ?? 0)
+              : atStation.platformPassengers;
           const boardingDone =
             isArrivalTermStop || noPaxModeNow
               ? engine.activeStopAlightLeft <= 0
-              : atStation.platformPassengers === 0 ||
+              : activePlatPax === 0 ||
                 engine.tram.passengerCount >= engine.tram.maxPassengers;
           const speedMult = boardingDone ? 0.95 : 0.56;
           engine.tram.stationDwellProgress = Math.min(
@@ -548,7 +567,12 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
           const closingWarnActive =
             engine.telemetry.simTimeSec - engine.doorClosingWarningSimSec <=
             CLOSING_WARNING_WINDOW_SEC;
-          const paxOnPlat = isArrivalTermStop || noPaxModeNow ? 0 : atStation.platformPassengers;
+          const paxOnPlat =
+            isArrivalTermStop || noPaxModeNow
+              ? 0
+              : engine.tram.activeCab === 'B'
+                ? (atStation.oppositePlatformPassengers ?? 0)
+                : atStation.platformPassengers;
           const blockProb = computeDoorBlockProbability({
             passengerCount: engine.tram.passengerCount,
             maxPassengers: engine.tram.maxPassengers,
@@ -2628,6 +2652,7 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
     let redStopS: number | null = null;
     let blockingFaultIx: IntersectionState | null = null;
     let blockingObstacleIxId: string | null = null;
+    let blockingUndetectedIx: IntersectionState | null = null;
     const playerDivertedToTermDep =
       isCabA && engine.tram.onDepartureTrack && engine.tram.s >= termS - 95;
     const playerDepartingTermB =
@@ -2678,6 +2703,15 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
             blockingFaultIx = (ix.faultTimer ?? 0) > 0 && !hasFaultOverride ? ix : null;
             blockingObstacleIxId =
               engine.openSignalStrandedIxId === ix.id || engine.blockingCarIxId === ix.id ? ix.id : null;
+            const notArmedExit =
+              ix.kind === 'STATION_EXIT' && engine.exitSigArmedId !== ix.id;
+            const undetectedHere =
+              ix.r17 === 'HORIZONTAL' &&
+              !hasFaultOverride &&
+              !engine.isTrafficInterruptedAt(ix.s) &&
+              (ix.faultTimer ?? 0) <= 0 &&
+              (!ix.sacDiamond || !ix.loopTriggered || notArmedExit || Boolean(ix.timedOutAwaitingRedetect));
+            blockingUndetectedIx = undetectedHere ? ix : null;
           }
         }
       } else {
@@ -2728,6 +2762,14 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
             blockingFaultIx = (ix.faultTimer ?? 0) > 0 && !hasFaultOverride ? ix : null;
             blockingObstacleIxId =
               engine.openSignalStrandedIxId === ix.id || engine.blockingCarIxId === ix.id ? ix.id : null;
+            const revDiamond = ix.sacDiamondRev ?? ix.sacDiamond;
+            const undetectedHere =
+              revAspect === 'HORIZONTAL' &&
+              !hasFaultOverride &&
+              !engine.isTrafficInterruptedAt(ix.s) &&
+              (ix.faultTimer ?? 0) <= 0 &&
+              (!revDiamond || Boolean(ix.timedOutAwaitingRedetectRev));
+            blockingUndetectedIx = undetectedHere ? ix : null;
           }
         }
       }
@@ -2839,6 +2881,30 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
       }
     } else {
       engine.aiAutopilotFaultWaitSec = 0;
+    }
+
+    // Détection automatique par l'IA joueur devant un signal fermé qui ne la détecte pas (perte boucle, timeout, sortie station non armée)
+    const doorsReadyForExit =
+      blockingUndetectedIx?.kind !== 'STATION_EXIT' ||
+      (engine.tram.doorState === 'CLOSED' && engine.tram.doorsLocked);
+    if (
+      blockingUndetectedIx &&
+      doorsReadyForExit &&
+      redStopS !== null &&
+      distToRed < 16 &&
+      Math.abs(engine.tram.speedKmh) < 1.0
+    ) {
+      engine.aiAutopilotSignalWaitSec += dt;
+      if (engine.aiAutopilotSignalWaitSec >= 2.2) {
+        engine.aiAutopilotSignalWaitSec = 0;
+        if (engine.aiAutopilotHornCooldownSec <= 0) {
+          engine.aiAutopilotHornCooldownSec = 2.0;
+          engine.ringGong(true);
+        }
+        engine.forceSignalDetectionAtCab(blockingUndetectedIx, isCabA, false);
+      }
+    } else {
+      engine.aiAutopilotSignalWaitSec = 0;
     }
 
     let targetStopS = nextStopS;

@@ -938,12 +938,12 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           engine.tram.blockedDoorIndex === null);
 
       const nearMainMast =
-        closeDirDist >= signalDist - 2.5 && closeDirDist <= signalDist + 9.5;
+        closeDirDist >= signalDist - 3.5 && closeDirDist <= signalDist + 11.5;
       const rbEntranceDist = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 38) + 3.5 : 0;
       const nearRoundaboutEntrance =
         Boolean(ix.isRoundabout) &&
-        closeDirDist >= rbEntranceDist - 2.5 &&
-        closeDirDist <= rbEntranceDist + 9.5;
+        closeDirDist >= rbEntranceDist - 3.5 &&
+        closeDirDist <= rbEntranceDist + 11.5;
 
       const eligibleForAutoCloseDetect =
         (isPlayerCabAActiveOnIx || isPlayerCabBActiveOnIx) &&

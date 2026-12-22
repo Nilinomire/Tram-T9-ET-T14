@@ -2465,8 +2465,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.pccStationSignalControl(stationId, mode);
             requestUiSync();
           }}
-          onStationCrowdAction={(stationId, action) => {
-            engine.pccStationCrowdAction(stationId, action);
+          onStationCrowdAction={(stationId, action, direction) => {
+            engine.pccStationCrowdAction(stationId, action, direction);
             requestUiSync();
           }}
           onStationAnnouncement={(stationId, preset) => {
