@@ -12,6 +12,7 @@ export class TrafficManager {
     hasCollisionOrDerail: boolean
   ): { level: DisruptionLevel; label: string; severity: 'WARNING' | 'CRITICAL' } {
     let maxTramDelaySec = 0;
+    let totalTramDelaySec = 0;
     let delayedCount = 0;
     let maxGapSec = 0;
 
@@ -19,6 +20,7 @@ export class TrafficManager {
       const a = aheadTrams[i];
       if (a.delayTimer > 0) {
         delayedCount++;
+        totalTramDelaySec += a.delayTimer;
         if (a.delayTimer > maxTramDelaySec) {
           maxTramDelaySec = a.delayTimer;
         }
@@ -35,6 +37,7 @@ export class TrafficManager {
       maxGapSec,
       delayedCount,
       maxTramDelaySec,
+      totalTramDelaySec,
       pccMode: pccRegulation.mode,
       hasHoldIncident: pccRegulation.mode === 'TRAFFIC_INTERRUPTED' || pccRegulation.mode === 'PROVISIONAL_TERMINUS',
       hasAccidentOrCollision: hasCollisionOrDerail,

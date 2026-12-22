@@ -110,28 +110,38 @@ test('temporisation dédiée signal de sortie de station (8 s dont 3 s avec !)',
   assert.equal(isPreOpenExclamationActive(3), true);
 });
 
-test('échelons de perturbation : nominal, Trafic perturbé (> 5 min), Trafic très perturbé (> 10 min)', () => {
+test('échelons de perturbation : écart +4/+5 min et retard cumulé >10/>20 min', () => {
   const base = {
-    hwSec: 240,
+    hwSec: 240, // 4 min
     maxGapSec: 250,
     delayedCount: 0,
     maxTramDelaySec: 30,
+    totalTramDelaySec: 120,
     pccMode: 'NORMAL',
     hasHoldIncident: false,
     hasAccidentOrCollision: false,
   };
   assert.equal(evaluateDisruptionLevel(base).level, 'NONE');
-  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 300 }).level, 'NONE');
-  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 301 }).level, 'DISRUPTED');
-  assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 1 }).level, 'DISRUPTED');
-  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 390 }).level, 'DISRUPTED');
+  // Un seul tram en retard de 6 min ne suffit plus si le cumul total <= 10 min
+  assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 2, maxTramDelaySec: 360, totalTramDelaySec: 600 }).level, 'NONE');
+  assert.equal(evaluateDisruptionLevel({ ...base, totalTramDelaySec: 601 }).level, 'DISRUPTED');
+  // Trou de 8 min pour fréquence 4 min (diff = 240 s -> exact, > 240 s -> perturbé)
+  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 480 }).level, 'NONE');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 481 }).level, 'DISRUPTED');
+  // Fréquence 8 min (480 s) : > 12 min (720 s) perturbé, > 13 min (780 s) très perturbé
+  assert.equal(evaluateDisruptionLevel({ ...base, hwSec: 480, maxGapSec: 720 }).level, 'NONE');
+  assert.equal(evaluateDisruptionLevel({ ...base, hwSec: 480, maxGapSec: 721 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, hwSec: 480, maxGapSec: 780 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, hwSec: 480, maxGapSec: 781 }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, pccMode: 'PROVISIONAL_TERMINUS' }).level, 'DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, hasHoldIncident: true }).level, 'DISRUPTED');
 
-  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 600 }).level, 'DISRUPTED');
-  assert.equal(evaluateDisruptionLevel({ ...base, maxTramDelaySec: 601 }).level, 'VERY_DISRUPTED');
-  assert.equal(evaluateDisruptionLevel({ ...base, delayedCount: 3 }).level, 'VERY_DISRUPTED');
-  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 540 }).level, 'VERY_DISRUPTED');
+  // Retard cumulé > 20 min (1200 s) -> Trafic très perturbé
+  assert.equal(evaluateDisruptionLevel({ ...base, totalTramDelaySec: 1200 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, totalTramDelaySec: 1201 }).level, 'VERY_DISRUPTED');
+  // Trou > +5 min (hw=240, > 540 s) -> Trafic très perturbé
+  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 540 }).level, 'DISRUPTED');
+  assert.equal(evaluateDisruptionLevel({ ...base, maxGapSec: 541 }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, pccMode: 'TRAFFIC_INTERRUPTED' }).level, 'VERY_DISRUPTED');
   assert.equal(evaluateDisruptionLevel({ ...base, hasAccidentOrCollision: true }).level, 'VERY_DISRUPTED');
 });

@@ -247,11 +247,17 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         cache.ctx = null;
         return null;
       }
-      if (cache.el !== canvas || !cache.ctx) {
+      const ctxLost =
+        cache.ctx && typeof (cache.ctx as { isContextLost?: () => boolean }).isContextLost === 'function'
+          ? (cache.ctx as { isContextLost: () => boolean }).isContextLost()
+          : false;
+      if (cache.el !== canvas || !cache.ctx || ctxLost) {
         cache.el = canvas;
         cache.ctx = canvas.getContext('2d', opaque ? { alpha: false } : undefined);
         cache.measuredW = canvas.clientWidth;
         cache.measuredH = canvas.clientHeight;
+        cache.cssW = -1;
+        cache.cssH = -1;
         if (resizeObs) resizeObs.observe(canvas);
       }
       const cssW = cache.measuredW > 0 ? cache.measuredW : canvas.clientWidth;
@@ -277,6 +283,51 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       }
       return { ctx: cache.ctx, width: cssW, height: cssH };
     };
+
+    const resetCanvasCache = (cache: typeof cabCache) => {
+      cache.ctx = null;
+      cache.cssW = -1;
+      cache.cssH = -1;
+      cache.dpr = 0;
+      cache.measuredW = 0;
+      cache.measuredH = 0;
+    };
+
+    const handleResumeGraphics = () => {
+      cabRendererRef.current.resetGraphicsCaches();
+      resetCanvasCache(cabCache);
+      resetCanvasCache(sideCache);
+      lastMirrorRenderMs = 0;
+      needsStaticRedraw = true;
+      uiSyncRequestedRef.current = true;
+      lastTime = performance.now();
+      workerProxyRef.current?.notifyAppResumed();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        handleResumeGraphics();
+      }
+    };
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      cabRendererRef.current.resetGraphicsCaches();
+      resetCanvasCache(cabCache);
+      resetCanvasCache(sideCache);
+    };
+    const handleContextRestored = () => {
+      handleResumeGraphics();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handleResumeGraphics);
+    window.addEventListener('focus', handleResumeGraphics);
+    const cabElForCtx = cabCanvasRef.current;
+    const sideElForCtx = sideCamCanvasRef.current;
+    cabElForCtx?.addEventListener('contextlost', handleContextLost);
+    cabElForCtx?.addEventListener('contextrestored', handleContextRestored);
+    sideElForCtx?.addEventListener('contextlost', handleContextLost);
+    sideElForCtx?.addEventListener('contextrestored', handleContextRestored);
 
     const tick = (now: number) => {
       if (document.hidden) {
@@ -327,7 +378,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               now
             );
           } catch {
-            // Évite le gel / écran noir si un rendu rencontre un cas limite
+            // Purge les caches graphiques pour repartir proprement à la frame suivante
+            cabRendererRef.current.resetGraphicsCaches();
+            resetCanvasCache(cabCache);
+            needsStaticRedraw = true;
           }
         }
 
@@ -382,7 +436,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 side
               );
             } catch {
-              // Garde la boucle active
+              cabRendererRef.current.resetGraphicsCaches();
+              resetCanvasCache(sideCache);
+              needsStaticRedraw = true;
             }
           }
         }
@@ -403,6 +459,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     rafId = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handleResumeGraphics);
+      window.removeEventListener('focus', handleResumeGraphics);
+      cabElForCtx?.removeEventListener('contextlost', handleContextLost);
+      cabElForCtx?.removeEventListener('contextrestored', handleContextRestored);
+      sideElForCtx?.removeEventListener('contextlost', handleContextLost);
+      sideElForCtx?.removeEventListener('contextrestored', handleContextRestored);
       window.removeEventListener(FPS_EVENT_NAME, handleFpsChanged);
       window.removeEventListener('resize', updateViewportMetrics);
       resizeObs?.disconnect();

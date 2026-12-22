@@ -83,7 +83,7 @@ test('PassengerManager calcule descentes, montées et échanges réalistes selon
   assert.ok(boardEx.boarded > 0 && boardEx.boarded <= 15);
 });
 
-test('TrafficManager évalue trafic nominal, perturbé (> 5 min) et très perturbé (> 10 min)', () => {
+test('TrafficManager évalue trafic nominal, perturbé (> 10 min cumulées) et très perturbé (> 20 min cumulées)', () => {
   const tm = new TrafficManager();
   const basePcc: PccRegulationState = {
     mode: 'NORMAL',
@@ -103,18 +103,31 @@ test('TrafficManager évalue trafic nominal, perturbé (> 5 min) et très pertur
   const nominal = tm.evaluateLineDisruption(360, [], basePcc, false);
   assert.equal(nominal.level, 'NONE');
 
-  const delayedTram = (delaySec: number): AheadTram =>
+  const delayedTram = (id: string, s: number, delaySec: number): AheadTram =>
     ({
-      id: 'ahead-1',
-      s: 1200,
+      id,
+      s,
       speedMs: 0,
       delayTimer: delaySec,
     }) as unknown as AheadTram;
 
-  const perturbed = tm.evaluateLineDisruption(360, [delayedTram(320)], basePcc, false);
+  const stillNominal = tm.evaluateLineDisruption(360, [delayedTram('a1', 1200, 320)], basePcc, false);
+  assert.equal(stillNominal.level, 'NONE');
+
+  const perturbed = tm.evaluateLineDisruption(
+    360,
+    [delayedTram('a1', 1200, 320), delayedTram('a2', 2400, 320)],
+    basePcc,
+    false
+  );
   assert.equal(perturbed.level, 'DISRUPTED');
 
-  const severe = tm.evaluateLineDisruption(360, [delayedTram(660)], basePcc, false);
+  const severe = tm.evaluateLineDisruption(
+    360,
+    [delayedTram('a1', 1200, 620), delayedTram('a2', 2400, 620)],
+    basePcc,
+    false
+  );
   assert.equal(severe.level, 'VERY_DISRUPTED');
 
   const incident = tm.evaluateLineDisruption(360, [], basePcc, true);

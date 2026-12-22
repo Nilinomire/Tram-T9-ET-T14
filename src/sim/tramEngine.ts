@@ -481,6 +481,8 @@ export class TramSimulationEngine {
   public warnedStationPassIds = new Set<string>();
   public accidentRecovery: AccidentRecoveryState | null = null;
   public antiBugCheckAccumSec = 0;
+  public signalCloseStopSec = new Map<string, number>();
+  public signalCloseStopCooldownSec = new Map<string, number>();
 
   constructor() {
     this.tram = this.createInitialTramState(0);
@@ -888,6 +890,8 @@ export class TramSimulationEngine {
     this.exitSigElapsedSec = 0;
     this.exitSigTimedOutId = null;
     this.exitSigTimeoutS = 0;
+    this.signalCloseStopSec.clear();
+    this.signalCloseStopCooldownSec.clear();
     this.pccEvalAccum = 0;
     this.pccInterruptionRolled = false;
     this.pccProvisionalRolled = false;

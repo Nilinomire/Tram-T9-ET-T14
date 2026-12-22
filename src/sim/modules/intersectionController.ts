@@ -238,7 +238,14 @@ export function hasTramRearClearedCrossingImpl(engine: TramSimulationEngine, ix:
     return false;
   }
 
-export function forceSignalDetectionAtCabImpl(engine: TramSimulationEngine, ix: IntersectionState, isCabA: boolean, fromBot: boolean, sourceLabel?: string) {
+export function forceSignalDetectionAtCabImpl(
+  engine: TramSimulationEngine,
+  ix: IntersectionState,
+  isCabA: boolean,
+  fromBot: boolean,
+  sourceLabel?: string,
+  triggerReason: 'GONG' | 'AUTO_CLOSE_STOP' = 'GONG'
+) {
     ix.minRoadGreenLeft = Math.min(ix.minRoadGreenLeft, 0.8);
     if (isCabA) {
       ix.timedOutAwaitingRedetect = false;
@@ -333,13 +340,19 @@ export function forceSignalDetectionAtCabImpl(engine: TramSimulationEngine, ix: 
           `Signal ${ix.name} : canton aval occupé — ouverture différée jusqu’au dégagement.`,
           'WARNING'
         );
+      } else if (triggerReason === 'AUTO_CLOSE_STOP') {
+        engine.pushToast(`Arrêt proche du signal ${ix.name} : détection forcée automatiquement.`, 'INFO');
       } else {
         engine.pushToast(`Détection forcée par gong au signal ${ix.name} — ouverture demandée !`, 'INFO');
       }
       engine.logPccDecision(
-        'MANUAL',
-        `Détection forcée au gong (${ix.name})`,
-        'Le conducteur a sonné le gong pour réactiver la boucle SAC / losange.'
+        triggerReason === 'AUTO_CLOSE_STOP' ? 'RECOVERY' : 'MANUAL',
+        triggerReason === 'AUTO_CLOSE_STOP'
+          ? `Détection auto à l’arrêt (${ix.name})`
+          : `Détection forcée au gong (${ix.name})`,
+        triggerReason === 'AUTO_CLOSE_STOP'
+          ? 'Le tramway est resté immobilisé très proche du signal fermé ; la boucle SAC a été réactivée.'
+          : 'Le conducteur a sonné le gong pour réactiver la boucle SAC / losange.'
       );
     }
   }
@@ -891,6 +904,78 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           engine.updateIntersectionVehicles(ix, dt);
         }
         continue;
+      }
+
+      // Présence prolongée à l'arrêt très proche d'un signal fermé : détection automatique forcée (en complément du gong)
+      const prevCloseCd = engine.signalCloseStopCooldownSec.get(ix.id) ?? 0;
+      if (prevCloseCd > 0) {
+        const nextCd = prevCloseCd - dt;
+        if (nextCd <= 0) engine.signalCloseStopCooldownSec.delete(ix.id);
+        else engine.signalCloseStopCooldownSec.set(ix.id, nextCd);
+      }
+      const isPlayerCabAActiveOnIx =
+        isCabA &&
+        !bypassTrack1ForDivertedPlayer &&
+        (isRoadOrPed || (!engine.tram.onDepartureTrack && Math.abs(cabPos.cabAX) < 1.8));
+      const isPlayerCabBActiveOnIx =
+        cabBOnTrack2 && !bypassTrack2TermExitForShunt && !bypassTrack2OrigExitForDiag;
+      const closeDirDist = isPlayerCabAActiveOnIx
+        ? dist
+        : isPlayerCabBActiveOnIx
+          ? engine.tram.s - ix.s
+          : Infinity;
+      const closeActiveR17 = isPlayerCabAActiveOnIx ? ix.r17 : ix.r17Rev ?? ix.r17;
+      const closeDownstreamBlocked = isPlayerCabAActiveOnIx
+        ? blockOccupiedByAhead
+        : track2BlockOccupied;
+      const closeAlreadyCounting = isPlayerCabAActiveOnIx
+        ? !ix.timedOutAwaitingRedetect && Boolean(ix.loopTriggered) && (ix.diamondDuration ?? 0) > 0
+        : !ix.timedOutAwaitingRedetectRev && Boolean(ix.sacDiamondRev) && (ix.diamondDurationRev ?? 0) > 0;
+      const closeDoorsReady =
+        ix.kind !== 'STATION_EXIT' ||
+        (engine.tram.doorState === 'CLOSED' &&
+          engine.tram.doorsLocked &&
+          engine.tram.blockedDoorIndex === null);
+
+      const nearMainMast =
+        closeDirDist >= signalDist - 2.5 && closeDirDist <= signalDist + 9.5;
+      const rbEntranceDist = ix.isRoundabout ? (ix.roundaboutRadiusM ?? 38) + 3.5 : 0;
+      const nearRoundaboutEntrance =
+        Boolean(ix.isRoundabout) &&
+        closeDirDist >= rbEntranceDist - 2.5 &&
+        closeDirDist <= rbEntranceDist + 9.5;
+
+      const eligibleForAutoCloseDetect =
+        (isPlayerCabAActiveOnIx || isPlayerCabBActiveOnIx) &&
+        engine.tram.controlMode === 'DRIVING' &&
+        engine.tram.powered &&
+        Math.abs(engine.tram.speedKmh) < 0.6 &&
+        (nearMainMast || nearRoundaboutEntrance) &&
+        closeActiveR17 === 'HORIZONTAL' &&
+        closeDoorsReady &&
+        !closeDownstreamBlocked &&
+        !closeAlreadyCounting;
+
+      if (eligibleForAutoCloseDetect) {
+        if ((engine.signalCloseStopCooldownSec.get(ix.id) ?? 0) <= 0) {
+          const stopElapsed = (engine.signalCloseStopSec.get(ix.id) ?? 0) + dt;
+          if (stopElapsed >= 3.0) {
+            engine.signalCloseStopSec.delete(ix.id);
+            engine.signalCloseStopCooldownSec.set(ix.id, 10.0);
+            forceSignalDetectionAtCabImpl(
+              engine,
+              ix,
+              isPlayerCabAActiveOnIx,
+              false,
+              undefined,
+              'AUTO_CLOSE_STOP'
+            );
+          } else {
+            engine.signalCloseStopSec.set(ix.id, stopElapsed);
+          }
+        }
+      } else if (engine.signalCloseStopSec.has(ix.id)) {
+        engine.signalCloseStopSec.delete(ix.id);
       }
 
       // Présence effective dans le gabarit de franchissement (après la ligne de signal)

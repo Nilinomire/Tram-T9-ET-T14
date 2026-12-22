@@ -748,19 +748,25 @@ export function updatePccRegulationImpl(engine: TramSimulationEngine, dt: number
       }
 
       let delayedCount = 0;
-      let maxTramDelaySec = Math.max(0, engine.computeCurrentDelaySeconds());
-      if (maxTramDelaySec > DISRUPTION_DELAY_THRESHOLD_SEC) delayedCount += 1;
+      const playerDelaySec = Math.max(0, engine.computeCurrentDelaySeconds());
+      let maxTramDelaySec = playerDelaySec;
+      let totalTramDelaySec = playerDelaySec;
+      if (playerDelaySec > DISRUPTION_DELAY_THRESHOLD_SEC) delayedCount += 1;
       for (const a of engine.aheadTrams) {
         if (a.inInterruptedZone || (a.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
         const d = now + a.scheduleLeadSec - getScheduledTimeAtPosition(engine.stations, a.s) + a.delayTimer;
+        const posD = Math.max(0, d);
         if (d > DISRUPTION_DELAY_THRESHOLD_SEC || a.delayTimer > 30 || (a.closedStallSec ?? 0) >= 35) delayedCount += 1;
-        maxTramDelaySec = Math.max(maxTramDelaySec, d);
+        maxTramDelaySec = Math.max(maxTramDelaySec, posD);
+        totalTramDelaySec += posD;
       }
       for (const o of engine.oppositeTrams) {
         if (o.inInterruptedZone || (o.turnaroundPhase ?? 'NONE') !== 'NONE') continue;
         const d = now + (o.scheduleLeadSec ?? 0) - engine.getOppScheduleElapsedAt(o.s) + (o.delayTimer ?? 0);
+        const posD = Math.max(0, d);
         if (d > DISRUPTION_DELAY_THRESHOLD_SEC || (o.delayTimer ?? 0) > 30 || (o.closedStallSec ?? 0) >= 35) delayedCount += 1;
-        maxTramDelaySec = Math.max(maxTramDelaySec, d);
+        maxTramDelaySec = Math.max(maxTramDelaySec, posD);
+        totalTramDelaySec += posD;
       }
 
       const hasAccidentOrCollision =
@@ -776,6 +782,7 @@ export function updatePccRegulationImpl(engine: TramSimulationEngine, dt: number
         maxGapSec,
         delayedCount,
         maxTramDelaySec,
+        totalTramDelaySec,
         pccMode: engine.pccRegulation.mode,
         hasHoldIncident,
         hasAccidentOrCollision,
@@ -783,9 +790,8 @@ export function updatePccRegulationImpl(engine: TramSimulationEngine, dt: number
 
       const trafficHealthy =
         evalRes.level === 'NONE' &&
-        maxGapSec < hwSec * 1.35 &&
-        delayedCount === 0 &&
-        maxTramDelaySec < 240 &&
+        maxGapSec <= hwSec + 180 &&
+        totalTramDelaySec <= 480 &&
         !engine.activeRadioIncident;
 
       if (

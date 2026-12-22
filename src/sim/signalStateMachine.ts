@@ -205,13 +205,18 @@ export interface DisruptionEvaluationInput {
   maxGapSec: number;
   delayedCount: number;
   maxTramDelaySec: number;
+  totalTramDelaySec: number;
   pccMode: string;
   hasHoldIncident: boolean;
   hasAccidentOrCollision: boolean;
 }
 
-export const DISRUPTION_DELAY_THRESHOLD_SEC = 300; // 5 min
-export const VERY_DISRUPTED_DELAY_THRESHOLD_SEC = 600; // 10 min
+export const DISRUPTION_DELAY_THRESHOLD_SEC = 300; // 5 min (conservation compatibilité)
+export const VERY_DISRUPTED_DELAY_THRESHOLD_SEC = 600; // 10 min (conservation compatibilité)
+export const DISRUPTED_GAP_DIFF_SEC = 240; // +4 min au-dessus de la fréquence théorique (ex. 4 -> 8 min, 8 -> 12 min)
+export const VERY_DISRUPTED_GAP_DIFF_SEC = 300; // +5 min au-dessus de la fréquence théorique
+export const DISRUPTED_TOTAL_DELAY_THRESHOLD_SEC = 600; // > 10 min cumulées sur l'ensemble des rames
+export const VERY_DISRUPTED_TOTAL_DELAY_THRESHOLD_SEC = 1200; // > 20 min cumulées sur l'ensemble des rames
 
 export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
   level: DisruptionLevel;
@@ -219,12 +224,14 @@ export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
   severity: 'WARNING' | 'CRITICAL';
 } {
   const hw = Math.max(60, input.hwSec);
+  const gapDiffSec = input.maxGapSec - hw;
+  const totalDelaySec = Math.max(0, input.totalTramDelaySec);
+
   const isVeryDisrupted =
     input.pccMode === 'TRAFFIC_INTERRUPTED' ||
     input.hasAccidentOrCollision ||
-    input.delayedCount >= 3 ||
-    input.maxTramDelaySec > VERY_DISRUPTED_DELAY_THRESHOLD_SEC ||
-    input.maxGapSec >= Math.max(hw * 2.2, hw + 240);
+    totalDelaySec > VERY_DISRUPTED_TOTAL_DELAY_THRESHOLD_SEC ||
+    gapDiffSec > VERY_DISRUPTED_GAP_DIFF_SEC;
 
   if (isVeryDisrupted) {
     return {
@@ -237,9 +244,8 @@ export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
   const isDisrupted =
     input.pccMode === 'PROVISIONAL_TERMINUS' ||
     input.hasHoldIncident ||
-    input.delayedCount >= 1 ||
-    input.maxTramDelaySec > DISRUPTION_DELAY_THRESHOLD_SEC ||
-    input.maxGapSec >= Math.max(hw * 1.6, hw + 120);
+    totalDelaySec > DISRUPTED_TOTAL_DELAY_THRESHOLD_SEC ||
+    gapDiffSec > DISRUPTED_GAP_DIFF_SEC;
 
   if (isDisrupted) {
     return {

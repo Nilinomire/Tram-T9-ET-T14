@@ -1986,4 +1986,22 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
     pushIxItem(sSignal, fwdMastX, 2.5, () =>
       drawR17SacMast(fwdMastX, sSignal, -1, ix.r17, ix.sacDiamond, ix.sacExclamation, '↑')
     );
+
+    if (ix.isRoundabout) {
+      const sMid = ix.s;
+      pushIxItem(sMid, revMastX, 2.5, () =>
+        drawR17SacMast(
+          revMastX,
+          sMid,
+          1,
+          ix.r17Rev ?? ix.r17,
+          ix.sacDiamondRev ?? ix.sacDiamond,
+          ix.sacExclamationRev ?? ix.sacExclamation,
+          '↓'
+        )
+      );
+      pushIxItem(sMid, fwdMastX, 2.5, () =>
+        drawR17SacMast(fwdMastX, sMid, -1, ix.r17, ix.sacDiamond, ix.sacExclamation, '↑')
+      );
+    }
   }

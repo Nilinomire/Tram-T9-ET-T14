@@ -166,6 +166,41 @@ export class CabViewRenderer {
     }
   }
 
+  /**
+   * Purge les caches graphiques (gradients, textures offscreen, patterns)
+   * afin de reconstruire proprement le rendu après une mise en arrière-plan
+   * ou une perte/restauration de contexte canvas sur mobile/desktop.
+   */
+  public resetGraphicsCaches() {
+    this.stationBannerCache.clear();
+    this.sielTexCache.clear();
+    this.saloonPisTexCanvas = null;
+    this.skyGradCacheKey = '';
+    this.skyGradCache = null;
+    this.fogGradCacheKey = '';
+    this.fogGradCache = null;
+    this.visorGradCacheH = -1;
+    this.visorGradCache = null;
+    this.cowlGradCacheH = -1;
+    this.cowlGradCache = null;
+    this.moonHaloCacheKey = '';
+    this.moonHaloCache = null;
+    this.moonShadowCacheKey = '';
+    this.moonShadowCache = null;
+    this.sunGradCacheKey = '';
+    this.sunGradCache = null;
+    this.asphaltTile = null;
+    this.turfTile = null;
+    this.stoneTile = null;
+    this.patternCache = new WeakMap();
+    this.roadBodyGradCache = new WeakMap();
+    this.lastDropUpdateMs = 0;
+    this.saloonPisLastFrameMs = 0;
+    this.projRingIdx = 0;
+    this.cachedStationsRef = null;
+    this.cachedPorteChoisy = undefined;
+  }
+
   public isSignalFrontFacing(cam: Camera3D, sPos: number, faceDir: 1 | -1): boolean {
     return isSignalFrontFacingImpl(this, cam, sPos, faceDir);
   }
@@ -461,6 +496,14 @@ export class CabViewRenderer {
     const activeRollRad = Number.isFinite(activeRollRadRaw) ? activeRollRadRaw : 0;
     ctx.save();
     try {
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.setLineDash([]);
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'transparent';
+    if ('filter' in ctx && ctx.filter !== 'none') {
+      ctx.filter = 'none';
+    }
     if (Math.abs(activeRollRad) > 0.0001) {
       ctx.translate(cam.centerX, cam.centerY);
       ctx.rotate(activeRollRad);
@@ -2695,7 +2738,15 @@ export class CabViewRenderer {
 
     items.sort((a, b) => b.dist - a.dist);
     for (const item of items) {
-      item.draw();
+      ctx.save();
+      try {
+        item.draw();
+      } catch {
+        // Isole une éventuelle erreur de rendu (texture évincée au retour d'arrière-plan)
+        // afin de ne jamais bloquer le dessin du reste de la scène.
+      } finally {
+        ctx.restore();
+      }
     }
 
     // 7. Brouillard atmosphérique (gradient mis en cache)
@@ -2745,18 +2796,23 @@ export class CabViewRenderer {
       const lookParallaxY = engine.cabLookPitch * height * 0.34;
       const swayX = engine.cabMotion.cabSwayX + lookParallaxX;
       const swayY = engine.cabMotion.cabSwayY + lookParallaxY;
-      this.drawWindshieldAndWipers(
-        ctx,
-        width,
-        height,
-        weather.rainIntensity,
-        tram.powered ? tram.wiperLevel : 0,
-        tram.wiperAngle,
-        swayX,
-        swayY,
-        timeMs,
-        tram.speedKmh
-      );
+      ctx.save();
+      try {
+        this.drawWindshieldAndWipers(
+          ctx,
+          width,
+          height,
+          weather.rainIntensity,
+          tram.powered ? tram.wiperLevel : 0,
+          tram.wiperAngle,
+          swayX,
+          swayY,
+          timeMs,
+          tram.speedKmh
+        );
+      } finally {
+        ctx.restore();
+      }
       const playerActiveCabDamaged =
         (tram.damageDetails ? tram.damageDetails.windshieldCracked : Boolean(tram.damaged)) &&
         (tram.damagedWorldEnd === 'BOTH' ||
@@ -2764,18 +2820,23 @@ export class CabViewRenderer {
           (tram.activeCab === 'A'
             ? tram.damagedWorldEnd === 'POS_S'
             : tram.damagedWorldEnd === 'NEG_S'));
-      this.drawCabFrame(
-        ctx,
-        width,
-        height,
-        tram.powered,
-        tram.activeCab,
-        swayX,
-        swayY,
-        tod.daylight,
-        playerActiveCabDamaged,
-        engine.cabMotion.rollRad
-      );
+      ctx.save();
+      try {
+        this.drawCabFrame(
+          ctx,
+          width,
+          height,
+          tram.powered,
+          tram.activeCab,
+          swayX,
+          swayY,
+          tod.daylight,
+          playerActiveCabDamaged,
+          engine.cabMotion.rollRad
+        );
+      } finally {
+        ctx.restore();
+      }
     } else if (!isMirrorView && !tram.powered && engine.walk.insideTram) {
       // Légère ambiance sombre à bord si rame hors tension
       ctx.fillStyle = 'rgba(4, 9, 16, 0.22)';

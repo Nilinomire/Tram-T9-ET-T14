@@ -110,6 +110,7 @@ export class SimWorkerProxy {
 
   private stepSeq = 0;
   private inFlightSteps = 0;
+  private lastStepSentAtMs = 0;
   private pendingDt = 0;
   private lastLookInputAtMs = 0;
   private lastAudioTimeScale = 1;
@@ -457,14 +458,25 @@ export class SimWorkerProxy {
     }
 
     this.pendingDt = Math.min(0.06, this.pendingDt + dtRaw);
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.inFlightSteps >= 1 && this.lastStepSentAtMs > 0 && nowMs - this.lastStepSentAtMs > 1500) {
+      this.inFlightSteps = 0;
+    }
     if (this.inFlightSteps < 1 && this.pendingDt > 0) {
       const stepDt = this.pendingDt;
       this.pendingDt = 0;
       this.inFlightSteps += 1;
       this.stepSeq += 1;
+      this.lastStepSentAtMs = nowMs;
       this.postToWorker({ type: 'STEP', dt: stepDt, seq: this.stepSeq });
     }
     this.syncContinuousAudioNow(false);
+  }
+
+  public notifyAppResumed(): void {
+    this.inFlightSteps = 0;
+    this.pendingDt = 0;
+    this.lastStepSentAtMs = 0;
   }
 
   public getSnapshot(): SimulationSnapshot {
