@@ -70,6 +70,14 @@ function reconcileTram(
   const isoRight = shallowEqualPrimitiveArray(prev.isolatedRightDoors, next.isolatedRightDoors)
     ? prev.isolatedRightDoors
     : next.isolatedRightDoors;
+  const blockedIndices =
+    prev.blockedDoorIndices === next.blockedDoorIndices
+      ? prev.blockedDoorIndices
+      : prev.blockedDoorIndices &&
+          next.blockedDoorIndices &&
+          shallowEqualPrimitiveArray(prev.blockedDoorIndices, next.blockedDoorIndices)
+        ? prev.blockedDoorIndices
+        : next.blockedDoorIndices;
 
   const candidate: SimulationSnapshot['tram'] = {
     ...next,
@@ -81,6 +89,7 @@ function reconcileTram(
     doorRightRequests: rightReq,
     isolatedLeftDoors: isoLeft,
     isolatedRightDoors: isoRight,
+    blockedDoorIndices: blockedIndices,
   };
   return shallowEqualObject(prev, candidate) ? prev : candidate;
 }

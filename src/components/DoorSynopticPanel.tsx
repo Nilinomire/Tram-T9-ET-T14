@@ -1,5 +1,5 @@
 import React from 'react';
-import { DoorOpenMode, DoorSide, DoorState } from '../sim/types';
+import { DoorOpenMode, DoorSide, DoorState, TramState } from '../sim/types';
 
 interface DoorSynopticPanelProps {
   doorState: DoorState;
@@ -18,7 +18,9 @@ interface DoorSynopticPanelProps {
   isolatedRightDoors?: boolean[];
   platformSideHint?: DoorSide | null;
   blockedDoorIndex?: number | null;
+  blockedDoorIndices?: number[];
   blockedDoorSide?: DoorSide | null;
+  doorBlockMode?: TramState['doorBlockMode'];
   isDualis?: boolean;
   onToggleCabDoor?: (side: DoorSide) => void;
 }
@@ -50,7 +52,9 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   isolatedRightDoors,
   platformSideHint,
   blockedDoorIndex = null,
+  blockedDoorIndices,
   blockedDoorSide = null,
+  doorBlockMode = 'NONE',
   isDualis,
   onToggleCabDoor,
 }) => {
@@ -59,10 +63,21 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   const useDualisStyle = isDualis ?? is4Doors;
   const doorXs = is4Doors ? [52, 98, 144, 190] : [48, 74, 102, 130, 158, 184];
   const doorCount = is4Doors ? 4 : 6;
-  const hasBlocked = blockedDoorIndex !== null && blockedDoorSide !== null;
-  const blockedDoorLabel = hasBlocked
-    ? `${blockedDoorSide === 'LEFT' ? 'G' : 'D'}${doorCount - blockedDoorIndex!}`
-    : null;
+  const blockedList =
+    blockedDoorIndices && blockedDoorIndices.length > 0
+      ? blockedDoorIndices
+      : blockedDoorIndex !== null
+        ? [blockedDoorIndex]
+        : [];
+  const blockedSet = new Set(blockedList);
+  const hasBlocked = blockedSet.size > 0 && blockedDoorSide !== null;
+  const isJammed = doorBlockMode === 'JAMMED';
+  const blockedLabels = hasBlocked
+    ? [...blockedSet]
+        .map((idx) => doorCount - idx)
+        .sort((a, b) => a - b)
+        .map((num) => `${blockedDoorSide === 'LEFT' ? 'G' : 'D'}${num}`)
+    : [];
   const activeSideRef = openSide ?? authorizedSide;
   const sideLabelFull =
     activeSideRef === 'BOTH' ? 'G + D' : activeSideRef === 'LEFT' ? 'GAUCHE' : 'DROITE';
@@ -70,7 +85,9 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
     activeSideRef === 'BOTH' ? 'G+D' : activeSideRef === 'LEFT' ? 'G' : 'D';
 
   const globalLabel = hasBlocked
-    ? `PORTE ${blockedDoorLabel} BLOQUÉE`
+    ? blockedLabels.length > 1
+      ? `PORTES ${blockedLabels.join(', ')} BLOQUÉES`
+      : `PORTE ${blockedLabels[0]} BLOQUÉE`
     : doorState === 'CLOSED'
       ? doorsLocked
         ? 'VERROUILLÉES'
@@ -84,7 +101,9 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           : `FERMETURE (${sideLabelShort})`;
 
   const globalColor = hasBlocked
-    ? 'text-orange-400 animate-pulse'
+    ? isJammed
+      ? 'text-red-400 animate-pulse'
+      : 'text-orange-400 animate-pulse'
     : doorState === 'CLOSED'
       ? doorsLocked
         ? 'text-red-400'
@@ -109,7 +128,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
       : Boolean(isolatedRightDoors?.[idx]);
     const isThisBlocked =
       hasBlocked &&
-      blockedDoorIndex === idx &&
+      blockedSet.has(idx) &&
       ((isLeftSide && blockedDoorSide === 'LEFT') || (!isLeftSide && blockedDoorSide === 'RIGHT'));
 
     const leafDoorState: DoorState =
@@ -139,8 +158,8 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
       leafFill = '#334155';
       leafStroke = '#94A3B8';
     } else if (status === 'BLOCKED') {
-      leafFill = '#F97316';
-      leafStroke = '#FFEDD5';
+      leafFill = isJammed ? '#EF4444' : '#F97316';
+      leafStroke = isJammed ? '#FECACA' : '#FFEDD5';
     } else if (status === 'OPENING' || status === 'CLOSING') {
       leafFill = '#EAB308';
       leafStroke = '#FEF08A';
@@ -220,7 +239,15 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
             width={11}
             height={4}
             rx={1}
-            fill={status === 'BLOCKED' ? '#F97316' : status === 'OPEN' ? '#22C55E' : '#EAB308'}
+            fill={
+              status === 'BLOCKED'
+                ? isJammed
+                  ? '#EF4444'
+                  : '#F97316'
+                : status === 'OPEN'
+                  ? '#22C55E'
+                  : '#EAB308'
+            }
             opacity={0.85}
           />
         )}

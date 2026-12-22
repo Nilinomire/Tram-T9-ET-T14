@@ -1182,15 +1182,39 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                         ? `QUAI : ${atPlatformStation.platformPassengers} VOY. · À BORD : ${tram.passengerCount}`
                         : 'STATION'}
                     </div>
-                    {(tram.doorForceCloseNeeded || tram.doorCloseSlowed || tram.doorManualFixNeeded) && (
-                      <div className="pointer-events-none absolute bottom-2 left-2 rounded border border-amber-400/50 bg-amber-950/90 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-                        {tram.doorManualFixNeeded
-                          ? 'Porte bloquée : intervention manuelle conseillée ou forcer'
-                          : tram.doorForceCloseNeeded
-                            ? `Blocage porte : réouvrir ou forcer (${tram.blockedDoorSide === 'LEFT' ? 'G' : 'D'})`
-                            : 'Affluence : fermeture ralentie'}
-                      </div>
-                    )}
+                    {(() => {
+                      const blockedLen =
+                        (tram.blockedDoorIndices?.length ?? 0) > 0
+                          ? tram.blockedDoorIndices!.length
+                          : tram.blockedDoorIndex !== null
+                            ? 1
+                            : 0;
+                      const showBanner =
+                        blockedLen > 0 ||
+                        tram.doorForceCloseNeeded ||
+                        tram.doorCloseSlowed ||
+                        tram.doorManualFixNeeded ||
+                        tram.doorBlockMode === 'JAMMED';
+                      if (!showBanner) return null;
+                      const sideTag = tram.blockedDoorSide === 'LEFT' ? 'G' : 'D';
+                      const label =
+                        blockedLen > 1
+                          ? `Portes bloquées (${sideTag})`
+                          : blockedLen === 1 || tram.doorForceCloseNeeded || tram.doorManualFixNeeded || tram.doorBlockMode === 'JAMMED'
+                            ? `Porte bloquée (${sideTag})`
+                            : 'Affluence : fermeture ralentie';
+                      return (
+                        <div
+                          className={`pointer-events-none absolute bottom-2 left-2 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                            tram.doorBlockMode === 'JAMMED'
+                              ? 'border-red-400/60 bg-red-950/90 text-red-200'
+                              : 'border-amber-400/50 bg-amber-950/90 text-amber-200'
+                          }`}
+                        >
+                          {label}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-800 bg-[#0B131D] px-2 py-1 font-mono-tabular text-[9px]">
@@ -1215,7 +1239,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                       const dState = sideStates?.[idx] ?? tram.doorState;
                       const requested = Boolean(sideRequests?.[idx]);
                       const blocked =
-                        tram.blockedDoorIndex === idx &&
+                        ((tram.blockedDoorIndices?.includes(idx) ?? false) ||
+                          tram.blockedDoorIndex === idx) &&
                         tram.blockedDoorSide === activeMirrorSide;
                       const sideAuth =
                         tram.authorizedSide === 'BOTH' ||
@@ -1482,7 +1507,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 isolatedRightDoors={tram.isolatedRightDoors}
                 platformSideHint={expectedPlatformSide}
                 blockedDoorIndex={tram.blockedDoorIndex}
+                blockedDoorIndices={tram.blockedDoorIndices}
                 blockedDoorSide={tram.blockedDoorSide}
+                doorBlockMode={tram.doorBlockMode}
                 isDualis={isT14}
                 onToggleCabDoor={(side) => {
                   audioEngine.init();
@@ -1976,21 +2003,20 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 }}
                 onContextMenu={(e) => e.preventDefault()}
                 className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                  tram.doorManualFixNeeded
+                  tram.doorBlockMode === 'JAMMED' || tram.doorManualFixNeeded
                     ? 'border-red-400 bg-red-600/30 text-red-100'
-                    : tram.blockedDoorIndex !== null || tram.doorForceCloseNeeded || tram.forceCloseAttempts > 0
+                    : (tram.blockedDoorIndices?.length ?? 0) > 0 ||
+                        tram.blockedDoorIndex !== null ||
+                        tram.doorForceCloseNeeded ||
+                        tram.doorBlockMode === 'FORCED_TRYING'
                       ? 'border-orange-400 bg-orange-500/25 text-orange-100'
                       : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
                 }`}
               >
                 <ShieldAlert className="h-4 w-4 text-orange-300" />
-                <span className="leading-tight">
-                  {tram.forceCloseAttempts > 0
-                    ? `Forcer (${tram.forceCloseAttempts})`
-                    : 'Forcer ferm.'}
-                </span>
+                <span className="leading-tight">Forcer ferm.</span>
                 <span className="text-[9px] font-normal text-slate-400">
-                  {tram.doorManualFixNeeded ? 'Ou manuel' : 'Verrouiller'}
+                  Verrouiller
                 </span>
               </button>
             </div>

@@ -501,9 +501,6 @@ export class CabViewRenderer {
     ctx.setLineDash([]);
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
-    if ('filter' in ctx && ctx.filter !== 'none') {
-      ctx.filter = 'none';
-    }
     if (Math.abs(activeRollRad) > 0.0001) {
       ctx.translate(cam.centerX, cam.centerY);
       ctx.rotate(activeRollRad);
@@ -2738,14 +2735,15 @@ export class CabViewRenderer {
 
     items.sort((a, b) => b.dist - a.dist);
     for (const item of items) {
-      ctx.save();
       try {
         item.draw();
       } catch {
         // Isole une éventuelle erreur de rendu (texture évincée au retour d'arrière-plan)
-        // afin de ne jamais bloquer le dessin du reste de la scène.
-      } finally {
-        ctx.restore();
+        // sans subir le coût d'un save/restore sur chaque élément à chaque image.
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.setLineDash([]);
+        ctx.shadowBlur = 0;
       }
     }
 

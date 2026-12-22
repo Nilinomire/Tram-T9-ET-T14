@@ -60,14 +60,14 @@ export function extractWorkerRenderFrame(
   const nearbyIntersections = [];
   for (let i = 0; i < engine.intersections.length; i++) {
     const ix = engine.intersections[i];
-    if (Math.abs(ix.s - camRefS) <= 520) {
+    if (Math.abs(ix.s - camRefS) <= 440) {
       nearbyIntersections.push(ix);
     }
   }
   const nearbyParallelCars = [];
   for (let i = 0; i < engine.parallelCars.length; i++) {
     const c = engine.parallelCars[i];
-    if (Math.abs(c.s - camRefS) <= 420) {
+    if (Math.abs(c.s - camRefS) <= 380) {
       nearbyParallelCars.push(c);
     }
   }

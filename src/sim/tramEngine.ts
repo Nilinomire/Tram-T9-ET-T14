@@ -50,6 +50,7 @@ import {
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
 } from './signalStateMachine';
+import { isClosingWarningAnnouncement } from './doorBlockingModel';
 import {
   getPccNominalReply,
   getPccPassengerAlarmReply,
@@ -269,6 +270,12 @@ export class TramSimulationEngine {
   public strandedCheckRolledIds = new Set<string>();
   public stationDoorFailCount = 0;
   public doorOpenDurationAtStopSec = 0;
+  public doorReopenCountAtStop = 0;
+  public doorBlockReopenPhaseTimer = 0;
+  public doorForcedPushTimer = 0;
+  public doorForcedPushWillSucceed = false;
+  public doorClosingWarningSimSec = -999;
+  public doorBlockedGapByIdx: Record<number, number> = {};
   public pendingLockOnClose = true;
   public doorLeftIdleTimers = [0, 0, 0, 0, 0, 0];
   public doorRightIdleTimers = [0, 0, 0, 0, 0, 0];
@@ -546,6 +553,8 @@ export class TramSimulationEngine {
       forceCloseAttempts: 0,
       blockedDoorIndex: null,
       blockedDoorSide: null,
+      blockedDoorIndices: [],
+      doorBlockMode: 'NONE',
       doorForceCloseNeeded: false,
       doorManualFixNeeded: false,
       doorManualPhase: 'NONE',
@@ -781,6 +790,12 @@ export class TramSimulationEngine {
       realismLevel === 'INTENSE' ? 150 : realismLevel === 'CALM' ? 340 : 250;
     this.stationDoorFailCount = 0;
     this.doorOpenDurationAtStopSec = 0;
+    this.doorReopenCountAtStop = 0;
+    this.doorBlockReopenPhaseTimer = 0;
+    this.doorForcedPushTimer = 0;
+    this.doorForcedPushWillSucceed = false;
+    this.doorClosingWarningSimSec = -999;
+    this.doorBlockedGapByIdx = {};
     this.pendingLockOnClose = isMorningOrlySolo;
     this.doorLeftIdleTimers = Array(this.getDoorCount()).fill(0);
     this.doorRightIdleTimers = Array(this.getDoorCount()).fill(0);
@@ -2307,6 +2322,9 @@ export class TramSimulationEngine {
     volumeScale = 1.0
   ) {
     this.lastAnnouncementSimSec = this.telemetry.simTimeSec;
+    if (isClosingWarningAnnouncement(text)) {
+      this.doorClosingWarningSimSec = this.telemetry.simTimeSec;
+    }
     const insidePlayerTram = this.isPlayerInPlayerCabOrSaloon();
     const extScale = !insidePlayerTram && this.tram.doorState !== 'CLOSED'
       ? this.getPlayerTramSpatialScale(35)
@@ -3572,6 +3590,7 @@ export class TramSimulationEngine {
         doorRightRequests: [...this.tram.doorRightRequests],
         isolatedLeftDoors: [...this.tram.isolatedLeftDoors],
         isolatedRightDoors: [...this.tram.isolatedRightDoors],
+        blockedDoorIndices: this.tram.blockedDoorIndices ? [...this.tram.blockedDoorIndices] : [],
       },
       walk: { ...this.walk },
       interactAction: this.tram.controlMode === 'WALKING' ? this.computeInteractAction() : null,
@@ -4023,7 +4042,10 @@ export class TramSimulationEngine {
     this.radioIncidentSpeedCapTimer = 0;
     this.tram.blockedDoorIndex = null;
     this.tram.blockedDoorSide = null;
+    this.tram.blockedDoorIndices = [];
+    this.tram.doorBlockMode = 'NONE';
     this.tram.doorForceCloseNeeded = false;
+    this.doorBlockedGapByIdx = {};
     this.tram.doorManualFixNeeded = false;
     this.tram.doorManualPhase = 'NONE';
     this.tram.passengerAlarmActive = false;

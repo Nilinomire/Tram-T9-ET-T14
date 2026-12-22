@@ -69,6 +69,11 @@ import { getDynamicPresetAnnouncement, PRESET_ANNOUNCEMENTS } from '../data/anno
 import { buildBackgroundRadioIncident } from '../data/incidentCatalog';
 import { TOASTS } from '../data/toastMessages';
 import {
+  CLOSING_WARNING_WINDOW_SEC,
+  computeDoorBlockProbability,
+  selectBlockedDoorIndices,
+} from '../doorBlockingModel';
+import {
   CAR_COLORS,
   EMPTY_MASS_KG,
   GRAVITY,
@@ -389,17 +394,110 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       }
     }
 
-    if (engine.tram.blockedDoorIndex !== null) {
-      engine.blockedAutoClearTimer -= dt;
-      if (engine.blockedAutoClearTimer <= 0) {
-        engine.tram.blockedDoorIndex = null;
-        engine.tram.blockedDoorSide = null;
-        engine.tram.doorForceCloseNeeded = false;
-        engine.blockedAutoClearTimer = 0;
-        engine.activeIncident = null;
-        engine.beginSideClosing('BOTH', engine.pendingLockOnClose, false);
-        engine.pushToast('Voyageur dégagé après délai — reprise de la fermeture.', 'INFO');
-      } else if (atStation) {
+    const activeBlockedList =
+      engine.tram.blockedDoorIndices && engine.tram.blockedDoorIndices.length > 0
+        ? engine.tram.blockedDoorIndices
+        : engine.tram.blockedDoorIndex !== null
+          ? [engine.tram.blockedDoorIndex]
+          : [];
+    const blockMode = engine.tram.doorBlockMode ?? 'NONE';
+
+    if (activeBlockedList.length > 0 && engine.tram.blockedDoorSide) {
+      const bSide = engine.tram.blockedDoorSide;
+      const bOpenings = bSide === 'LEFT' ? engine.tram.doorLeftOpenings : engine.tram.doorRightOpenings;
+      const bStates = bSide === 'LEFT' ? engine.tram.doorLeftStates : engine.tram.doorRightStates;
+      const bSigDelay =
+        bSide === 'LEFT' ? engine.doorCloseSignalDelayLeft : engine.doorCloseSignalDelayRight;
+
+      if (blockMode === 'FORCED_TRYING') {
+        engine.doorForcedPushTimer -= dt;
+        if (engine.doorForcedPushTimer <= 0) {
+          if (engine.doorForcedPushWillSucceed) {
+            // Forçage réussi : les portes finissent de se fermer et se verrouillent
+            for (const idx of activeBlockedList) {
+              bStates[idx] = 'CLOSING';
+              bSigDelay[idx] = 0;
+            }
+            engine.tram.blockedDoorIndex = null;
+            engine.tram.blockedDoorSide = null;
+            engine.tram.blockedDoorIndices = [];
+            engine.tram.doorBlockMode = 'NONE';
+            engine.tram.doorForceCloseNeeded = false;
+            engine.doorBlockedGapByIdx = {};
+            engine.activeIncident = null;
+            engine.telemetry.incidentsResolved += 1;
+          } else {
+            // Échec du forçage : les portes se coincent sur leur position jusqu'à ouverture forcée manuelle
+            engine.tram.doorBlockMode = 'JAMMED';
+            engine.tram.doorForceCloseNeeded = true;
+            engine.blockedAutoClearTimer = 0;
+            for (const idx of activeBlockedList) {
+              bStates[idx] = 'OPEN';
+              bSigDelay[idx] = 0;
+            }
+            const doorCount = engine.getDoorCount();
+            const sideChar = bSide === 'LEFT' ? 'G' : 'D';
+            const labels = activeBlockedList.map((i) => `${sideChar}${doorCount - i}`).join(', ');
+            engine.activeIncident =
+              activeBlockedList.length > 1
+                ? `Portes ${labels} bloquées`
+                : `Porte ${labels} bloquée`;
+            const beepScale = engine.getPlayerTramSpatialScale(95);
+            if (beepScale > 0.02) audioEngine.playDoorBlockedBeep(beepScale, engine.sandbox.timeScale);
+          }
+        }
+      } else if (blockMode === 'JAMMED') {
+        // Les portes restent strictement figées à leur position de blocage (pas de réouverture ni refermeture auto)
+        if (atStation) {
+          engine.tram.stationDwellProgress = Math.min(
+            1,
+            engine.tram.stationDwellProgress + dt / Math.max(4, atStation.dwellSeconds)
+          );
+        }
+      } else if (blockMode === 'BOUNCING') {
+        // Fermeture normale bloquée : les portes se rouvrent entièrement puis se referment seules 1 s après
+        let allFullyOpen = true;
+        for (const idx of activeBlockedList) {
+          if ((bOpenings[idx] ?? 0) < 0.99) {
+            allFullyOpen = false;
+            break;
+          }
+        }
+        if (allFullyOpen) {
+          engine.tram.doorBlockMode = 'AUTO_RECLOSE';
+          engine.doorBlockReopenPhaseTimer = 1.0;
+        }
+      } else if (blockMode === 'AUTO_RECLOSE') {
+        engine.doorBlockReopenPhaseTimer -= dt;
+        if (engine.doorBlockReopenPhaseTimer <= 0) {
+          // Chaque réouverture après blocage divise la probabilité par 2 sur le même arrêt
+          engine.doorReopenCountAtStop += 1;
+          engine.tram.blockedDoorIndex = null;
+          engine.tram.blockedDoorSide = null;
+          engine.tram.blockedDoorIndices = [];
+          engine.tram.doorBlockMode = 'NONE';
+          engine.tram.doorForceCloseNeeded = false;
+          engine.blockedAutoClearTimer = 0;
+          engine.doorBlockedGapByIdx = {};
+          engine.activeIncident = null;
+          engine.beginSideClosing('BOTH', engine.pendingLockOnClose, false);
+        }
+      } else if (!engine.tram.doorManualFixNeeded && engine.blockedAutoClearTimer > 0) {
+        engine.blockedAutoClearTimer -= dt;
+        if (engine.blockedAutoClearTimer <= 0) {
+          engine.doorReopenCountAtStop += 1;
+          engine.tram.blockedDoorIndex = null;
+          engine.tram.blockedDoorSide = null;
+          engine.tram.blockedDoorIndices = [];
+          engine.tram.doorBlockMode = 'NONE';
+          engine.tram.doorForceCloseNeeded = false;
+          engine.blockedAutoClearTimer = 0;
+          engine.doorBlockedGapByIdx = {};
+          engine.activeIncident = null;
+          engine.beginSideClosing('BOTH', engine.pendingLockOnClose, false);
+        }
+      }
+      if (atStation && blockMode !== 'JAMMED') {
         engine.tram.stationDwellProgress = Math.min(
           1,
           engine.tram.stationDwellProgress + dt / Math.max(4, atStation.dwellSeconds)
@@ -435,28 +533,6 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
         const prevTimer = engine.tram.doorTimer;
         engine.tram.doorTimer = Math.max(0, engine.tram.doorTimer - dt);
 
-        const closedTooEarly =
-          engine.tram.stationDwellProgress < 0.85 ||
-          (atStation !== null &&
-            !isArrivalTermStop &&
-            atStation.platformPassengers > 6 &&
-            engine.tram.passengerCount < engine.tram.maxPassengers - 5);
-        const loadNorm = Math.min(
-          1,
-          Math.max(
-            engine.tram.passengerCount / 300,
-            (engine.tram.passengerCount / Math.max(1, engine.tram.maxPassengers)) * 0.92
-          )
-        );
-        const expLoad = (Math.exp(4.2 * loadNorm) - 1) / (Math.exp(4.2) - 1);
-        const openDurFactor = Math.min(
-          0.26,
-          Math.max(0, (engine.doorOpenDurationAtStopSec - 8) / 38) * 0.26
-        );
-        const isOvercrowded =
-          engine.tram.passengerCount >= Math.round(engine.tram.maxPassengers * 0.85) ||
-          (atStation !== null && atStation.platformPassengers >= 24);
-
         const canTriggerBlock =
           engine.pendingLockOnClose &&
           engine.sandbox.autoIncidentsEnabled &&
@@ -466,103 +542,85 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
           atStation &&
           atStation.id !== activeTermSt.id &&
           engine.tram.blockedDoorIndex === null &&
-          (!engine.doorBlockedTriggeredForStop.has(atStation.id) ||
-            (engine.stationDoorFailCount < 3 &&
-              (closedTooEarly || isOvercrowded || atStation.crowdLevel === 'HIGH')));
+          !engine.tram.doorManualFixNeeded;
 
         if (canTriggerBlock && atStation) {
-          engine.doorBlockedTriggeredForStop.add(atStation.id);
-          const crowdBonus =
-            atStation.crowdLevel === 'HIGH'
-              ? 0.08
-              : atStation.crowdLevel === 'MEDIUM'
-                ? 0.03
-                : 0;
-          const earlyPenalty = closedTooEarly
-            ? atStation.crowdLevel === 'HIGH' || isOvercrowded
-              ? 0.32
-              : 0.18
-            : 0;
-          const blockProb = Math.min(
-            0.90,
-            Math.max(0.015, 0.015 + 0.54 * expLoad + openDurFactor + crowdBonus + earlyPenalty)
-          );
+          const closingWarnActive =
+            engine.telemetry.simTimeSec - engine.doorClosingWarningSimSec <=
+            CLOSING_WARNING_WINDOW_SEC;
+          const paxOnPlat = isArrivalTermStop || noPaxModeNow ? 0 : atStation.platformPassengers;
+          const blockProb = computeDoorBlockProbability({
+            passengerCount: engine.tram.passengerCount,
+            maxPassengers: engine.tram.maxPassengers,
+            platformPassengers: paxOnPlat,
+            doorOpenDurationSec: engine.doorOpenDurationAtStopSec,
+            closingWarningAnnounced: closingWarnActive,
+            reopenCountAtStop: engine.doorReopenCountAtStop,
+            crowdLevel: atStation.crowdLevel,
+          });
 
           if (Math.random() < blockProb) {
-            if (!closedTooEarly && isOvercrowded && engine.stationDoorFailCount === 0 && Math.random() < 0.35) {
-              engine.tram.doorTimer += 1.8;
-              engine.tram.doorCloseSlowed = true;
-              const slowBeepScale = engine.getPlayerTramSpatialScale(95);
-              if (slowBeepScale > 0.02) audioEngine.playDoorBlockedBeep(slowBeepScale, engine.sandbox.timeScale);
+            const blockedSide: DoorSide =
+              engine.tram.openSide === 'LEFT' || engine.tram.openSide === 'RIGHT'
+                ? engine.tram.openSide
+                : engine.getPlatformSideForActiveCab(atStation);
+            const isoList =
+              blockedSide === 'LEFT'
+                ? engine.tram.isolatedLeftDoors
+                : engine.tram.isolatedRightDoors;
+            const sideStates =
+              blockedSide === 'LEFT'
+                ? engine.tram.doorLeftStates
+                : engine.tram.doorRightStates;
+            const sideSigDelay =
+              blockedSide === 'LEFT'
+                ? engine.doorCloseSignalDelayLeft
+                : engine.doorCloseSignalDelayRight;
+            const sideOpenings =
+              blockedSide === 'LEFT'
+                ? engine.tram.doorLeftOpenings
+                : engine.tram.doorRightOpenings;
+            const doorCount = engine.getDoorCount();
+            const picked = selectBlockedDoorIndices(doorCount, isoList, sideStates, blockProb);
+
+            if (picked.length > 0) {
+              engine.stationDoorFailCount += 1;
+              engine.tram.blockedDoorIndices = picked;
+              engine.tram.blockedDoorIndex = picked[0];
+              engine.tram.blockedDoorSide = blockedSide;
+              engine.tram.doorBlockMode = 'BOUNCING';
+              engine.tram.doorForceCloseNeeded = true;
+              engine.tram.doorManualFixNeeded = false;
+              engine.tram.doorManualPhase = 'NONE';
+              engine.doorBlockReopenPhaseTimer = 0;
+              engine.blockedAutoClearTimer = 0;
+              engine.doorBlockedGapByIdx = {};
+
+              for (const idx of picked) {
+                const gap = Math.max(0.36, Math.min(0.56, sideOpenings[idx] > 0.25 ? sideOpenings[idx] : 0.46));
+                engine.doorBlockedGapByIdx[idx] = gap;
+                sideStates[idx] = 'OPENING';
+                sideSigDelay[idx] = 0;
+              }
+              engine.tram.doorState = 'OPENING';
+              engine.tram.doorTimer = 0;
+
+              const blockBeepScale = engine.getPlayerTramSpatialScale(95);
+              if (blockBeepScale > 0.02) {
+                audioEngine.playDoorBlockedBeep(blockBeepScale, engine.sandbox.timeScale);
+              }
+              const sideChar = blockedSide === 'LEFT' ? 'G' : 'D';
+              const doorLabels = picked.map((i) => `${sideChar}${doorCount - i}`).join(', ');
+              engine.activeIncident =
+                picked.length > 1
+                  ? `Portes ${doorLabels} bloquées`
+                  : `Porte ${doorLabels} bloquée`;
               engine.pushToast(
-                'Forte affluence : fermeture des portes ralentie mais maintenue (+1,8 s).',
+                picked.length > 1
+                  ? `Obstruction : portes ${doorLabels} bloquées.`
+                  : `Obstruction : porte ${doorLabels} bloquée.`,
                 'WARNING'
               );
-            } else {
-              engine.stationDoorFailCount += 1;
-              engine.tram.forceCloseAttempts = Math.max(
-                engine.tram.forceCloseAttempts,
-                engine.stationDoorFailCount
-              );
-              const fallbackSide: DoorSide =
-                engine.tram.openSide === 'LEFT' || engine.tram.openSide === 'RIGHT'
-                  ? engine.tram.openSide
-                  : engine.getPlatformSideForActiveCab(atStation);
-              const isoList =
-                fallbackSide === 'LEFT'
-                  ? engine.tram.isolatedLeftDoors
-                  : engine.tram.isolatedRightDoors;
-              const doorCount = engine.getDoorCount();
-              let blockedIdx =
-                engine.tram.blockedDoorIndex ??
-                1 + Math.floor(Math.random() * Math.max(1, doorCount - 2));
-              if (isoList[blockedIdx]) {
-                const freeIdx = isoList.findIndex((x) => !x);
-                if (freeIdx >= 0) blockedIdx = freeIdx;
-              }
-              const blockedSide = fallbackSide;
-              const doorNum = doorCount - blockedIdx;
-              const sideChar = blockedSide === 'LEFT' ? 'G' : 'D';
-              engine.tram.blockedDoorIndex = blockedIdx;
-              engine.tram.blockedDoorSide = blockedSide;
-              engine.tram.doorForceCloseNeeded = true;
-              const blockedStates =
-                blockedSide === 'LEFT' ? engine.tram.doorLeftStates : engine.tram.doorRightStates;
-              blockedStates[blockedIdx] = 'OPEN';
-              engine.tram.doorState = 'OPEN';
-              engine.tram.doorTimer = 0;
-              const blockBeepScale = engine.getPlayerTramSpatialScale(95);
-              if (blockBeepScale > 0.02) audioEngine.playDoorBlockedBeep(blockBeepScale, engine.sandbox.timeScale);
-
-              if (
-                engine.tram.forceCloseAttempts >= 3 &&
-                !engine.sandbox.aiPlayerTramAutopilot
-              ) {
-                engine.tram.doorManualFixNeeded = true;
-                engine.tram.doorManualPhase = 'UNBLOCK_PAX';
-                engine.blockedAutoClearTimer = 999999;
-                engine.activeIncident = `Porte ${sideChar}${doorNum} en défaut (${engine.tram.forceCloseAttempts}/3) — Sortez sur le quai fermer manuellement !`;
-                engine.pushToast(
-                  `Porte ${sideChar}${doorNum} bloquée après 3 tentatives ! Sortez de cabine sur le quai pour la fermer manuellement.`,
-                  'CRITICAL'
-                );
-              } else {
-                engine.tram.doorManualFixNeeded = false;
-                engine.tram.doorManualPhase = 'NONE';
-                engine.blockedAutoClearTimer = 14 + Math.random() * 4.0;
-                const reasonHint = closedTooEarly
-                  ? ' (fermeture trop rapide)'
-                  : isOvercrowded
-                    ? ' (rame bondée)'
-                    : '';
-                engine.activeIncident = `Porte ${sideChar}${doorNum} bloquée (${engine.tram.forceCloseAttempts}/3)${reasonHint} — Forcer fermeture`;
-                engine.pushToast(
-                  closedTooEarly
-                    ? `Fermeture trop rapide ! ${sideChar}${doorNum} bloquée (${engine.tram.forceCloseAttempts}/3) — Forcez la fermeture.`
-                    : `Affluence : porte ${sideChar}${doorNum} bloquée (${engine.tram.forceCloseAttempts}/3) — Forcez la fermeture.`,
-                  'WARNING'
-                );
-              }
             }
           }
         }
@@ -589,7 +647,9 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
               continue;
             }
             const isBlockedDoor =
-              engine.tram.blockedDoorIndex === d && engine.tram.blockedDoorSide === side;
+              engine.tram.blockedDoorSide === side &&
+              (engine.tram.blockedDoorIndex === d ||
+                Boolean(engine.tram.blockedDoorIndices?.includes(d)));
             if (isBlockedDoor || busy[d] > 0) {
               idle[d] = 0;
               continue;
@@ -673,26 +733,49 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
 
     // Animation indépendante de chacun des 12 vantaux doubles (3s signal sonore + 3s fermeture effective)
     const doorStaggers = [0.0, 0.08, 0.14, 0.05, 0.18, 0.11];
-    const hasBlockedDoor =
-      engine.tram.blockedDoorIndex !== null && engine.tram.blockedDoorSide !== null;
+    const animBlockedList =
+      engine.tram.blockedDoorIndices && engine.tram.blockedDoorIndices.length > 0
+        ? engine.tram.blockedDoorIndices
+        : engine.tram.blockedDoorIndex !== null
+          ? [engine.tram.blockedDoorIndex]
+          : [];
+    const animBlockMode = engine.tram.doorBlockMode ?? 'NONE';
+    const hasBlockedDoor = animBlockedList.length > 0 && engine.tram.blockedDoorSide !== null;
+    const nowJitter = Math.sin(engine.telemetry.simTimeSec * 28) * 0.015;
 
     for (let d = 0; d < engine.getDoorCount(); d++) {
       const openRate = 0.42 - doorStaggers[d] * 0.14;
       const closeRate = (engine.tram.doorCloseSlowed ? 0.34 : 0.37) - doorStaggers[d] * 0.16;
 
       // Côté Gauche
+      const isLeftBlocked =
+        hasBlockedDoor && engine.tram.blockedDoorSide === 'LEFT' && animBlockedList.includes(d);
       if (engine.tram.isolatedLeftDoors[d]) {
         engine.tram.doorLeftOpenings[d] = 0;
         engine.tram.doorLeftStates[d] = 'CLOSED';
         engine.doorCloseSignalDelayLeft[d] = 0;
-      } else if (hasBlockedDoor && engine.tram.blockedDoorIndex === d && engine.tram.blockedDoorSide === 'LEFT') {
+      } else if (isLeftBlocked) {
         engine.doorCloseSignalDelayLeft[d] = 0;
-        if (engine.tram.doorLeftOpenings[d] > 0.84) {
-          engine.tram.doorLeftOpenings[d] = Math.max(0.84, engine.tram.doorLeftOpenings[d] - dt * closeRate);
-        } else if (engine.tram.doorLeftOpenings[d] < 0.84) {
-          engine.tram.doorLeftOpenings[d] = Math.min(0.84, engine.tram.doorLeftOpenings[d] + dt * openRate);
+        const gapTarget = engine.doorBlockedGapByIdx[d] ?? 0.46;
+        if (animBlockMode === 'BOUNCING' || animBlockMode === 'AUTO_RECLOSE') {
+          engine.tram.doorLeftOpenings[d] = Math.min(1, engine.tram.doorLeftOpenings[d] + dt * (openRate * 1.45));
+          engine.tram.doorLeftStates[d] = engine.tram.doorLeftOpenings[d] >= 0.99 ? 'OPEN' : 'OPENING';
+        } else if (animBlockMode === 'FORCED_TRYING') {
+          const cur = engine.tram.doorLeftOpenings[d];
+          const next = cur > gapTarget ? Math.max(gapTarget, cur - dt * 0.6) : gapTarget;
+          engine.tram.doorLeftOpenings[d] = Math.max(0.24, Math.min(0.68, next + nowJitter));
+          engine.tram.doorLeftStates[d] = 'CLOSING';
+        } else if (animBlockMode === 'JAMMED') {
+          engine.tram.doorLeftOpenings[d] = gapTarget;
+          engine.tram.doorLeftStates[d] = 'OPEN';
+        } else {
+          if (engine.tram.doorLeftOpenings[d] > 0.84) {
+            engine.tram.doorLeftOpenings[d] = Math.max(0.84, engine.tram.doorLeftOpenings[d] - dt * closeRate);
+          } else if (engine.tram.doorLeftOpenings[d] < 0.84) {
+            engine.tram.doorLeftOpenings[d] = Math.min(0.84, engine.tram.doorLeftOpenings[d] + dt * openRate);
+          }
+          engine.tram.doorLeftStates[d] = 'OPEN';
         }
-        engine.tram.doorLeftStates[d] = 'OPEN';
       } else {
         const ls = engine.tram.doorLeftStates[d];
         if (ls === 'OPENING') {
@@ -725,18 +808,34 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       }
 
       // Côté Droit
+      const isRightBlocked =
+        hasBlockedDoor && engine.tram.blockedDoorSide === 'RIGHT' && animBlockedList.includes(d);
       if (engine.tram.isolatedRightDoors[d]) {
         engine.tram.doorRightOpenings[d] = 0;
         engine.tram.doorRightStates[d] = 'CLOSED';
         engine.doorCloseSignalDelayRight[d] = 0;
-      } else if (hasBlockedDoor && engine.tram.blockedDoorIndex === d && engine.tram.blockedDoorSide === 'RIGHT') {
+      } else if (isRightBlocked) {
         engine.doorCloseSignalDelayRight[d] = 0;
-        if (engine.tram.doorRightOpenings[d] > 0.84) {
-          engine.tram.doorRightOpenings[d] = Math.max(0.84, engine.tram.doorRightOpenings[d] - dt * closeRate);
-        } else if (engine.tram.doorRightOpenings[d] < 0.84) {
-          engine.tram.doorRightOpenings[d] = Math.min(0.84, engine.tram.doorRightOpenings[d] + dt * openRate);
+        const gapTarget = engine.doorBlockedGapByIdx[d] ?? 0.46;
+        if (animBlockMode === 'BOUNCING' || animBlockMode === 'AUTO_RECLOSE') {
+          engine.tram.doorRightOpenings[d] = Math.min(1, engine.tram.doorRightOpenings[d] + dt * (openRate * 1.45));
+          engine.tram.doorRightStates[d] = engine.tram.doorRightOpenings[d] >= 0.99 ? 'OPEN' : 'OPENING';
+        } else if (animBlockMode === 'FORCED_TRYING') {
+          const cur = engine.tram.doorRightOpenings[d];
+          const next = cur > gapTarget ? Math.max(gapTarget, cur - dt * 0.6) : gapTarget;
+          engine.tram.doorRightOpenings[d] = Math.max(0.24, Math.min(0.68, next + nowJitter));
+          engine.tram.doorRightStates[d] = 'CLOSING';
+        } else if (animBlockMode === 'JAMMED') {
+          engine.tram.doorRightOpenings[d] = gapTarget;
+          engine.tram.doorRightStates[d] = 'OPEN';
+        } else {
+          if (engine.tram.doorRightOpenings[d] > 0.84) {
+            engine.tram.doorRightOpenings[d] = Math.max(0.84, engine.tram.doorRightOpenings[d] - dt * closeRate);
+          } else if (engine.tram.doorRightOpenings[d] < 0.84) {
+            engine.tram.doorRightOpenings[d] = Math.min(0.84, engine.tram.doorRightOpenings[d] + dt * openRate);
+          }
+          engine.tram.doorRightStates[d] = 'OPEN';
         }
-        engine.tram.doorRightStates[d] = 'OPEN';
       } else {
         const rs = engine.tram.doorRightStates[d];
         if (rs === 'OPENING') {

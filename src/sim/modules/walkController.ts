@@ -367,7 +367,12 @@ export function interactWalkImpl(engine: TramSimulationEngine) {
       const activeSide =
         engine.tram.openSide ?? engine.tram.blockedDoorSide ?? doorTarget?.side ?? 'RIGHT';
       engine.tram.blockedDoorIndex = null;
+      engine.tram.blockedDoorIndices = [];
       engine.tram.blockedDoorSide = null;
+      engine.tram.doorBlockMode = 'NONE';
+      engine.doorBlockedGapByIdx = {};
+      engine.doorBlockReopenPhaseTimer = 0;
+      engine.doorForcedPushTimer = 0;
       engine.tram.doorForceCloseNeeded = false;
       engine.tram.doorManualFixNeeded = false;
       engine.tram.doorManualPhase = 'DONE';
@@ -497,7 +502,12 @@ export function takeControlOfRidingAiTramImpl(engine: TramSimulationEngine) {
     engine.tram.isEmergencyBrake = false;
     engine.tram.emergencyReason = null;
     engine.tram.blockedDoorIndex = null;
+    engine.tram.blockedDoorIndices = [];
     engine.tram.blockedDoorSide = null;
+    engine.tram.doorBlockMode = 'NONE';
+    engine.doorBlockedGapByIdx = {};
+    engine.doorBlockReopenPhaseTimer = 0;
+    engine.doorForcedPushTimer = 0;
     engine.tram.doorForceCloseNeeded = false;
     engine.tram.doorManualFixNeeded = false;
     engine.tram.doorManualPhase = 'NONE';

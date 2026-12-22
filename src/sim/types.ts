@@ -521,8 +521,10 @@ export interface TramState {
   isolatedLeftDoors: boolean[]; // 6 flags: true = porte fermée manuellement au carré, ne s'ouvre plus jamais
   isolatedRightDoors: boolean[]; // 6 flags: true = porte fermée manuellement au carré, ne s'ouvre plus jamais
   forceCloseAttempts: number; // 0..3 tentatives de fermeture forcée avant blocage nécessitant intervention
-  blockedDoorIndex: number | null; // 0..5 si un voyageur bloque une porte
+  blockedDoorIndex: number | null; // 0..5 si un voyageur bloque une porte (1re porte bloquée pour compatibilité)
   blockedDoorSide: DoorSide | null;
+  blockedDoorIndices?: number[]; // Toutes les portes bloquées simultanément sur blockedDoorSide
+  doorBlockMode?: 'NONE' | 'BOUNCING' | 'AUTO_RECLOSE' | 'FORCED_TRYING' | 'JAMMED';
   doorForceCloseNeeded: boolean;
   doorManualFixNeeded: boolean;
   doorManualPhase: 'NONE' | 'UNBLOCK_PAX' | 'KEY_ISOLATE' | 'DONE';

@@ -67,7 +67,7 @@ function postState(
 ) {
   const now = performance.now();
   const geoChanged = checkGeometryChanged() || forceGeometry;
-  const includeSiel = fullSiel || now - lastSielPostMs >= 350;
+  const includeSiel = fullSiel || now - lastSielPostMs >= 450;
   if (includeSiel) lastSielPostMs = now;
 
   const { frame, nextSielCursor } = extractWorkerRenderFrame(
@@ -79,7 +79,7 @@ function postState(
   );
   if (includeSiel) sielCursor = nextSielCursor;
 
-  const includeSnapshot = forceSnapshot || now - lastSnapshotPostMs >= 180;
+  const includeSnapshot = forceSnapshot || now - lastSnapshotPostMs >= 220;
   let snapshot: ReturnType<TramSimulationEngine['getSnapshot']> | undefined;
   if (includeSnapshot) {
     lastSnapshotPostMs = now;
@@ -118,7 +118,7 @@ self.onmessage = (ev: MessageEvent<WorkerInboundMessage>) => {
       }
       case 'STEP': {
         const isFastScale = engine.sandbox.timeScale >= 12;
-        if (!isFastScale && msg.dt > 0.025) {
+        if (!isFastScale && msg.dt > 0.038) {
           engine.update(msg.dt * 0.5);
           engine.update(msg.dt * 0.5);
         } else {

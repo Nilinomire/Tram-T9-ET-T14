@@ -3465,8 +3465,8 @@ export function drawDetailedSideProfileVehicleImpl(renderer: CabViewRenderer, ct
     const bodyBotCol = renderer.shadeHex(bodyBase, Math.max(0.32, dayFactor * 0.72));
     if (wPx > 28) {
       const bodyTopCol = renderer.shadeHex(bodyBase, Math.min(1.08, dayFactor + 0.14));
-      const y0 = Math.round(topY);
-      const y1 = Math.round(groundY);
+      const y0 = Math.round(topY / 8) * 8;
+      const y1 = Math.round(groundY / 8) * 8;
       let ctxGradMap = renderer.roadBodyGradCache.get(ctx);
       if (!ctxGradMap) {
         ctxGradMap = new Map<string, CanvasGradient>();
@@ -3478,7 +3478,7 @@ export function drawDetailedSideProfileVehicleImpl(renderer: CabViewRenderer, ct
         bodyGrad = ctx.createLinearGradient(0, y0, 0, y1);
         bodyGrad.addColorStop(0, bodyTopCol);
         bodyGrad.addColorStop(1, bodyBotCol);
-        if (ctxGradMap.size >= 96) {
+        if (ctxGradMap.size >= 128) {
           ctxGradMap.clear();
         }
         ctxGradMap.set(gradKey, bodyGrad);
