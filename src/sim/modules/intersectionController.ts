@@ -475,7 +475,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         ix.kind === 'STATION_EXIT'
           ? 20
           : ix.isLevelCrossing
-            ? Math.max(155, ix.loopRangeM * 0.92)
+            ? Math.max(165, ix.loopRangeM * 0.92)
             : ix.loopRangeM;
       const anticipatedRange =
         ix.kind === 'STATION_EXIT'
@@ -1744,7 +1744,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
                   }
                 }
               } else {
-                if (ix.loopTriggered && rawTrack1Demand) {
+                if (ix.loopTriggered && (rawTrack1Demand || oppInApproach || cabBInOppApproach)) {
                   // Canton aval occupé : maintien du losange sans relancer la séquence
                   ix.r17 = 'HORIZONTAL';
                   ix.sacDiamond = true;

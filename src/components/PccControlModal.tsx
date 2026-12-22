@@ -112,6 +112,8 @@ interface FleetEntry {
   retiringToOrlyDepot?: boolean;
   inInterruptedZone?: boolean;
   noPassengers?: boolean;
+  passengerCount: number;
+  maxPassengers: number;
 }
 
 function formatDelayLabel(delaySec: number): {
@@ -466,6 +468,8 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
         tram.terminusPhase === 'FROM_DEPOT' ||
         Boolean(tram.damaged) ||
         Boolean(snapshot.accidentRecovery?.active && snapshot.accidentRecovery.involvingPlayer),
+      passengerCount: tram.passengerCount,
+      maxPassengers: tram.maxPassengers,
     });
 
     for (const a of aheadTrams) {
@@ -523,6 +527,8 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
           phase === 'TO_DEPOT' ||
           phase === 'FROM_DEPOT' ||
           /sans voyageur|hors service/i.test(a.destinationLabel ?? ''),
+        passengerCount: a.passengerCount ?? 0,
+        maxPassengers: a.maxPassengers ?? 300,
       });
     }
 
@@ -581,6 +587,8 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
           phase === 'TO_DEPOT' ||
           phase === 'FROM_DEPOT' ||
           /sans voyageur|hors service/i.test(o.destinationLabel ?? ''),
+        passengerCount: o.passengerCount ?? 0,
+        maxPassengers: o.maxPassengers ?? 300,
       });
     }
 
@@ -1760,6 +1768,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                       TP {selectedTram.shortTurnStationName}
                     </span>
                   )}
+                  <span className="rounded border border-sky-500/45 bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                    {selectedTram.noPassengers
+                      ? '0 voy. (Sans voy.)'
+                      : `${selectedTram.passengerCount} / ${selectedTram.maxPassengers} voy. (${Math.round(
+                          (selectedTram.passengerCount / Math.max(1, selectedTram.maxPassengers)) * 100
+                        )}%)`}
+                  </span>
                   <span className="text-slate-300">
                     {selectedTram.speedKmh} km/h · {selectedTram.statusLabel}
                   </span>
@@ -1799,9 +1814,33 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     <span className="font-mono-tabular text-[11px] text-slate-400">
                       PK {(st.s / 1000).toFixed(2)} km
                     </span>
-                    <span className="rounded border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-200">
-                      V1 : {st.platformPassengers} · V2 : {st.oppositePlatformPassengers ?? 0} voy.
-                    </span>
+                    <div className="flex flex-col rounded border border-slate-700 bg-slate-900/90 px-2 py-1 font-mono-tabular text-[10px] leading-tight text-slate-200">
+                      <span className="text-sky-200">
+                        V1 →{' '}
+                        {pccRegulation.interruptionZoneMinS != null &&
+                        st.s < pccRegulation.interruptionZoneMinS &&
+                        pccRegulation.interruptionUpstreamTpName
+                          ? `${pccRegulation.interruptionUpstreamTpName} (TP)`
+                          : pccRegulation.provisionalTerminusName &&
+                              st.s <= (pccRegulation.provisionalTerminusS ?? Infinity)
+                            ? `${pccRegulation.provisionalTerminusName} (TP)`
+                            : selectedStationSiel?.dir1Label ??
+                              stations[stations.length - 1]?.name ??
+                              'Voie 1'}{' '}
+                        : <strong className="text-white">{st.platformPassengers} voy.</strong>
+                      </span>
+                      <span className="text-teal-200">
+                        V2 →{' '}
+                        {pccRegulation.interruptionZoneMaxS != null &&
+                        st.s > pccRegulation.interruptionZoneMaxS &&
+                        pccRegulation.interruptionDownstreamTpName
+                          ? `${pccRegulation.interruptionDownstreamTpName} (TP)`
+                          : selectedStationSiel?.dir2Label ??
+                            stations[0]?.name ??
+                            'Voie 2'}{' '}
+                        : <strong className="text-white">{st.oppositePlatformPassengers ?? 0} voy.</strong>
+                      </span>
+                    </div>
                     {isClosed && (
                       <span className="rounded border border-red-500/60 bg-red-950/80 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
                         STATION FERMÉE
@@ -2019,6 +2058,11 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                             TP {selectedTram.shortTurnStationName}
                           </span>
                         )}
+                        <span className="rounded border border-sky-500/45 bg-sky-950/60 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-sky-200">
+                          {selectedTram.noPassengers
+                            ? '0 voy.'
+                            : `${selectedTram.passengerCount} / ${selectedTram.maxPassengers} voy.`}
+                        </span>
                       </div>
                       <span className="font-mono-tabular text-[11px] text-slate-400">
                         Consigne active :{' '}
@@ -2462,9 +2506,33 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                             #{st.order} · PK {(st.s / 1000).toFixed(2)} km
                           </span>
                         </div>
-                        <span className="font-mono-tabular text-[11px] text-slate-300">
-                          V1 : {st.platformPassengers} · V2 : {st.oppositePlatformPassengers ?? 0} voy.
-                        </span>
+                        <div className="flex flex-col text-right font-mono-tabular text-[11px] leading-tight text-slate-300">
+                          <span className="text-sky-200">
+                            V1 →{' '}
+                            {pccRegulation.interruptionZoneMinS != null &&
+                            st.s < pccRegulation.interruptionZoneMinS &&
+                            pccRegulation.interruptionUpstreamTpName
+                              ? `${pccRegulation.interruptionUpstreamTpName} (TP)`
+                              : pccRegulation.provisionalTerminusName &&
+                                  st.s <= (pccRegulation.provisionalTerminusS ?? Infinity)
+                                ? `${pccRegulation.provisionalTerminusName} (TP)`
+                                : selectedStationSiel?.dir1Label ??
+                                  stations[stations.length - 1]?.name ??
+                                  'Voie 1'}{' '}
+                            : <strong className="text-white">{st.platformPassengers} voy.</strong>
+                          </span>
+                          <span className="text-teal-200">
+                            V2 →{' '}
+                            {pccRegulation.interruptionZoneMaxS != null &&
+                            st.s > pccRegulation.interruptionZoneMaxS &&
+                            pccRegulation.interruptionDownstreamTpName
+                              ? `${pccRegulation.interruptionDownstreamTpName} (TP)`
+                              : selectedStationSiel?.dir2Label ??
+                                stations[0]?.name ??
+                                'Voie 2'}{' '}
+                            : <strong className="text-white">{st.oppositePlatformPassengers ?? 0} voy.</strong>
+                          </span>
+                        </div>
                       </div>
 
                       {/* Interruption partielle de la section encadrée par les terminus provisoires */}
@@ -2618,13 +2686,24 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
 
                         {onStationCrowdAction && (() => {
                           const dir1Name =
-                            selectedStationSiel?.dir1Label ??
-                            stations[stations.length - 1]?.name ??
-                            'Voie 1';
+                            pccRegulation.interruptionZoneMinS != null &&
+                            st.s < pccRegulation.interruptionZoneMinS &&
+                            pccRegulation.interruptionUpstreamTpName
+                              ? `${pccRegulation.interruptionUpstreamTpName} (TP)`
+                              : pccRegulation.provisionalTerminusName &&
+                                  st.s <= (pccRegulation.provisionalTerminusS ?? Infinity)
+                                ? `${pccRegulation.provisionalTerminusName} (TP)`
+                                : selectedStationSiel?.dir1Label ??
+                                  stations[stations.length - 1]?.name ??
+                                  'Voie 1';
                           const dir2Name =
-                            selectedStationSiel?.dir2Label ??
-                            stations[0]?.name ??
-                            'Voie 2';
+                            pccRegulation.interruptionZoneMaxS != null &&
+                            st.s > pccRegulation.interruptionZoneMaxS &&
+                            pccRegulation.interruptionDownstreamTpName
+                              ? `${pccRegulation.interruptionDownstreamTpName} (TP)`
+                              : selectedStationSiel?.dir2Label ??
+                                stations[0]?.name ??
+                                'Voie 2';
                           const oppPax = st.oppositePlatformPassengers ?? 0;
                           return (
                             <div className="space-y-1.5 rounded-lg border border-slate-800 bg-[#101822] p-2">

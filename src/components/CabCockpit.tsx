@@ -58,6 +58,9 @@ import { SandboxModal } from './SandboxModal';
 import { SpeedometerDial } from './SpeedometerDial';
 import { WalkingControls } from './WalkingControls';
 import { triggerHaptic } from '../sim/hapticUtility';
+import { CareerMissionDef, CareerProfile } from '../sim/careerData';
+import { CareerEvaluationSummary } from '../sim/careerScoring';
+import { useCareerTracker } from '../hooks/useCareerTracker';
 
 interface CabCockpitProps {
   initialLineId?: LineId;
@@ -68,6 +71,9 @@ interface CabCockpitProps {
   realismLevel: RealismLevel;
   initialRole?: PlayerRole;
   fastClockEnabled?: boolean;
+  careerMission?: CareerMissionDef | null;
+  careerProfile?: CareerProfile;
+  onCompleteCareerEvaluation?: (updatedProfile: CareerProfile, evaluation: CareerEvaluationSummary) => void;
   onExitToBriefing: () => void;
 }
 
@@ -101,6 +107,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   realismLevel,
   initialRole = 'DRIVER',
   fastClockEnabled = false,
+  careerMission = null,
+  careerProfile,
+  onCompleteCareerEvaluation,
   onExitToBriefing,
 }) => {
   const workerProxyRef = useRef<SimWorkerProxy | null>(null);
@@ -168,6 +177,45 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     }
     prevEmergencyRef.current = isEmerg;
   }, [snapshot.tram.isEmergencyBrake]);
+
+  // Configure le terminus provisoire de la mission Carrière au démarrage
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !careerMission) return;
+    if (careerMission.isProvisionalTerminus) {
+      engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
+    }
+    requestUiSync();
+  }, [careerMission]);
+
+  const careerTracker = useCareerTracker({
+    mission: careerMission ?? null,
+    profile: careerProfile ?? {
+      driverName: 'Conducteur',
+      xp: 0,
+      safetyPoints: 12,
+      recyclageRequired: false,
+      completedMissionIds: [],
+      bestScores: {},
+      bestGrades: {},
+      totalServices: 0,
+      totalDistanceKm: 0,
+      totalIncidentsResolved: 0,
+      unlockedLines: ['T9'],
+      history: [],
+    },
+    snapshot,
+    onCompleteEvaluation: (updated, evalSummary) => {
+      onCompleteCareerEvaluation?.(updated, evalSummary);
+    },
+    onTargetTerminusReached: () => {
+      const engine = engineRef.current;
+      if (engine) {
+        engine.status = 'FINISHED';
+        syncUiNow();
+      }
+    },
+  });
 
   // Main simulation & FPS-capped cab canvas render loop
   useEffect(() => {
@@ -575,6 +623,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         case 'KeyG':
           triggerHaptic('HORN');
           engine.ringGong();
+          careerTracker.notifyGongPressed();
           break;
         case 'KeyH':
           triggerHaptic('HORN');
@@ -804,6 +853,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       realismLevel,
       { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
     );
+    if (careerMission?.isProvisionalTerminus) {
+      engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
+    }
+    careerTracker.resetTracker();
     requestUiSync();
   };
 
@@ -926,6 +979,28 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               );
             })}
           </div>
+
+          {careerMission && (
+            <div
+              title={`${careerMission.code} · ${careerMission.title} (${careerMission.startStationName} → ${careerMission.targetTerminusName})`}
+              className="flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/55 px-2.5 font-mono-tabular text-[11px] font-bold text-amber-100 whitespace-nowrap"
+            >
+              <span className="hidden md:inline text-amber-300">{careerMission.code}</span>
+              <span>{careerTracker.liveScore}/100</span>
+              <span className="hidden sm:inline text-slate-400">·</span>
+              <span
+                className={`hidden sm:inline ${
+                  (careerProfile?.safetyPoints ?? 12) <= 3
+                    ? 'text-red-300'
+                    : (careerProfile?.safetyPoints ?? 12) <= 7
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                }`}
+              >
+                {careerProfile?.safetyPoints ?? 12}/12 Séc.
+              </span>
+            </div>
+          )}
 
           <button
             type="button"
@@ -1179,7 +1254,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                     <canvas ref={sideCamCanvasRef} className="block h-full w-full" />
                     <div className="pointer-events-none absolute left-2 top-2 rounded border border-emerald-500/40 bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-emerald-300">
                       {atPlatformStation
-                        ? `QUAI : ${atPlatformStation.platformPassengers} VOY. · À BORD : ${tram.passengerCount}`
+                        ? `QUAI : ${
+                            tram.activeCab === 'B'
+                              ? (atPlatformStation.oppositePlatformPassengers ?? 0)
+                              : atPlatformStation.platformPassengers
+                          } VOY. · À BORD : ${tram.passengerCount}`
                         : 'STATION'}
                     </div>
                     {(() => {
@@ -2128,6 +2207,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onClick={() => {
                 triggerHaptic('HORN');
                 engine.ringGong();
+                careerTracker.notifyGongPressed();
               }}
               className="flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/75 px-2 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700 active:scale-95"
             >
@@ -2489,6 +2569,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         <MissionSummaryModal
           snapshot={snapshot}
           isPause={snapshot.status === 'PAUSED'}
+          careerEvaluation={careerMission ? careerTracker.evaluation : null}
           onResume={() => {
             engine.status = 'RUNNING';
             syncUiNow();

@@ -794,8 +794,10 @@ export function buildRouteData(
       dwellSeconds: def.dwellSeconds,
       crowdLevel: def.crowdLevel,
       platformPassengers: def.platformPassengers,
+      oppositePlatformPassengers: def.platformPassengers,
       paxPer30Sec: def.paxPer30Sec,
       paxAccumTimerSec: (idx * 7.3) % 30,
+      paxAccumOppTimerSec: ((idx + 3) * 7.3) % 30,
       lastServedSimSec: 0,
     };
   });
@@ -1026,28 +1028,65 @@ export function buildRouteData(
     return true;
   };
   intersections.forEach((sig) => {
-    if ((sig.kind === 'PEDESTRIAN' || sig.kind === 'PEDESTRIAN_R25') && sig.s > 40) {
-      const sCand = sig.s - 32;
-      if (isTrackSignClear(sCand)) {
-        signs.push({
-          id: `gong-${sig.id}`,
-          s: sCand,
-          kind: 'GONG',
-          label: 'G',
-        });
+    if (sig.kind === 'PEDESTRIAN' || sig.kind === 'PEDESTRIAN_R25') {
+      if (sig.s > 40) {
+        const sCand = sig.s - 32;
+        if (isTrackSignClear(sCand)) {
+          signs.push({
+            id: `gong-${sig.id}`,
+            s: sCand,
+            kind: 'GONG',
+            label: 'G',
+            lateralX: 2.5,
+            faceDir: -1,
+          });
+        }
       }
-    } else if (sig.hasSwitchIndicator && sig.s > 55) {
-      let sCand = sig.s - 42;
-      if (!isTrackSignClear(sCand)) {
-        sCand = sig.s - 68;
+      if (sig.s < TOTAL_LINE_LENGTH_M - 40) {
+        const sCandRev = sig.s + 32;
+        if (isTrackSignClear(sCandRev)) {
+          signs.push({
+            id: `gong-${sig.id}-rev`,
+            s: sCandRev,
+            kind: 'GONG',
+            label: 'G',
+            lateralX: -6.1,
+            faceDir: 1,
+          });
+        }
       }
-      if (isTrackSignClear(sCand)) {
-        signs.push({
-          id: `sw-${sig.id}`,
-          s: sCand,
-          kind: 'SWITCH_AHEAD',
-          label: 'AIG',
-        });
+    } else if (sig.hasSwitchIndicator) {
+      if (sig.s > 55) {
+        let sCand = sig.s - 42;
+        if (!isTrackSignClear(sCand)) {
+          sCand = sig.s - 68;
+        }
+        if (isTrackSignClear(sCand)) {
+          signs.push({
+            id: `sw-${sig.id}`,
+            s: sCand,
+            kind: 'SWITCH_AHEAD',
+            label: 'AIG',
+            lateralX: 2.5,
+            faceDir: -1,
+          });
+        }
+      }
+      if (sig.s < TOTAL_LINE_LENGTH_M - 55) {
+        let sCandRev = sig.s + 42;
+        if (!isTrackSignClear(sCandRev)) {
+          sCandRev = sig.s + 68;
+        }
+        if (isTrackSignClear(sCandRev)) {
+          signs.push({
+            id: `sw-${sig.id}-rev`,
+            s: sCandRev,
+            kind: 'SWITCH_AHEAD',
+            label: 'AIG',
+            lateralX: -6.1,
+            faceDir: 1,
+          });
+        }
       }
     }
   });

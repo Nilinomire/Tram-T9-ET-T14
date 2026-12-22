@@ -293,8 +293,10 @@ export function buildT14RouteData(
       dwellSeconds: def.dwellSeconds,
       crowdLevel: def.crowdLevel,
       platformPassengers: def.platformPassengers,
+      oppositePlatformPassengers: def.platformPassengers,
       paxPer30Sec: def.paxPer30Sec,
       paxAccumTimerSec: (idx * 9.5) % 30,
+      paxAccumOppTimerSec: ((idx + 2) * 9.5) % 30,
       lastServedSimSec: 0,
     };
   });

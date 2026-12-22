@@ -51,7 +51,7 @@ import {
   WorkZoneState,
 } from '../../sim/types';
 
-export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { dist: number; draw: () => void }[], maxDrawDist: number, ctx: CanvasRenderingContext2D, cam: Camera3D, st: RouteStation, sStart: number, sEnd: number, xTrackEdge: number, xOuterEdge: number, isActivePlayerPlatform: boolean, timeMs: number, platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE', returnBoardedDone: boolean, rainIntensity: number, destinationLabel: string, dayFactor: number, sielInfo?: StationSielInfo) {
+export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { dist: number; draw: () => void }[], maxDrawDist: number, ctx: CanvasRenderingContext2D, cam: Camera3D, st: RouteStation, sStart: number, sEnd: number, xTrackEdge: number, xOuterEdge: number, isActivePlayerPlatform: boolean, timeMs: number, platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE', returnBoardedDone: boolean, rainIntensity: number, destinationLabel: string, dayFactor: number, sielInfo?: StationSielInfo, isOppositePlatform = false) {
     const dirSign = xOuterEdge > xTrackEdge ? 1 : -1;
     const span = sEnd - sStart;
     const middleS = (sStart + sEnd) * 0.5;
@@ -566,7 +566,8 @@ export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { d
       st,
       isActivePlayerPlatform,
       platformRole,
-      returnBoardedDone
+      returnBoardedDone,
+      isOppositePlatform
     );
     for (let i = 0; i < passengerCount; i++) {
       const t = (i + 1) / (passengerCount + 1);
@@ -595,7 +596,7 @@ export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { d
     }
   }
 
-export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist: number; draw: () => void }[], maxDrawDist: number, ctx: CanvasRenderingContext2D, cam: Camera3D, st: RouteStation, sStart: number, sEnd: number, xTrackEdge: number, xOuterEdge: number, isActivePlayerPlatform: boolean, isPlayerDockedHere: boolean, playerDwellProgress: number, timeMs: number, platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE' = 'NORMAL', returnBoardedDone = false, rainIntensity = 0, destinationLabel = 'Orly – Gaston Viens', dayFactor = 1, sielInfo?: StationSielInfo) {
+export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist: number; draw: () => void }[], maxDrawDist: number, ctx: CanvasRenderingContext2D, cam: Camera3D, st: RouteStation, sStart: number, sEnd: number, xTrackEdge: number, xOuterEdge: number, isActivePlayerPlatform: boolean, isPlayerDockedHere: boolean, playerDwellProgress: number, timeMs: number, platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE' = 'NORMAL', returnBoardedDone = false, rainIntensity = 0, destinationLabel = 'Orly – Gaston Viens', dayFactor = 1, sielInfo?: StationSielInfo, isOppositePlatform = false) {
     if (renderer.lastEngine?.lineId === 'T14') {
       renderer.pushT14PlatformToItems(
         items,
@@ -614,7 +615,8 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
         rainIntensity,
         destinationLabel,
         dayFactor,
-        sielInfo
+        sielInfo,
+        isOppositePlatform
       );
       return;
     }
@@ -1584,7 +1586,8 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
       st,
       isActivePlayerPlatform,
       platformRole,
-      returnBoardedDone
+      returnBoardedDone,
+      isOppositePlatform
     );
 
     const coatColors = ['#0EA5E9', '#E2E8F0', '#F59E0B', '#6366F1', '#10B981', '#EC4899', '#334155'];
@@ -1738,11 +1741,16 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
     });
   }
 
-export function getVisiblePlatformPassengerCountImpl(renderer: CabViewRenderer, st: RouteStation | undefined, isActivePlayerPlatform: boolean, platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE', suppressWaiting: boolean) : number {
+export function getVisiblePlatformPassengerCountImpl(renderer: CabViewRenderer, st: RouteStation | undefined, isActivePlayerPlatform: boolean, platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE', suppressWaiting: boolean, isOppositePlatform = false) : number {
     if (!st || suppressWaiting || platformRole === 'ARRIVAL_ONLY') {
       return 0;
     }
-    const rawPassengers = Math.max(0, st.platformPassengers ?? 0);
+    const rawPassengers = Math.max(
+      0,
+      isOppositePlatform
+        ? (st.oppositePlatformPassengers ?? 0)
+        : (st.platformPassengers ?? 0)
+    );
     const basePassengers =
       rawPassengers === 0
         ? 0

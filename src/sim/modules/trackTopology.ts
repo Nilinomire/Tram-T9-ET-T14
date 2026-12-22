@@ -258,6 +258,7 @@ export function isolateProvisionalCutOffImpl(engine: TramSimulationEngine, provT
     for (const st of engine.stations) {
       if (st.s > provTermS + 5) {
         st.platformPassengers = 0;
+        st.oppositePlatformPassengers = 0;
         engine.refreshStationDynamicMeta(st);
       }
     }

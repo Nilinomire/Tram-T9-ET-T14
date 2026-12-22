@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Award,
   Clock,
   CloudLightning,
   CloudRain,
@@ -48,9 +49,20 @@ import {
   RealismLevel,
   WeatherMode,
 } from '../sim/types';
+import {
+  CareerMissionDef,
+  CareerProfile,
+} from '../sim/careerData';
+import { CareerHubPanel } from './CareerHubPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface BriefingScreenProps {
+  gameMode: 'CAREER' | 'SANDBOX';
+  onChangeGameMode: (mode: 'CAREER' | 'SANDBOX') => void;
+  careerProfile: CareerProfile;
+  onUpdateDriverName: (name: string) => void;
+  onResetCareerProfile: () => void;
+  onStartCareerMission: (mission: CareerMissionDef) => void;
   lineId: LineId;
   direction: Direction;
   weatherMode: WeatherMode;
@@ -138,6 +150,12 @@ function getTimeLightingLabel(hourDecimal: number): { label: string; isNight: bo
 }
 
 export const BriefingScreen: React.FC<BriefingScreenProps> = ({
+  gameMode,
+  onChangeGameMode,
+  careerProfile,
+  onUpdateDriverName,
+  onResetCareerProfile,
+  onStartCareerMission,
   lineId,
   direction,
   weatherMode,
@@ -246,12 +264,12 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
           </span>
         </div>
 
-        <div className="hidden items-center gap-4 text-xs text-slate-400 md:flex">
-          <span>{lineCfg.rollingStockShort}</span>
-          <span aria-hidden="true">·</span>
-          <span>{lineCfg.lengthLabel}</span>
-          <span aria-hidden="true">·</span>
-          <span>{lineCfg.topologyLabel}</span>
+        <div className="hidden min-w-0 items-center gap-3 whitespace-nowrap text-xs text-slate-400 md:flex">
+          <span className="shrink-0">{lineCfg.rollingStockShort}</span>
+          <span aria-hidden="true" className="shrink-0">·</span>
+          <span className="shrink-0">{lineCfg.lengthLabel}</span>
+          <span aria-hidden="true" className="hidden shrink-0 xl:inline">·</span>
+          <span className="hidden truncate xl:inline">{lineCfg.topologyLabel}</span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -267,6 +285,52 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
         </div>
       </header>
 
+      {/* Sélecteur Mode Carrière / Mode Bac à sable */}
+      <nav
+        aria-label="Mode de jeu"
+        className="mx-auto flex max-w-6xl items-center gap-2 border-b border-slate-800/70 px-5 py-2.5"
+      >
+        <button
+          type="button"
+          onClick={() => onChangeGameMode('CAREER')}
+          aria-pressed={gameMode === 'CAREER'}
+          className={`flex min-h-[38px] items-center gap-2 rounded-xl border px-4 py-1.5 text-xs font-bold transition ${
+            gameMode === 'CAREER'
+              ? 'border-sky-400/70 bg-[#0066CC] text-white shadow-sm'
+              : 'border-slate-800 bg-[#121B25] text-slate-300 hover:border-slate-700 hover:text-white'
+          }`}
+        >
+          <Award className="h-4 w-4" />
+          <span>Mode Carrière</span>
+          <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono-tabular text-[10px]">
+            {careerProfile.safetyPoints}/12 Séc.
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeGameMode('SANDBOX')}
+          aria-pressed={gameMode === 'SANDBOX'}
+          className={`flex min-h-[38px] items-center gap-2 rounded-xl border px-4 py-1.5 text-xs font-bold transition ${
+            gameMode === 'SANDBOX'
+              ? 'border-cyan-400/70 bg-cyan-700 text-white shadow-sm'
+              : 'border-slate-800 bg-[#121B25] text-slate-300 hover:border-slate-700 hover:text-white'
+          }`}
+        >
+          <Shuffle className="h-4 w-4" />
+          <span>Mode Bac à sable</span>
+        </button>
+      </nav>
+
+      {gameMode === 'CAREER' ? (
+        <main className="mx-auto max-w-6xl px-5 py-6">
+          <CareerHubPanel
+            profile={careerProfile}
+            onUpdateDriverName={onUpdateDriverName}
+            onResetProfile={onResetCareerProfile}
+            onStartMission={onStartCareerMission}
+          />
+        </main>
+      ) : (
       <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-5 py-6 lg:grid-cols-12">
         {/* Left Column: Mission Setup */}
         <section className="space-y-5 lg:col-span-7">
@@ -775,6 +839,7 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
           </div>
         </aside>
       </main>
+      )}
 
       {/* Modal Réglages Audio (Son ambiant & Voix voyageurs) */}
       {showSettings && (

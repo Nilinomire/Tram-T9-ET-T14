@@ -1,4 +1,5 @@
 import type { TramSimulationEngine } from '../tramEngine';
+import { computeDoorBlockProbability } from '../doorBlockingModel';
 import {
   audioEngine,
   AudioListenerSpec,
@@ -504,20 +505,37 @@ export function rollBotStationIncidentImpl(engine: TramSimulationEngine, tramLab
         : engine.sandbox.incidentFrequency === 'LOW'
           ? 0.42
           : 1.0;
-    const overloaded = paxCount >= 265 || platformPax > 8 || boarded > 52;
-    const doorChance = (overloaded ? 0.045 : 0.006) * incScale;
+    const maxPax = engine.isSingleTrack ? 260 : 300;
+    const baseOpenDurationSec = boarded > 45 ? 9.5 : paxCount >= maxPax * 0.8 ? 11.0 : 15.0;
+    const rawBlockProb = computeDoorBlockProbability({
+      passengerCount: paxCount,
+      maxPassengers: maxPax,
+      platformPassengers: platformPax,
+      doorOpenDurationSec: baseOpenDurationSec,
+      closingWarningAnnounced: true,
+      reopenCountAtStop: 0,
+      crowdLevel: isHub ? 'HIGH' : platformPax >= 25 ? 'MEDIUM' : 'LOW',
+    });
+    // Atténuation modérée pour la flotte IA afin d'éviter la paralysie globale tout en reflétant l'affluence réelle
+    const doorChance = Math.min(0.45, rawBlockProb * 0.32 * incScale);
     const roll = Math.random();
 
     if (roll < doorChance) {
-      const useIsolate = overloaded && Math.random() < 0.45;
+      const blockedDoorsCount =
+        rawBlockProb >= 0.45 ? 2 : 1;
+      const useIsolate = paxCount >= maxPax * 0.82 && Math.random() < 0.38;
       const choiceLabel = useIsolate
         ? 'Isolation vantail au carré (P4)'
-        : 'Réarmement boucle portes depuis cabine';
-      const delayTimer = useIsolate ? 9 + Math.random() * 4 : 5 + Math.random() * 3.5;
-      const delayedReason = overloaded
+        : blockedDoorsCount > 1
+          ? `Réouverture ${blockedDoorsCount} portes bloquées`
+          : 'Réouverture porte bloquée voyageur';
+      const delayTimer = useIsolate
+        ? 10 + Math.random() * 5
+        : (blockedDoorsCount > 1 ? 7.5 : 5.0) + Math.random() * 3.5;
+      const delayedReason = useIsolate
         ? `Rame bondée à ${stationName} : ${choiceLabel}`
-        : `Défaut porte à ${stationName} : ${choiceLabel}`;
-      engine.notifyBotIncidentDecision(tramLabel, sPos, 'Défaut porte IA', choiceLabel);
+        : `Porte(s) bloquée(s) à ${stationName} (${Math.round(rawBlockProb * 100)}%) : ${choiceLabel}`;
+      engine.notifyBotIncidentDecision(tramLabel, sPos, 'Blocage porte IA', choiceLabel);
       return {
         delayTimer,
         delayedReason,
@@ -1790,7 +1808,9 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
       const idealSpacingOppM = Math.max(580, Math.min(3400, headwaySecOpp * 7.8));
       const oppRecMode = opp.recoveryRegulationMode ?? 'NONE';
       const oppRecStopsLeft = opp.recoveryHoldStopsLeft ?? 0;
-      const oppPlatCrowded = targetStationObj ? targetStationObj.platformPassengers >= 34 : false;
+      const oppPlatCrowded = targetStationObj
+        ? (targetStationObj.oppositePlatformPassengers ?? 0) >= 34
+        : false;
       if (oppRecMode !== 'NONE' && oppRecStopsLeft <= 1 && oppLeaderGapM >= idealSpacingOppM * 0.76) {
         opp.recoveryRegulationMode = 'NONE';
         opp.recoveryHoldStopsLeft = 0;
@@ -2074,8 +2094,8 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
               opp.s,
               targetStationObj!.name,
               opp.passengerCount ?? 95,
-              targetStationObj!.platformPassengers,
-              10,
+              targetStationObj!.oppositePlatformPassengers ?? 0,
+              oppBoard,
               isHub
             );
             if (incOutcome.delayTimer > 0) opp.delayTimer = incOutcome.delayTimer;

@@ -2154,7 +2154,11 @@ export class CabViewRenderer {
           ? Math.abs(tram.s - (st.s - tramLenM)) <= 11
           : Math.abs(tram.s - st.s) <= 11);
       const returnBoardedDone =
-        tram.activeCab === 'B' && tram.departureAuthorized && tram.doorState === 'CLOSED';
+        (isTerm || isCabBTpSt) &&
+        Math.abs(tram.s - st.s) < 95 &&
+        tram.activeCab === 'B' &&
+        tram.departureAuthorized &&
+        tram.doorState === 'CLOSED';
       const suppressForPartialOrHlp = engine.evacuatedEmptyRun;
       const leftRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE' = isOrigin
         ? 'ARRIVAL_ONLY'
@@ -2223,7 +2227,8 @@ export class CabViewRenderer {
           weather.rainIntensity,
           reverseDest,
           tod.dayFactor,
-          stSiel
+          stSiel,
+          true
         );
       }
       const rightDestLabel = isT14Line && tram.activeCab === 'B' ? reverseDest : forwardDest;
@@ -2246,7 +2251,8 @@ export class CabViewRenderer {
         weather.rainIntensity,
         rightDestLabel,
         tod.dayFactor,
-        stSiel
+        stSiel,
+        isT14Line && tram.activeCab === 'B'
       );
 
       if (!isT14Line && (st.order === 1 || isPhysicalEnd || st.id === 'porte-de-choisy')) {
@@ -2988,9 +2994,10 @@ export class CabViewRenderer {
     rainIntensity: number,
     destinationLabel: string,
     dayFactor: number,
-    sielInfo?: StationSielInfo
+    sielInfo?: StationSielInfo,
+    isOppositePlatform = false
   ) {
-    return pushT14PlatformToItemsImpl(this, items, maxDrawDist, ctx, cam, st, sStart, sEnd, xTrackEdge, xOuterEdge, isActivePlayerPlatform, timeMs, platformRole, returnBoardedDone, rainIntensity, destinationLabel, dayFactor, sielInfo);
+    return pushT14PlatformToItemsImpl(this, items, maxDrawDist, ctx, cam, st, sStart, sEnd, xTrackEdge, xOuterEdge, isActivePlayerPlatform, timeMs, platformRole, returnBoardedDone, rainIntensity, destinationLabel, dayFactor, sielInfo, isOppositePlatform);
   }
 
   public pushPlatformToItems(
@@ -3012,9 +3019,10 @@ export class CabViewRenderer {
     rainIntensity = 0,
     destinationLabel = 'Orly – Gaston Viens',
     dayFactor = 1,
-    sielInfo?: StationSielInfo
+    sielInfo?: StationSielInfo,
+    isOppositePlatform = false
   ) {
-    return pushPlatformToItemsImpl(this, items, maxDrawDist, ctx, cam, st, sStart, sEnd, xTrackEdge, xOuterEdge, isActivePlayerPlatform, isPlayerDockedHere, playerDwellProgress, timeMs, platformRole, returnBoardedDone, rainIntensity, destinationLabel, dayFactor, sielInfo);
+    return pushPlatformToItemsImpl(this, items, maxDrawDist, ctx, cam, st, sStart, sEnd, xTrackEdge, xOuterEdge, isActivePlayerPlatform, isPlayerDockedHere, playerDwellProgress, timeMs, platformRole, returnBoardedDone, rainIntensity, destinationLabel, dayFactor, sielInfo, isOppositePlatform);
   }
 
   public drawTerminusTurnoutRails(
@@ -3406,9 +3414,10 @@ export class CabViewRenderer {
     st: RouteStation | undefined,
     isActivePlayerPlatform: boolean,
     platformRole: 'NORMAL' | 'ARRIVAL_ONLY' | 'TERMINUS_DEPARTURE',
-    suppressWaiting: boolean
+    suppressWaiting: boolean,
+    isOppositePlatform = false
   ): number {
-    return getVisiblePlatformPassengerCountImpl(this, st, isActivePlayerPlatform, platformRole, suppressWaiting);
+    return getVisiblePlatformPassengerCountImpl(this, st, isActivePlayerPlatform, platformRole, suppressWaiting, isOppositePlatform);
   }
 
   /**
