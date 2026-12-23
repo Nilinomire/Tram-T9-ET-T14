@@ -433,6 +433,7 @@ export class TramSimulationEngine {
   public aiProvisionalCooldownSec = 140;
   public farVehicleDtAccum = 0;
   public farParallelDtAccum = 0;
+  public passengerTickAccum = 0;
   public cachedPlayerDelaySec = 0;
   public cachedPlayerDelaySimSec = -999;
   public cachedPlayerDelayS = -999;
@@ -4286,6 +4287,27 @@ export class TramSimulationEngine {
 
   public updateVisibleIncidents(dt: number) {
     return updateVisibleIncidentsImpl(this, dt);
+  }
+
+  public cleanup() {
+    this.aheadTrams.length = 0;
+    this.oppositeTrams.length = 0;
+    this.visibleIncidents.length = 0;
+    this.t3aTrams.length = 0;
+    this.pccDecisionLog.length = 0;
+    this.sielCache.clear();
+    this.schedDelayCalcAtSec.clear();
+    this.paceAssignedAtSec.clear();
+    this.pccFastTramIds.clear();
+    this.passedTrackFeatureS.clear();
+    this.passengerTickAccum = 0;
+    this.farVehicleDtAccum = 0;
+    this.farParallelDtAccum = 0;
+    this.toast = null;
+    this.pccMessage = null;
+    if (!this.isWorkerHost) {
+      audioEngine.cleanup();
+    }
   }
 }
 

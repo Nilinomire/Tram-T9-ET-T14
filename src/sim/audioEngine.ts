@@ -1251,6 +1251,45 @@ class TramAudioEngine {
     return { isSpeaking: this.isSpeaking, pendingCount: this.speechQueue.length };
   }
 
+  public cleanup() {
+    this.clearSpeechQueue();
+    this.workerEventQueue.length = 0;
+    this.timeScale = 1;
+    const now = this.ctx?.currentTime ?? 0;
+    for (const slot of this.extVoiceSlots) {
+      slot.active = false;
+      slot.endTime = 0;
+      try {
+        slot.slotGain.gain.cancelScheduledValues(now);
+        slot.slotGain.gain.setValueAtTime(0, now);
+      } catch {
+        // Ignore disconnected nodes
+      }
+    }
+    for (const slot of this.intVoiceSlots) {
+      slot.active = false;
+      slot.endTime = 0;
+      try {
+        slot.slotGain.gain.cancelScheduledValues(now);
+        slot.slotGain.gain.setValueAtTime(0, now);
+      } catch {
+        // Ignore disconnected nodes
+      }
+    }
+    for (const ch of this.aiExtChannels) {
+      try {
+        ch.masterGain.gain.cancelScheduledValues(now);
+        ch.masterGain.gain.setValueAtTime(0, now);
+        ch.railGain.gain.setValueAtTime(0, now);
+        ch.invGain.gain.setValueAtTime(0, now);
+        ch.brakeGain.gain.setValueAtTime(0, now);
+      } catch {
+        // Ignore disconnected nodes
+      }
+    }
+    this.updateContinuous(0, 0, 0, 0, false, true, false, 0, false, 0);
+  }
+
   public setMuted(muted: boolean) {
     this.muted = muted;
     this.syncMasterGain();

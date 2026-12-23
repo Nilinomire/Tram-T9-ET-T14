@@ -53,6 +53,7 @@ export const CAREER_STORAGE_KEY = 'tram_career_profile_v1';
 
 export type CareerGrade = 'S' | 'A' | 'B' | 'C';
 export type CareerMissionDifficulty = 'Formation' | 'Standard' | 'Soutenu' | 'Expert';
+export type CareerStartType = 'PLATFORM' | 'DEPOT' | 'RELIEF';
 
 export interface CareerMissionDef {
   id: string;
@@ -82,6 +83,7 @@ export interface CareerMissionDef {
   isRecycling?: boolean;
   startsFromDepot?: boolean;
   endsAtDepot?: boolean;
+  startType?: CareerStartType;
 }
 
 export const RECYCLING_MISSION: CareerMissionDef = {
@@ -145,6 +147,7 @@ export const CAREER_MISSIONS: CareerMissionDef[] = [
     ],
     requiredMissionIds: [],
     startsFromDepot: true,
+    startType: 'DEPOT',
   },
   {
     id: 't9-pointe-am-choisy',
@@ -232,6 +235,7 @@ export const CAREER_MISSIONS: CareerMissionDef[] = [
       'Assurer l’arrivée propre à Orly T4',
     ],
     requiredMissionIds: ['t9-pluie-vitry-rouget'],
+    startType: 'RELIEF',
   },
   {
     id: 't9-pointe-soir-paris13',
@@ -320,6 +324,8 @@ export const CAREER_MISSIONS: CareerMissionDef[] = [
       'Arriver à Couilly - Saint-Germain sans faute',
     ],
     requiredMissionIds: ['t9-brouillard-incidents'],
+    startsFromDepot: true,
+    startType: 'DEPOT',
   },
   {
     id: 't14-vallee-morin-express',
@@ -378,6 +384,7 @@ export const CAREER_MISSIONS: CareerMissionDef[] = [
       'Ramener la rame à Esbly pour la correspondance Ligne P',
     ],
     requiredMissionIds: ['t14-vallee-morin-express'],
+    startType: 'RELIEF',
   },
   {
     id: 't9-rentree-depot-nuit',
@@ -426,6 +433,8 @@ export interface CareerServiceRecord {
   isRecycling?: boolean;
   r17Infractions: number;
   collisions: number;
+  instructorActive?: boolean;
+  ecoScorePct?: number;
 }
 
 export interface CareerProfile {

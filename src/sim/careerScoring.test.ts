@@ -7,11 +7,13 @@ import {
   isMissionUnlocked,
 } from './careerData';
 import {
+  computeEcoDrivingSummary,
   computeLiveCareerScore,
   createCareerScoreState,
   finalizeCareerEvaluation,
   recordCollision,
   recordEarlyDeparture,
+  recordEcoDrivingStep,
   recordFaultReset,
   recordHarshBrake,
   recordIncidentHandled,
@@ -19,12 +21,13 @@ import {
   recordOverspeedStep,
   recordPreventiveAnnouncement,
   recordR17Infraction,
+  recordSkippedStation,
   recordStationStopEvaluation,
   updateUnjustifiedDelayPenalty,
 } from './careerScoring';
 
-test('scoring starts at 100 and applies all 4 criteria accurately', () => {
-  const s = createCareerScoreState();
+test('scoring starts at 100, keeps gong neutral, penalizes skipped stations and delays > 2 min', () => {
+  const s = createCareerScoreState(false);
   assert.equal(computeLiveCareerScore(s), 100);
 
   // Security penalties
@@ -35,12 +38,14 @@ test('scoring starts at 100 and applies all 4 criteria accurately', () => {
   recordOverspeedStep(s, 8, 2.2, 12);
   assert.equal(s.securityDelta, -54);
 
+  // Gong must NOT add or remove points
   recordMissedGong(s, 'R25', 15);
-  assert.equal(s.securityDelta, -57);
+  assert.equal(s.securityDelta, -54);
+  assert.equal(s.bonusXp, 0);
 
   // Comfort
   recordHarshBrake(s, 'FU', 20);
-  recordStationStopEvaluation(s, 'Vitry', 0.35, true, 30);
+  recordStationStopEvaluation(s, 'Vitry', 0.35, true, 30, true);
   assert.equal(s.comfortDelta, -4); // -5 + 1
 
   // Precision & Punctuality
@@ -49,10 +54,21 @@ test('scoring starts at 100 and applies all 4 criteria accurately', () => {
   assert.equal(s.precisionDelta, -5); // +3 - 8
   recordEarlyDeparture(s, 'Rouget', 15, 70);
   assert.equal(s.precisionDelta, -15);
-  updateUnjustifiedDelayPenalty(s, 125, true, 90); // justified -> 0 penalty
-  assert.equal(s.precisionDelta, -15);
-  updateUnjustifiedDelayPenalty(s, 125, false, 95); // 2 min -> -4
-  assert.equal(s.precisionDelta, -19);
+  // Saut d'arrêt
+  recordSkippedStation(s, 'Carle - Darthé', 75);
+  assert.equal(s.precisionDelta, -27); // -15 - 12
+  // Retard ≤ 2 min : 0 pénalité
+  updateUnjustifiedDelayPenalty(s, 120, false, 80);
+  assert.equal(s.precisionDelta, -27);
+  // Retard > 2 min justifié : 0 pénalité
+  updateUnjustifiedDelayPenalty(s, 185, true, 90);
+  assert.equal(s.precisionDelta, -27);
+  // Retard 2m05 non justifié : -2 pt
+  updateUnjustifiedDelayPenalty(s, 125, false, 95);
+  assert.equal(s.precisionDelta, -29);
+  // Retard 3m05 non justifié : -2 pt supplémentaire (-4 total)
+  updateUnjustifiedDelayPenalty(s, 185, false, 100);
+  assert.equal(s.precisionDelta, -31);
 
   // Procedures
   recordPreventiveAnnouncement(s, 'Fermeture portes', 100);
@@ -60,6 +76,55 @@ test('scoring starts at 100 and applies all 4 criteria accurately', () => {
   recordFaultReset(s, 'Disjoncteur', 120);
   assert.equal(s.proceduresDelta, 10); // +2 +5 +3
   assert.equal(s.bonusXp, 12 + 5 + 15 + 30 + 20);
+});
+
+test('instructor mode applies stricter tolerances and doubles XP on pass', () => {
+  const profile = createDefaultCareerProfile();
+  const mission = CAREER_MISSIONS[0];
+
+  const baseState = createCareerScoreState(false);
+  recordStationStopEvaluation(baseState, 'Vitry', 0.4, true, 20);
+  assert.equal(baseState.exactStops, 1);
+
+  const instState = createCareerScoreState(true);
+  // +2 km/h exceeds instructor +1 km/h tolerance
+  recordOverspeedStep(instState, 2, 1.2, 10);
+  assert.equal(instState.securityDelta, -3);
+  // 0.40m misses instructor ±35cm exact stop
+  recordStationStopEvaluation(instState, 'Vitry', 0.4, true, 20);
+  assert.equal(instState.exactStops, 0);
+
+  const cleanInst = createCareerScoreState(true);
+  recordStationStopEvaluation(cleanInst, 'Rouget', 0.2, true, 40, true);
+  const { evaluation } = finalizeCareerEvaluation(
+    profile,
+    mission,
+    cleanInst,
+    5.0,
+    0,
+    CAREER_MISSIONS
+  );
+  assert.equal(evaluation.instructorActive, true);
+  assert.equal(evaluation.passed, true);
+  assert.ok(evaluation.instructorBonusXp > 0);
+  assert.equal(evaluation.xpEarned, evaluation.instructorBonusXp * 2);
+});
+
+test('eco-driving tracks consumed/regenerated kWh and rewards coasting', () => {
+  const s = createCareerScoreState(false);
+  // 20s traction at 80 kN, 10 m/s
+  recordEcoDrivingStep(s, 80, 10, 0.7, false, 0, 20);
+  // 30s coasting with regen
+  recordEcoDrivingStep(s, 0, 8, 0, true, 1.8, 30);
+  recordStationStopEvaluation(s, 'Vitry', 0.25, true, 55, true);
+
+  const eco = computeEcoDrivingSummary(s);
+  assert.ok(eco.energyConsumedKwh > 4);
+  assert.ok(eco.energyRegeneratedKwh >= 1.5);
+  assert.ok(eco.netEnergyKwh < eco.energyConsumedKwh);
+  assert.equal(eco.coastingPct, 60);
+  assert.ok(eco.ecoScorePct >= 75);
+  assert.ok(eco.ecoXpBonus >= 25);
 });
 
 test('dropping safety points to 0 locks normal services and enforces recycling', () => {
@@ -83,7 +148,6 @@ test('dropping safety points to 0 locks normal services and enforces recycling',
   assert.equal(isMissionUnlocked(CAREER_MISSIONS[0], updatedProfile), false);
   assert.equal(isMissionUnlocked(RECYCLING_MISSION, updatedProfile), true);
 
-  // Passing recycling cleanly restores 6 safety points
   const recycleState = createCareerScoreState();
   recordStationStopEvaluation(recycleState, 'Vitry', 0.2, true, 20);
   const res = finalizeCareerEvaluation(

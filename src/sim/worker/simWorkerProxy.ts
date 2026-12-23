@@ -415,6 +415,10 @@ export class SimWorkerProxy {
     this.disposed = true;
     this.worker?.terminate();
     this.worker = null;
+    this.cachedSielMap = {};
+    this.fallbackEngine?.cleanup();
+    this.fallbackEngine = null;
+    audioEngine.cleanup();
   }
 
   public setSimulationStatus(nextStatus: 'BRIEFING' | 'RUNNING' | 'PAUSED' | 'FINISHED') {

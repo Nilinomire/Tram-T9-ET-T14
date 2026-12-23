@@ -471,6 +471,16 @@ export const CareerHubPanel: React.FC<CareerHubPanelProps> = ({
                       <span className="rounded border border-slate-700 bg-[#0B1117] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
                         {mission.difficulty}
                       </span>
+                      {mission.startType === 'DEPOT' && (
+                        <span className="rounded border border-sky-500/45 bg-sky-950/55 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                          Dépôt · Check-list
+                        </span>
+                      )}
+                      {mission.startType === 'RELIEF' && (
+                        <span className="rounded border border-indigo-400/45 bg-indigo-950/55 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                          Relève à quai
+                        </span>
+                      )}
                       {mission.isProvisionalTerminus && (
                         <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
                           Terminus prov.

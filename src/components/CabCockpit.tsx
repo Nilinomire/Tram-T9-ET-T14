@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCircle2,
   ChevronRight,
+  ClipboardCheck,
   Clock,
   CloudRain,
   Compass,
@@ -94,7 +95,7 @@ const WEATHER_CYCLE: WeatherMode[] = ['DRY', 'LIGHT_RAIN', 'STORM', 'FOG', 'ICE'
  * - Caméra quai / rétroviseur : 1.0 (surface réduite).
  */
 export const DPR_CAP_MOBILE_CAB = 1.25;
-export const DPR_CAP_DESKTOP_CAB = 1.6;
+export const DPR_CAP_DESKTOP_CAB = 1.25;
 export const DPR_CAP_MOBILE_CAM = 1.0;
 export const DPR_CAP_DESKTOP_CAM = 1.0;
 
@@ -178,12 +179,15 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     prevEmergencyRef.current = isEmerg;
   }, [snapshot.tram.isEmergencyBrake]);
 
-  // Configure le terminus provisoire de la mission Carrière au démarrage
+  // Configure le terminus provisoire et le démarrage Relève à quai (à pied) en mode Carrière
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !careerMission) return;
     if (careerMission.isProvisionalTerminus) {
       engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
+    }
+    if (careerMission.startType === 'RELIEF') {
+      engine.standUpFromSeat();
     }
     requestUiSync();
   }, [careerMission]);
@@ -493,7 +497,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       }
 
       uiSyncAccum += dt;
-      const uiInterval = isFastScale ? 0.08 : 0.2;
+      // Limite stricte des mises à jour d'état React (HUD / pupitre / SAEIV) à 10 Hz maximum
+      const uiInterval = isFastScale ? 0.1 : 0.2;
       if (uiSyncRequestedRef.current || (!isFrozenStatus && uiSyncAccum >= uiInterval)) {
         uiSyncAccum = 0;
         uiSyncRequestedRef.current = false;
@@ -521,7 +526,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         cancelAnimationFrame(lookRafRef.current);
         lookRafRef.current = null;
       }
-      audioEngine.updateContinuous(0, 0, 0, 0, false, true, false, 0, false, 0);
+      audioEngine.cleanup();
+      cabRendererRef.current.resetGraphicsCaches();
       workerProxyRef.current?.dispose();
     };
   }, []);
@@ -856,7 +862,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     if (careerMission?.isProvisionalTerminus) {
       engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
     }
-    careerTracker.resetTracker();
+    if (careerMission?.startType === 'RELIEF') {
+      engine.standUpFromSeat();
+    }
+    careerTracker.resetTracker(careerMission ?? null);
     requestUiSync();
   };
 
@@ -999,6 +1008,16 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               >
                 {careerProfile?.safetyPoints ?? 12}/12 Séc.
               </span>
+              {careerTracker.instructorActive && (
+                <span
+                  title="Contrôle Qualité / Instructeur à bord : tolérances renforcées, réussite ×2 XP"
+                  className="ml-0.5 inline-flex items-center gap-1 rounded bg-indigo-500/35 px-1.5 py-0.5 text-[10px] font-bold text-indigo-100"
+                >
+                  <ClipboardCheck className="h-3 w-3" />
+                  <span className="hidden lg:inline">Instructeur</span>
+                  <span>×2</span>
+                </span>
+              )}
             </div>
           )}
 
@@ -1459,6 +1478,81 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </div>
           )}
 
+          {/* Check-list prise de service au dépôt (Carrière) */}
+          {careerMission &&
+            careerTracker.isDepotMission &&
+            !careerTracker.depotChecklistComplete &&
+            snapshot.status === 'RUNNING' && (
+              <div className="pointer-events-auto absolute left-3 top-3 z-20 w-[236px] rounded-xl border border-sky-400/55 bg-[#0B1117]/92 p-3 shadow-xl">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-sky-300">
+                    <ClipboardCheck className="h-3.5 w-3.5" />
+                    Check-list dépôt
+                  </div>
+                  <span className="font-mono-tabular text-[10px] font-semibold text-slate-400">
+                    {
+                      Object.values(careerTracker.depotChecklist).filter(Boolean)
+                        .length
+                    }
+                    /4
+                  </span>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {(
+                    [
+                      { key: 'pantograph', label: 'Pantographe / 750V' },
+                      { key: 'brakeTest', label: 'Test de frein' },
+                      { key: 'gong', label: 'Essai gong' },
+                      { key: 'saeiv', label: 'Contrôle SAEIV' },
+                    ] as const
+                  ).map((item) => {
+                    const done = careerTracker.depotChecklist[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          audioEngine.init();
+                          if (item.key === 'pantograph' && !tram.powered) {
+                            engine.powerOnTram();
+                          } else if (item.key === 'gong') {
+                            engine.ringGong();
+                            careerTracker.notifyGongPressed();
+                          } else if (item.key === 'saeiv') {
+                            setSaeivFocusSeq((n) => n + 1);
+                          }
+                          careerTracker.markDepotCheckItem(item.key);
+                          requestUiSync();
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition ${
+                          done
+                            ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-200'
+                            : 'border-slate-700 bg-slate-900/80 text-slate-200 hover:border-sky-400/60'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        <CheckCircle2
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            done ? 'text-emerald-400' : 'text-slate-600'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+          {/* Bandeau discret de démarrage Relève à quai */}
+          {careerMission &&
+            careerTracker.isReliefMission &&
+            isWalking &&
+            telemetry.distanceKm < 0.05 && (
+              <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-xl border border-indigo-400/60 bg-indigo-950/90 px-3.5 py-2 text-xs font-semibold text-indigo-100 shadow-lg">
+                Relève à quai · Montez en cabine pour reprendre le service
+              </div>
+            )}
+
           {/* Interface Marche / Mode libre / SIEL / Changement de cabine */}
           {isWalking && (
             <WalkingControls
@@ -1764,21 +1858,25 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             focusPccTrigger={saeivFocusSeq}
             onPlayAnnouncement={(presetId) => {
               audioEngine.init();
+              careerTracker.notifySaeivChecked();
               engine.playCustomAnnouncement(presetId);
               requestUiSync();
             }}
             onResolveIncident={(optionId) => {
               audioEngine.init();
+              careerTracker.notifySaeivChecked();
               engine.resolveRadioIncident(optionId);
               requestUiSync();
             }}
             onCallPcc={() => {
               audioEngine.init();
+              careerTracker.notifySaeivChecked();
               engine.callPcc();
               requestUiSync();
             }}
             onRequestPriority={() => {
               audioEngine.init();
+              careerTracker.notifySaeivChecked();
               engine.requestSignalPriorityFromPcc();
               requestUiSync();
             }}

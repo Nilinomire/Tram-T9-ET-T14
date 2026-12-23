@@ -146,9 +146,14 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       engine.updatePlayerTramAutopilot(dt);
     }
 
-    // 2c. Accumulation dynamique des voyageurs sur tous les quais (cadence groupée pour x4/x6/x8)
+    // 2c. Accumulation dynamique des voyageurs sur tous les quais (découplée à 10 Hz max, sans impact IA)
     if (worldAiDt > 0) {
-      engine.updateStationPassengers(worldAiDt * clockMult);
+      engine.passengerTickAccum += worldAiDt * clockMult;
+      if (engine.passengerTickAccum >= 0.1) {
+        const paxDt = engine.passengerTickAccum;
+        engine.passengerTickAccum = 0;
+        engine.updateStationPassengers(paxDt);
+      }
     }
 
     // 3. Door state machine, crowd dwell & passenger obstruction incident + auto-clear delay

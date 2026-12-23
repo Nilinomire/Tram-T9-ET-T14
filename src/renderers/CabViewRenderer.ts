@@ -2067,8 +2067,8 @@ export class CabViewRenderer {
       });
     }
 
-    const cullMinS = cam.camS - maxDrawDist - 95;
-    const cullMaxS = cam.camS + maxDrawDist + 95;
+    const cullMinS = isDriving ? cam.camS - 55 : cam.camS - maxDrawDist - 55;
+    const cullMaxS = cam.camS + (isDriving ? Math.min(350, maxDrawDist + 10) : maxDrawDist + 45);
 
     // Panneaux TIV vitesse (jamais sur les quais ni devant les signaux, sans chevauchement)
     this.placedSignRightS.length = 0;

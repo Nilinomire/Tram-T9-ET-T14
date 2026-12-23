@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  ClipboardCheck,
   Home,
+  Leaf,
   Play,
   RotateCcw,
   Shield,
@@ -108,12 +110,26 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
           </div>
 
           {/* Alertes / Promotions / Déblocages */}
-          {(ev.recyclageTriggered ||
+          {(ev.instructorActive ||
+            ev.recyclageTriggered ||
             ev.recyclingPassed ||
             ev.rankedUp ||
             ev.unlockedLine ||
             ev.newlyUnlockedMissions.length > 0) && (
             <div className="mt-4 space-y-2">
+              {ev.instructorActive && (
+                <div className="flex items-center justify-between gap-2.5 rounded-xl border border-indigo-400/60 bg-indigo-950/45 px-3.5 py-2.5 text-xs font-semibold text-indigo-100">
+                  <div className="flex items-center gap-2">
+                    <ClipboardCheck className="h-4 w-4 shrink-0 text-indigo-300" />
+                    <span>
+                      <strong>Contrôle Qualité / Instructeur</strong> présent à bord (tolérances renforcées).
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded bg-indigo-500/30 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-indigo-100">
+                    {ev.instructorBonusXp > 0 ? `×2 XP (+${ev.instructorBonusXp})` : 'Bonus ×2 non validé'}
+                  </span>
+                </div>
+              )}
               {ev.recyclageTriggered && (
                 <div className="flex items-center gap-2.5 rounded-xl border border-red-500/60 bg-red-950/45 px-3.5 py-2.5 text-xs font-semibold text-red-100">
                   <ShieldAlert className="h-4 w-4 shrink-0 text-red-400" />
@@ -237,6 +253,52 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
               <div className="text-right font-mono-tabular text-[11px] text-slate-400">
                 {ev.previousSafetyPoints} →{' '}
                 <strong className="text-white">{ev.newSafetyPoints}/12</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Éco-conduite (kWh & Marche sur l'erre) */}
+          <div className="mt-3 rounded-xl border border-emerald-800/60 bg-emerald-950/20 p-3.5">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-300">
+                <Leaf className="h-3.5 w-3.5" />
+                Éco-conduite & Énergie
+              </div>
+              <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-emerald-200">
+                {ev.ecoSummary.ecoRating} · {ev.ecoSummary.ecoScorePct}/100
+                {ev.ecoSummary.ecoXpBonus > 0 ? ` (+${ev.ecoSummary.ecoXpBonus} XP)` : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-800/90 bg-[#0B1117]/80 px-2.5 py-2">
+                <div className="text-[10px] text-slate-400">Consommée</div>
+                <div className="font-mono-tabular font-bold text-amber-200">
+                  {ev.ecoSummary.energyConsumedKwh.toFixed(2)} kWh
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800/90 bg-[#0B1117]/80 px-2.5 py-2">
+                <div className="text-[10px] text-slate-400">Régénérée</div>
+                <div className="font-mono-tabular font-bold text-emerald-300">
+                  {ev.ecoSummary.energyRegeneratedKwh.toFixed(2)} kWh{' '}
+                  <span className="text-[10px] font-normal text-slate-400">
+                    ({ev.ecoSummary.regenPct}%)
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800/90 bg-[#0B1117]/80 px-2.5 py-2">
+                <div className="text-[10px] text-slate-400">Bilan net</div>
+                <div className="font-mono-tabular font-bold text-sky-200">
+                  {ev.ecoSummary.netEnergyKwh.toFixed(2)} kWh
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-800/90 bg-[#0B1117]/80 px-2.5 py-2">
+                <div className="text-[10px] text-slate-400">Marche sur l’erre</div>
+                <div className="font-mono-tabular font-bold text-emerald-200">
+                  {ev.ecoSummary.coastingPct}%{' '}
+                  <span className="text-[10px] font-normal text-slate-400">
+                    ({ev.ecoSummary.coastingSec}s)
+                  </span>
+                </div>
               </div>
             </div>
           </div>
