@@ -1,3 +1,9 @@
+/**
+ * Rôle : Gère la circulation, les arrêts, les portes et les retours en terminus des rames IA (sens aller et retour) ainsi que le trafic routier parallèle.
+ * Lit : engine (tram, stations, intersections, pccRegulation, météo), constants, t9LineData, lineRegistry, signalStateMachine, doorBlockingModel, passengerManager, trafficManager, weatherManager.
+ * Modifie : engine.aheadTrams, engine.oppositeTrams, engine.parallelCars, engine.stations (flux voyageurs IA), et le journal/événements audio.
+ * Ne doit pas : Dessiner sur un canvas, manipuler le DOM/React ou modifier directement la physique de la rame du joueur.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import { computeDoorBlockProbability } from '../doorBlockingModel';
 import {

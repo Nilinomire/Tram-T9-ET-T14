@@ -1,3 +1,9 @@
+/**
+ * Rôle : Fournit les primitives de projection 3D/2D (boîtes, quads découpés, quads texturés sans déformation lointaine) et la texture animée des écrans PIS voyageurs T9.
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), displaySettings (FOV), t9LineData, t14Renderer, types.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D et les textures hors-écran en cache sur renderer.
+ * Ne doit pas : Modifier l'état de la simulation ni appeler directement React ou l'audio.
+ */
 import { computeFocalPxFromFov, getSavedFovDeg } from '../../sim/displaySettings';
 import { drawT9SielBoard, type CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
@@ -707,25 +713,34 @@ export function renderSaloonPisTextureImpl(
 
     drawHeader('ARRÊT EN COURS', `Dir. ${destName}`);
 
-    // Pulsing emerald/cyan side door opening chevrons
-    const chevAlpha = 0.55 + 0.45 * pulse;
-    const chevShift = Math.sin(tSec * 6.5) * 4;
+    // Pulsing emerald/cyan side door opening chevrons inside padded side zone
+    const chevAlpha = 0.6 + 0.4 * pulse;
+    const chevShift = Math.sin(tSec * 6.5) * 3.2;
     if (extras?.doorSide === 'LEFT' || extras?.doorSide === 'RIGHT') {
       const isLeft = extras.doorSide === 'LEFT';
-      const baseX = isLeft ? 48 - chevShift : iw - 48 + chevShift;
+      const boxX = isLeft ? 16 : iw - 74;
       const dir = isLeft ? -1 : 1;
       c.save();
+      c.fillStyle = 'rgba(16, 185, 129, 0.22)';
+      c.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.roundRect(boxX, 72, 58, 66, 12);
+      c.fill();
+      c.stroke();
+
+      const centerX = boxX + 29 + dir * chevShift;
       c.globalAlpha *= chevAlpha;
       c.strokeStyle = '#34D399';
       c.lineWidth = 5;
       c.lineCap = 'round';
       c.lineJoin = 'round';
       for (let i = 0; i < 2; i++) {
-        const ox = baseX + dir * i * 14;
+        const ox = centerX + dir * (i * 13 - 6);
         c.beginPath();
-        c.moveTo(ox - dir * 10, 76);
-        c.lineTo(ox + dir * 2, 98);
-        c.lineTo(ox - dir * 10, 120);
+        c.moveTo(ox - dir * 7, 86);
+        c.lineTo(ox + dir * 4, 105);
+        c.lineTo(ox - dir * 7, 124);
         c.stroke();
       }
       c.restore();
@@ -751,7 +766,7 @@ export function renderSaloonPisTextureImpl(
 
     c.fillStyle = '#FFFFFF';
     c.font = '900 38px "Outfit", sans-serif';
-    c.fillText(stopDisplayName, iw * 0.5, 110, iw - 140);
+    c.fillText(stopDisplayName, iw * 0.5, 108, iw - 190);
 
     c.restore();
   }

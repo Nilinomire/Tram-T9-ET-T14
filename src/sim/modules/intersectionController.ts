@@ -1,3 +1,9 @@
+/**
+ * Rôle : Simule les feux R17, passages piétons R25, passages à niveau T14, aiguillages de tiroirs, signal de sortie dépôt Orly, croisement T3a et demandes de détection (boucle, gong, arrêt proche).
+ * Lit : engine (tram, aheadTrams, oppositeTrams, intersections, terminusSwitch, originSwitch), signalStateMachine, t9LineData, lineRegistry, collisionProcedure.
+ * Modifie : engine.intersections, engine.t3aTrams, engine.t3aSignalAspect, engine.terminusSwitch, engine.originSwitch, engine.orlyDepotSignal et engine.visibleIncidents (trafic routier).
+ * Ne doit pas : Dessiner sur un canvas, appeler directement React ou coder en dur des positions de station hors des données de ligne.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import { shouldBlockStationExitR17 } from '../collisionProcedure';
 import {

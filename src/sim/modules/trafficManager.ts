@@ -1,3 +1,9 @@
+/**
+ * Rôle : Évalue le niveau de perturbation du trafic (nominal, perturbé, très perturbé) à partir des intervalles et des retards cumulés.
+ * Lit : AheadTram, PccRegulationState (types.ts) et evaluateDisruptionLevel (signalStateMachine.ts).
+ * Modifie : Aucun état global (retourne le diagnostic de perturbation).
+ * Ne doit pas : Importer TramSimulationEngine, dessiner, jouer de l'audio ou accéder à React/DOM.
+ */
 import { DisruptionLevel, evaluateDisruptionLevel } from '../signalStateMachine';
 import { AheadTram, PccRegulationState } from '../types';
 

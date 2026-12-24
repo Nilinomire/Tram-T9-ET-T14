@@ -1,3 +1,9 @@
+/**
+ * Rôle : Définit les types et constantes internes partagés entre les sous-modules de rendu cabine (Camera3D, ProjectedPoint, CameraOverride, RainDrop).
+ * Lit : Aucune dépendance.
+ * Modifie : Aucun état (types et constantes de géométrie de rendu).
+ * Ne doit pas : Importer la simulation, l'audio, React ou exécuter du dessin Canvas.
+ */
 export interface RainDrop {
   x: number;
   y: number;

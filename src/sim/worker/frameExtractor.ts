@@ -1,3 +1,9 @@
+/**
+ * Rôle : Extrait et sérialise de façon légère le paquet géométrique statique et chaque image d'état (WorkerRenderFrame) envoyés du worker au thread principal.
+ * Lit : engine (TramSimulationEngine), types, workerTypes.
+ * Modifie : Aucun état dans engine (produit de nouvelles structures sérialisables).
+ * Ne doit pas : Dessiner, accéder à window/DOM/React ou conserver des références mutables vers engine.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import type { StationSielInfo } from '../types';
 import type { WorkerGeometryBundle, WorkerRenderFrame } from './workerTypes';

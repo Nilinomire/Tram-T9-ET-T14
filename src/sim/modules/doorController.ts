@@ -1,3 +1,9 @@
+/**
+ * Rôle : Pilote l'ouverture, la fermeture, l'isolation, le verrouillage et le blocage réaliste des portes passagers et cabine (G1/D1).
+ * Lit : engine (tram, stations, météo, nextStationIndex), doorBlockingModel, passengerManager, signalStateMachine, audioEngine, data/announcements.
+ * Modifie : engine.tram (doorState, doorLeft/RightOpenings, doorLeft/RightStates, isolated*Doors, blockedDoor*, doorsLocked, passengerCount) et signaux de sortie de station.
+ * Ne doit pas : Ouvrir ou déverrouiller les portes lorsque le tramway est en mouvement, ni dessiner ou appeler React directement.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import {
   audioEngine,

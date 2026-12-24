@@ -1,3 +1,9 @@
+/**
+ * Rôle : Dessine le ciel, les nuages volumétriques, le soleil/lune/étoiles, les tranches de décor urbain et les terminus remarquables (dont Aéroport d'Orly reconstruit).
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), engine (météo, heure, stations, segments), cabTypes, t9LineData, t14Renderer.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D et le tableau items (tri de profondeur).
+ * Ne doit pas : Modifier l'état de simulation, coder en dur des positions de station hors RouteStation, ni appeler React.
+ */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import {

@@ -1,3 +1,9 @@
+/**
+ * Rôle : Centralise les constantes physiques partagées par les modules de simulation (gravité, limites, seuils).
+ * Lit : Aucune dépendance.
+ * Modifie : Aucun état (constantes pures en lecture seule).
+ * Ne doit pas : Importer des modules de simulation, de rendu, d'audio ou d'interface React.
+ */
 export const GRAVITY = 9.81;
 export const EMPTY_MASS_KG = 56000;
 export const TRAM_LENGTH_M = 45;

@@ -1,3 +1,9 @@
+/**
+ * Rôle : Proxy côté thread principal exposant la même API que TramSimulationEngine, synchronisant l'état reçu du Web Worker (avec repli local hors navigateur/sans Worker) et rejouant les événements audio.
+ * Lit : WorkerOutboundMessage (workerTypes), audioEngine, frameExtractor, snapshotUtils, lineRegistry, t9LineData, trackTopology.
+ * Modifie : Son cache miroir local (frame, geometry, snapshot), la file de messages vers le worker et déclenche audioEngine côté client.
+ * Ne doit pas : Dessiner sur Canvas ou faire tourner une physique divergente lorsque le worker est actif.
+ */
 import {
   audioEngine,
   AudioListenerSpec,

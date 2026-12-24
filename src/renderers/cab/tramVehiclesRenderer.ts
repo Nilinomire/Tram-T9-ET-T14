@@ -1,3 +1,9 @@
+/**
+ * Rôle : Dessine la rame joueur (extérieur, intérieur, cabines isolées étanches, pupitre/siège, écrans PIS 3D épais, voyageurs 3D assis/debout), les rames IA, les véhicules routiers et les scènes d'incident.
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), engine (tram, aheadTrams, oppositeTrams, parallelCars, visibleIncidents), cabBulkhead, cabPrimitives, passenger3D, t14Renderer.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D, le tableau items et les caches d'animation visuelle PIS/textures sur renderer.
+ * Ne doit pas : Modifier la physique/collision de la simulation, plaquer des rectangles 2D hors perspective sur les vitres ou appeler React.
+ */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import type { SaloonPisInfo } from './cabPrimitives';
@@ -3270,6 +3276,25 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
 
     const isAtStop = renderer.saloonPisStopBlend > 0.4;
     const isT14Line = renderer.lastEngine?.lineId === 'T14';
+    const activeCabForPis = renderer.lastEngine?.tram.activeCab ?? 'A';
+    const firstVisScr = screenPositions.find((p) => p.rz > 0.1);
+    const viewingAlongCab = firstVisScr
+      ? activeCabForPis === 'A'
+        ? cam.camS < firstVisScr.sScr
+        : cam.camS > firstVisScr.sScr
+      : true;
+    const orientedDoorSide: 'LEFT' | 'RIGHT' | null =
+      pisInfo?.doorSide === 'LEFT'
+        ? viewingAlongCab
+          ? 'LEFT'
+          : 'RIGHT'
+        : pisInfo?.doorSide === 'RIGHT'
+          ? viewingAlongCab
+            ? 'RIGHT'
+            : 'LEFT'
+          : null;
+    const orientedPisInfo = pisInfo ? { ...pisInfo, doorSide: orientedDoorSide } : undefined;
+
     const pisTex =
       powered && anyScreenVisible
         ? isT14Line
@@ -3281,7 +3306,7 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
               stopDisplayName,
               isAtStop,
               {
-                doorSide: pisInfo?.doorSide,
+                doorSide: orientedDoorSide,
                 serviceModeLabel: pisInfo?.serviceModeLabel,
                 timeMs,
                 distToNextM: pisInfo?.distToNextM,
@@ -3297,49 +3322,77 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
               slideIdx,
               transT,
               stopEase,
-              pisInfo
+              orientedPisInfo
             )
         : null;
 
     for (const { sScr, cx, rz } of screenPositions) {
       if (rz <= 0.1) continue;
+      const housingHalfD = 0.055; // 11 cm thick double-sided extruded chassis
+      const screenFaceS = cam.camS < sScr ? sScr - housingHalfD - 0.005 : sScr + housingHalfD + 0.005;
+      const bezelFaceS = cam.camS < sScr ? sScr - housingHalfD - 0.002 : sScr + housingHalfD + 0.002;
       saloonDecorItems.push({
         dist: rz,
         draw: () => {
-          for (const sx of [-0.35, 0.35]) {
-            renderer.drawClippedLine(
+          // Twin rigid aluminum suspension struts anchoring the chassis to the ceiling
+          for (const sx of [-0.36, 0.36]) {
+            renderer.drawWorldBox(
               ctx,
               cam,
-              cam.projectRaw(cx + sx, 2.72, sScr),
-              cam.projectRaw(cx + sx, 2.56, sScr),
+              cx + sx - 0.025,
+              cx + sx + 0.025,
+              2.56,
+              2.72,
+              sScr - 0.032,
+              sScr + 0.032,
               '#475569',
-              1.8
+              '#1E293B',
+              '#64748B',
+              '#94A3B8',
+              0.5
             );
           }
+          // Solid 3D extruded casing (gives unmistakable depth from every angle)
+          renderer.drawWorldBox(
+            ctx,
+            cam,
+            cx - 0.625,
+            cx + 0.625,
+            2.185,
+            2.575,
+            sScr - housingHalfD,
+            sScr + housingHalfD,
+            '#1E293B',
+            '#0F172A',
+            '#334155',
+            '#475569',
+            0.9
+          );
+          // Metallic accent bevel frame on the visible face
           renderer.drawClippedQuad(
             ctx,
             cam,
             [
-              cam.projectRaw(cx - 0.61, 2.56, sScr),
-              cam.projectRaw(cx + 0.61, 2.56, sScr),
-              cam.projectRaw(cx + 0.61, 2.2, sScr),
-              cam.projectRaw(cx - 0.61, 2.2, sScr),
+              cam.projectRaw(cx - 0.605, 2.555, bezelFaceS),
+              cam.projectRaw(cx + 0.605, 2.555, bezelFaceS),
+              cam.projectRaw(cx + 0.605, 2.205, bezelFaceS),
+              cam.projectRaw(cx - 0.605, 2.205, bezelFaceS),
             ],
-            '#0F172A',
-            '#334155',
-            1.0
+            '#0B1220',
+            '#64748B',
+            1.1
           );
           if (pisTex) {
-            renderer.drawTexturedQuadCross(ctx, cam, pisTex, sScr, cx - 0.57, cx + 0.57, 2.22, 2.54, 2);
+            renderer.drawTexturedQuadCross(ctx, cam, pisTex, screenFaceS, cx - 0.57, cx + 0.57, 2.22, 2.54, 2);
           } else {
             renderer.drawClippedQuad(
               ctx,
               cam,
               [
-                cam.projectRaw(cx - 0.57, 2.54, sScr),
-                cam.projectRaw(cx + 0.57, 2.54, sScr),
-                cam.projectRaw(cx + 0.57, 2.22, sScr),
-                cam.projectRaw(cx - 0.57, 2.22, sScr),
+                cam.projectRaw(cx - 0.57, 2.54, screenFaceS),
+                cam.projectRaw(cx + 0.57, 2.54, screenFaceS),
+                cam.projectRaw(cx + 0.57, 2.22, screenFaceS),
+                cam.projectRaw(cx - 0.57, 2.22, screenFaceS),
               ],
               powered ? '#082F49' : '#090D12'
             );

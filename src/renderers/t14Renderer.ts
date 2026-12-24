@@ -463,24 +463,35 @@ export function drawT14SaloonPisTexture(
 
     c.fillStyle = '#FFFFFF';
     c.font = '900 36px "Outfit", sans-serif';
-    c.fillText(stopDisplayName.toUpperCase(), w * 0.5, 112, w - 130);
+    c.fillText(stopDisplayName.toUpperCase(), w * 0.5, 108, w - 190);
 
     if (extras?.doorSide === 'LEFT' || extras?.doorSide === 'RIGHT') {
       const isLeft = extras.doorSide === 'LEFT';
-      const shift = Math.sin(tSec * 6.5) * 4;
-      const bx = isLeft ? 48 - shift : w - 48 + shift;
+      const boxX = isLeft ? 16 : w - 74;
+      const shift = Math.sin(tSec * 6.5) * 3.2;
       const dir = isLeft ? -1 : 1;
+      c.save();
+      c.fillStyle = 'rgba(16, 185, 129, 0.22)';
+      c.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.roundRect(boxX, 72, 58, 66, 12);
+      c.fill();
+      c.stroke();
+      const centerX = boxX + 29 + dir * shift;
       c.strokeStyle = '#34D399';
       c.lineWidth = 5;
       c.lineCap = 'round';
+      c.lineJoin = 'round';
       for (let i = 0; i < 2; i++) {
-        const ox = bx + dir * i * 14;
+        const ox = centerX + dir * (i * 13 - 6);
         c.beginPath();
-        c.moveTo(ox - dir * 10, 80);
-        c.lineTo(ox + dir * 2, 102);
-        c.lineTo(ox - dir * 10, 124);
+        c.moveTo(ox - dir * 7, 86);
+        c.lineTo(ox + dir * 4, 105);
+        c.lineTo(ox - dir * 7, 124);
         c.stroke();
       }
+      c.restore();
       c.fillStyle = '#6EE7B7';
       c.font = '800 13px "Outfit", sans-serif';
       c.fillText(isLeft ? 'DESCENTE À GAUCHE' : 'DESCENTE À DROITE', w * 0.5, 160);

@@ -1,3 +1,9 @@
+/**
+ * Rôle : Calcule les échanges voyageurs (montées, descentes, flux quai par sens) selon la charge et l'état des portes.
+ * Lit : RouteStation (types.ts) et paramètres numériques fournis par l'appelant.
+ * Modifie : Aucun état global (utilitaires purs retournant des résultats d'échange ou des compteurs).
+ * Ne doit pas : Importer TramSimulationEngine, dessiner, jouer de l'audio ou accéder à React/DOM.
+ */
 import { RouteStation } from '../types';
 
 export class PassengerManager {

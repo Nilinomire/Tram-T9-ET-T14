@@ -1,3 +1,9 @@
+/**
+ * Rôle : Dessine les rails, traverses, ballast/gazon, caténaires/LAC, signaux R17/R25/TIV, passages à niveau T14, aiguillages et halos lumineux.
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), engine (segments, intersections, signs, speedZones, terminusSwitch, originSwitch, météo), t9LineData, t14Renderer.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D, le tableau items et le cache de textures de panneaux.
+ * Ne doit pas : Calculer les changements d'état de signalisation (lecture seule), modifier engine ou appeler React.
+ */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import {

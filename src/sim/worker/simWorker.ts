@@ -1,3 +1,9 @@
+/**
+ * Rôle : Point d'entrée du Web Worker hébergeant TramSimulationEngine hors du thread UI et traitant START_RUN, STEP, CALL, SET_STATUS et GET_SIEL.
+ * Lit : WorkerInboundMessage (workerTypes), audioEngine (mode capture), frameExtractor, tramEngine.
+ * Modifie : L'instance engine hébergée dans le worker et poste WorkerOutboundMessage vers le thread principal.
+ * Ne doit pas : Accéder au DOM, à Canvas ou à React, ni jouer de l'audio WebAudio directement dans le worker.
+ */
 import { audioEngine } from '../audioEngine';
 import { TramSimulationEngine } from '../tramEngine';
 import { extractWorkerGeometry, extractWorkerRenderFrame } from './frameExtractor';

@@ -1,3 +1,9 @@
+/**
+ * Rôle : Orchestre le PCC (Poste de Commande Centralisé), l'IA de régulation, les interruptions locales, les terminus provisoires sélectifs, le saut d'arrêt et les consignes d'allure.
+ * Lit : engine (tram, aheadTrams, oppositeTrams, stations, intersections, pccRegulation), trafficManager, passengerManager, weatherManager, signalStateMachine, data/pccMessages.
+ * Modifie : engine.pccRegulation, engine.playerShortTurnStationId, engine.pendingPlayerPaceMode, engine.pccFastTramIds, engine.pccDecisionLog, engine.evacuatedEmptyRun et les messages PCC.
+ * Ne doit pas : Dessiner, appeler l'interface React directement ni couper toute la ligne lors d'un simple retard isolé.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import {
   audioEngine,

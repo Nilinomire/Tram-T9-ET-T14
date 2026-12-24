@@ -1,3 +1,9 @@
+/**
+ * Rôle : Fournit la géométrie voie/courbes/coordonnées des cabines, la résolution du terminus actif, le changement de cabine (A/B) et les vérifications de voie unique T14.
+ * Lit : engine (tram, stations, segments, lineId, direction, playerShortTurnStationId), lineRegistry, t9LineData.
+ * Modifie : engine.tram (activeCab, direction, onDepartureTrack, lateralX uniquement si keepAutopilot), engine.terminusSwitch, engine.originSwitch et les horaires de retour.
+ * Ne doit pas : Téléporter la rame vers la voie opposée lors d'un changement manuel de cabine, ni dessiner ou appeler React.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import {
   audioEngine,

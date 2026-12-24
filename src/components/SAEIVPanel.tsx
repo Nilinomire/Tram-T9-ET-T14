@@ -591,7 +591,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
 
   return (
     <div
-      className={`flex h-[170px] sm:h-[182px] min-w-[310px] flex-1 overflow-hidden rounded-xl border border-slate-700/90 bg-[#0B121B] transition-opacity ${
+      className={`flex h-[170px] sm:h-[182px] min-w-[310px] flex-1 overflow-hidden rounded-xl border-2 border-slate-700/90 bg-[#0B121B] ring-1 ring-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_0_#060B12,0_6px_14px_rgba(0,0,0,0.55)] transition-opacity ${
         tram.powered ? 'opacity-100' : 'opacity-75'
       }`}
     >

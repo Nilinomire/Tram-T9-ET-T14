@@ -1,3 +1,9 @@
+/**
+ * Rôle : Gère les profils physiques météo (adhérence μ, visibilité, pluie, brouillard, gel), le cycle dynamique et la temporisation des éclairs/tonnerres.
+ * Lit : ActiveWeather, WeatherMode, WeatherState (types.ts).
+ * Modifie : L'objet WeatherState transmis ainsi que ses propres compteurs internes (dynamicIdx, stormThunderTimer, targetWeather).
+ * Ne doit pas : Importer TramSimulationEngine, dessiner, jouer directement des sons (l'appelant joue le tonnerre) ou accéder à React/DOM.
+ */
 import { ActiveWeather, WeatherMode, WeatherState } from '../types';
 
 export interface WeatherProfile {

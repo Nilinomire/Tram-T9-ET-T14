@@ -1,3 +1,9 @@
+/**
+ * Rôle : Gère le mode à pied/voyageur (déplacements, caméra, collisions quais/mobiliers/pupitre/siège/cloisons cabines, montée/descente, interactions portes/réparation et audio spatialisé à pied).
+ * Lit : engine (walk, tram, stations, segments, aheadTrams, oppositeTrams, visibleIncidents), cabBulkhead, audioEngine, lineRegistry.
+ * Modifie : engine.walk (s, x, y, yaw, pitch, insideTram, ridingTramId), engine.cabLookYaw/Pitch et engine.tram.controlMode lors d'une prise/sortie de poste.
+ * Ne doit pas : Traverser la cloison cabine fermée, le pupitre ou la chaise, ni dessiner ou appeler React directement.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import {
   audioEngine,

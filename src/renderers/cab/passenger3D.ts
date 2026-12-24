@@ -1,3 +1,9 @@
+/**
+ * Rôle : Dessine les voyageurs articulés en 3D (debout sur quai/en rame et assis strictement sur leurs sièges) avec LOD distance et sans shadowBlur coûteux.
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), coordonnées/graine/météo/luminosité transmises en paramètres.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D (aucun état persistant).
+ * Ne doit pas : Modifier l'état de la simulation, utiliser shadowBlur ou importer React.
+ */
 import type { Camera3D } from './cabTypes';
 import type { CabViewRenderer } from '../CabViewRenderer';
 

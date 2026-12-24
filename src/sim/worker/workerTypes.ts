@@ -1,3 +1,9 @@
+/**
+ * Rôle : Définit le contrat TypeScript des messages entrants/sortants et de la frame de rendu échangés entre simWorker et simWorkerProxy.
+ * Lit : types.ts et AudioWorkerEvent (audioEngine.ts).
+ * Modifie : Aucun état (types uniquement).
+ * Ne doit pas : Contenir de logique runtime, d'imports DOM/React ou d'effets de bord.
+ */
 import type { AudioWorkerEvent } from '../audioEngine';
 import type {
   ActiveRadioIncident,

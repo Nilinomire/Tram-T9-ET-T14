@@ -296,17 +296,17 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           />
         )}
 
-        {/* Direction chevron while moving */}
+        {/* Direction chevron while moving (clean clearance between open door leaf and platform edge) */}
         {(status === 'OPENING' || status === 'CLOSING') && (
           <path
             d={
               status === 'OPENING'
                 ? isLeftSide
-                  ? `M ${cx - 3} ${wallY - 9} L ${cx} ${wallY - 13} L ${cx + 3} ${wallY - 9}`
-                  : `M ${cx - 3} ${wallY + 9} L ${cx} ${wallY + 13} L ${cx + 3} ${wallY + 9}`
+                  ? `M ${cx - 3.2} 10 L ${cx} 6.2 L ${cx + 3.2} 10`
+                  : `M ${cx - 3.2} 66 L ${cx} 69.8 L ${cx + 3.2} 66`
                 : isLeftSide
-                  ? `M ${cx - 3} ${wallY - 13} L ${cx} ${wallY - 9} L ${cx + 3} ${wallY - 13}`
-                  : `M ${cx - 3} ${wallY + 13} L ${cx} ${wallY + 9} L ${cx + 3} ${wallY + 13}`
+                  ? `M ${cx - 3.2} 6.2 L ${cx} 10 L ${cx + 3.2} 6.2`
+                  : `M ${cx - 3.2} 69.8 L ${cx} 66 L ${cx + 3.2} 69.8`
             }
             fill="none"
             stroke="#FDE047"
@@ -377,11 +377,11 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
 
       {/* Full Citadis Door Schematic (zoomé + porte cabine G1/D1 cliquable) */}
       <div className="relative my-0.5 flex items-center justify-center">
-        <svg viewBox="2 4 252 68" className="h-[88px] w-full">
+        <svg viewBox="2 0 252 76" className="h-[88px] w-full">
           {/* Side Indicators */}
           <text
             x="4"
-            y="14"
+            y="10"
             fill={
               openSide === 'LEFT' ||
               openSide === 'BOTH' ||
@@ -399,7 +399,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           </text>
           <text
             x="4"
-            y="69"
+            y="72"
             fill={
               openSide === 'RIGHT' ||
               openSide === 'BOTH' ||
@@ -419,10 +419,10 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           {/* Platform Side Proximity Highlight */}
           {platformSideHint === 'LEFT' && (
             <line
-              x1="30"
-              y1="8"
+              x1="34"
+              y1="3.5"
               x2="210"
-              y2="8"
+              y2="3.5"
               stroke="#38BDF8"
               strokeWidth="2"
               strokeDasharray="4 3"
@@ -431,10 +431,10 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
           )}
           {platformSideHint === 'RIGHT' && (
             <line
-              x1="30"
-              y1="68"
+              x1="34"
+              y1="72.5"
               x2="210"
-              y2="68"
+              y2="72.5"
               stroke="#38BDF8"
               strokeWidth="2"
               strokeDasharray="4 3"

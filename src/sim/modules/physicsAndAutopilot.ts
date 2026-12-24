@@ -1,3 +1,9 @@
+/**
+ * Rôle : Exécute la physique longitudinale du tramway (traction, freinage, adhérence, éco-conduite, mouvement cabine), le pilotage automatique et l'ordonnancement d'un pas de simulation conduite.
+ * Lit : engine (tram, weather, segments, stations, intersections, aheadTrams, oppositeTrams), weatherManager, collisionProcedure, doorBlockingModel, t9LineData, lineRegistry.
+ * Modifie : engine.tram (vitesse, position s, accélération, énergie kWh, patinage/enrayage), engine.cabMotion, engine.telemetry et déclenche les sous-mises à jour IA/feux/collisions.
+ * Ne doit pas : Dessiner sur un canvas ni manipuler React ; attention : importe runtime nextStationConn depuis ../tramEngine (dépendance circulaire connue).
+ */
 import { nextStationConn, type TramSimulationEngine } from '../tramEngine';
 import { evaluateStationPassThroughRules } from '../collisionProcedure';
 import {

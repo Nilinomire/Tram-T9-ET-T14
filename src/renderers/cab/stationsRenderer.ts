@@ -1,3 +1,9 @@
+/**
+ * Rôle : Dessine les quais T9/T14, abris, totems, valideurs Navigo, automates DAT, panneaux SIEL, repères 45m et voyageurs 3D en attente (dans les deux sens).
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), engine (stations, direction, météo, voyageurs par quai), passenger3D, CabViewRenderer (drawT9SielBoard), t14Renderer.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D, le tableau items et le cache de textures d'enseignes de renderer.
+ * Ne doit pas : Modifier l'état de la simulation, ignorer la symétrie aller/retour ou appeler React.
+ */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import { drawStandingPassenger3D } from './passenger3D';

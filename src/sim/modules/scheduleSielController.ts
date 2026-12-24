@@ -1,3 +1,9 @@
+/**
+ * Rôle : Gère la grille horaire, l'heure de simulation, les retards/avances, le renouvellement dynamique des voyageurs à quai et le calcul des afficheurs SIEL/destinations.
+ * Lit : engine (tram, stations, aheadTrams, oppositeTrams, startMinuteOfDay, sandbox), passengerDemandModel, signalStateMachine, collisionProcedure, lineRegistry, t9LineData.
+ * Modifie : engine.stations (voyageurs en attente par sens, horaires), engine.sielCache, engine.telemetry (retards) et les annonces vocales de station.
+ * Ne doit pas : Dessiner sur un canvas, appeler React ou modifier la vitesse physique du tramway.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import {
   getServiceModeDisplayLabel,

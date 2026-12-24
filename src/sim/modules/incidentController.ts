@@ -1,3 +1,9 @@
+/**
+ * Rôle : Gère les scènes d'incidents visibles, les incidents radio PCC, les détections/procédures de collision (3 niveaux) et le suivi de réparation/remorquage.
+ * Lit : engine (tram, aheadTrams, oppositeTrams, intersections, walk), collisionProcedure, data/incidentCatalog, data/pccMessages, data/toastMessages, audioEngine.
+ * Modifie : engine.visibleIncidents, engine.activeRadioIncident, engine.tram (état avarie/collision, scores), engine.telemetry, engine.pccRegulation et les toasts/logs.
+ * Ne doit pas : Effectuer de rendu graphique ni contourner les contrôles d'état de sécurité sans passer par la procédure de collision.
+ */
 import type { TramSimulationEngine } from '../tramEngine';
 import {
   classifyCollisionSeverity,

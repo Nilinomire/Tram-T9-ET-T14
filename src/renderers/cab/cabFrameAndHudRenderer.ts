@@ -1,3 +1,9 @@
+/**
+ * Rôle : Dessine la couche 2D de premier plan en cabine (pluie/neige sur pare-brise, essuie-glaces, montants, rétroviseurs extérieurs et effets lumineux/vignette).
+ * Lit : renderer (CabViewRenderer), cam (Camera3D), engine (tram, weather, cabMotion), cabTypes, t14Renderer.
+ * Modifie : Uniquement le contexte CanvasRenderingContext2D et les caches de rendu internes de renderer.
+ * Ne doit pas : Modifier l'état de simulation dans engine ni déclencher de mises à jour React.
+ */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import {
