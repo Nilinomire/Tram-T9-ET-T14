@@ -1171,6 +1171,12 @@ export class SimWorkerProxy {
     this.callRemote('recenterWalkLookTowardTarget');
   }
   public interactWalk() { this.callRemote('interactWalk'); }
+  public toggleCabBulkheadDoor(cab?: 'A' | 'B') {
+    this.callRemote('toggleCabBulkheadDoor', cab ?? this.tram.activeCab);
+  }
+  public turnWalk180() {
+    this.adjustWalkLook(Math.PI, 0);
+  }
   public finishMissionNow() { this.callRemote('finishMissionNow'); }
   public toggleSanding() { this.callRemote('toggleSanding'); }
   public cycleWipers() { this.callRemote('cycleWipers'); }

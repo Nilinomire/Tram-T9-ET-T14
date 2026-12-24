@@ -1,5 +1,6 @@
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
+import { drawStandingPassenger3D } from './passenger3D';
 import { drawT9SielBoard } from '../CabViewRenderer';
 import {
   ROUNDABOUT_CENTER_X,
@@ -574,24 +575,10 @@ export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { d
       const passengerS = sStart + 3 + t * (span - 6);
       const passengerX = xTrackEdge + dirSign * (0.9 + (i % 3) * 0.34);
       addItem(passengerS, passengerX, 1.1, () => {
-        const foot = cam.project(passengerX, 0.34, passengerS);
-        const head = cam.project(passengerX, 1.95, passengerS);
-        if (!foot || !head) return;
-        const height = foot.y - head.y;
-        if (height < 4) return;
-        ctx.fillStyle = ['#334155', '#7C4A35', '#315C55', '#D6B66C'][i % 4];
-        ctx.fillRect(foot.x - height * 0.12, head.y + height * 0.25, height * 0.24, height * 0.4);
-        ctx.fillStyle = '#D6A47A';
-        ctx.beginPath();
-        ctx.arc(foot.x, head.y + height * 0.13, height * 0.1, 0, Math.PI * 2);
-        ctx.fill();
-        if (rainIntensity > 0.35 && i % 2 === 0) {
-          ctx.strokeStyle = '#475569';
-          ctx.lineWidth = Math.max(1, height * 0.04);
-          ctx.beginPath();
-          ctx.arc(foot.x, head.y + height * 0.07, height * 0.26, Math.PI, 0);
-          ctx.stroke();
-        }
+        drawStandingPassenger3D(renderer, ctx, cam, passengerX, passengerS, 0.34, i + st.order * 13, timeMs, {
+          rainIntensity,
+          dayFactor,
+        });
       });
     }
   }
@@ -1590,42 +1577,16 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
       isOppositePlatform
     );
 
-    const coatColors = ['#0EA5E9', '#E2E8F0', '#F59E0B', '#6366F1', '#10B981', '#EC4899', '#334155'];
     for (let p = 0; p < visibleCount; p++) {
       const frac = visibleCount > 1 ? p / (visibleCount - 1) : 0.5;
       const pzBase = isRightPlat ? sStart + 3.5 + frac * 48 : sEnd - 3.5 - frac * 48;
       const pz = pzBase + ((p % 3) - 1) * 0.45;
-      const sway = Math.sin(timeMs * 0.002 + p * 1.7) * 0.05;
-      const px = xTrackEdge + dirSign * (0.88 + ((p * 37) % 14) * 0.16) + sway;
+      const px = xTrackEdge + dirSign * (0.90 + ((p * 37) % 14) * 0.15);
       addItem(pz, px, 1.1, () => {
-        const pFoot = cam.project(px, 0.34, pz);
-        const pHead = cam.project(px, 1.98 + (p % 3) * 0.04, pz);
-        if (!pFoot || !pHead) return;
-        const ph = pFoot.y - pHead.y;
-        if (ph > 4) {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.beginPath();
-          ctx.ellipse(pFoot.x, pFoot.y, ph * 0.18, ph * 0.05, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#1E293B';
-          ctx.fillRect(pFoot.x - ph * 0.11, pHead.y + ph * 0.58, ph * 0.09, ph * 0.42);
-          ctx.fillRect(pFoot.x + ph * 0.02, pHead.y + ph * 0.58, ph * 0.09, ph * 0.42);
-          ctx.fillStyle = coatColors[p % coatColors.length];
-          ctx.beginPath();
-          ctx.roundRect(pFoot.x - ph * 0.15, pHead.y + ph * 0.22, ph * 0.3, ph * 0.4, 2);
-          ctx.fill();
-          ctx.fillStyle = p % 4 === 0 ? '#8D5524' : '#FDBA74';
-          ctx.beginPath();
-          ctx.arc(pFoot.x, pHead.y + ph * 0.13, ph * 0.1, 0, Math.PI * 2);
-          ctx.fill();
-          if (rainIntensity > 0.35 && p % 2 === 0) {
-            const umbColors = ['#0EA5E9', '#E11D48', '#1E293B', '#10B981'];
-            ctx.fillStyle = umbColors[p % umbColors.length];
-            ctx.beginPath();
-            ctx.arc(pFoot.x, pHead.y + ph * 0.06, ph * 0.28, Math.PI, 0);
-            ctx.fill();
-          }
-        }
+        drawStandingPassenger3D(renderer, ctx, cam, px, pz, 0.34, p + st.order * 17 + (isRightPlat ? 0 : 7), timeMs, {
+          rainIntensity,
+          dayFactor,
+        });
       });
     }
 

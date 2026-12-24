@@ -1577,10 +1577,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             <WalkingControls
               walk={walk}
               activeCab={tram.activeCab}
-              cabBDistanceM={cabBDistanceM}
               doorManualTarget={snapshot.doorManualTarget}
               interactAction={interactAction}
-              playerRole={playerRole}
               lineId={snapshot.lineId}
               nearbyStationSiel={nearbyStationSiel}
               behindQueueCount={behindQueueCount}
@@ -1591,7 +1589,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 engine.interactWalk();
                 requestUiSync();
               }}
-              onRecenterLook={() => engine.recenterWalkLookTowardTarget()}
               onToggleSit={() => {
                 engine.toggleSitWalk();
                 requestUiSync();
@@ -1605,6 +1602,16 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 engine.sitBackInCab();
                 requestUiSync();
               }}
+              onToggleCabDoor={(cab) => {
+                audioEngine.init();
+                engine.toggleCabBulkheadDoor(cab);
+                requestUiSync();
+              }}
+              cabDoorOpen={
+                tram.activeCab === 'A'
+                  ? Boolean(tram.cabADoorOpen)
+                  : Boolean(tram.cabBDoorOpen)
+              }
             />
           )}
 
@@ -1954,6 +1961,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             }}
             onCollisionFinishMission={() => {
               engine.finishCollisionMission();
+              requestUiSync();
+            }}
+            onToggleCabBulkheadDoor={(cab) => {
+              audioEngine.init();
+              engine.toggleCabBulkheadDoor(cab);
               requestUiSync();
             }}
           />

@@ -1,5 +1,22 @@
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
+import type { SaloonPisInfo } from './cabPrimitives';
+import { drawSeatedPassenger3D, drawStandingPassenger3D } from './passenger3D';
+import {
+  CAB_DEPTH_M,
+  CAB_DESK_HALF_DEPTH_M,
+  CAB_DESK_HALF_WIDTH_M,
+  CAB_DESK_OFFSET_FROM_NOSE_M,
+  CAB_DOOR_HALF_W,
+  CAB_DOOR_SLIDE_MAX_M,
+  CAB_INTERIOR_HALF_W,
+  CAB_SEAT_HALF_DEPTH_M,
+  CAB_SEAT_HALF_WIDTH_M,
+  CAB_SEAT_OFFSET_FROM_BULKHEAD_M,
+  CAB_WALL_HEIGHT_SOLID_M,
+  CAB_WALL_HEIGHT_TOP_M,
+  easeCabDoorSlide,
+} from '../../sim/cabBulkhead';
 import {
   ROUNDABOUT_CENTER_X,
   RoundaboutRampSample,
@@ -126,19 +143,25 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
       const nextTargetS = nextStObj ? (isCabB ? nextStObj.s - tram.lengthM : nextStObj.s) : tram.s;
       const distToNextM = Math.abs(nextTargetS - tram.s);
       const upcomingStops: string[] = [];
+      const upcomingStopsConnections: string[][] = [];
       if (isCabB) {
         for (let si = nextStationIndex; si >= 0 && upcomingStops.length < 4; si--) {
           const st = stations[si];
           if (destStation && st.s < destStation.s - 5) break;
           upcomingStops.push(st.name);
+          upcomingStopsConnections.push(st.connections ?? []);
         }
       } else {
         for (let si = nextStationIndex; si < stations.length && upcomingStops.length < 4; si++) {
           const st = stations[si];
           if (destStation && st.s > destStation.s + 5) break;
           upcomingStops.push(st.name);
+          upcomingStopsConnections.push(st.connections ?? []);
         }
       }
+      const prevStObj = isCabB ? stations[nextStationIndex + 1] : stations[nextStationIndex - 1];
+      const segSpan = prevStObj && nextStObj ? Math.max(80, Math.abs(nextStObj.s - prevStObj.s)) : 500;
+      const progressFrac = Math.max(0.05, Math.min(0.98, 1 - distToNextM / segSpan));
       const playerNoPaxDisp = engine.getPlayerNoPassengersDisplay();
       const isStoppingOrAtStop =
         !playerNoPaxDisp &&
@@ -147,6 +170,14 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
           (distToNextM <= 135 &&
             tram.terminusPhase !== 'IN_TIROIR' &&
             tram.terminusPhase !== 'TO_DEPOT'));
+      const activeDoorSide: 'LEFT' | 'RIGHT' | null =
+        tram.openSide === 'LEFT' || tram.openSide === 'RIGHT'
+          ? tram.openSide
+          : atPlat
+            ? engine.getPlatformSideForActiveCab(atPlat)
+            : nextStObj
+              ? engine.getPlatformSideForActiveCab(nextStObj)
+              : null;
       renderer.drawCitadisSaloonInterior(
         ctx,
         cam,
@@ -163,8 +194,17 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
         worldPosXDoors,
         {
           upcomingStops: playerNoPaxDisp ? [playerNoPaxDisp] : upcomingStops,
+          upcomingStopsConnections,
           isStoppingOrAtStop,
           stopDisplayName: playerNoPaxDisp ?? atPlat?.name ?? nextStationName,
+          distToNextM,
+          progressFrac,
+          nextConnections: nextStObj?.connections ?? [],
+          doorSide: activeDoorSide,
+          paxRatio: tram.passengerCount / Math.max(1, tram.maxPassengers),
+          speedKmh: tram.speedKmh,
+          serviceModeLabel: playerNoPaxDisp ?? null,
+          timeMs,
         }
       );
       return;
@@ -282,16 +322,7 @@ export function pushPlayerCitadisToItemsImpl(renderer: CabViewRenderer, items: {
                 '#FACC15',
                 2.2
               );
-              for (const sSign of [-1, 1] as const) {
-                const pInSeat = cam.project(midCx + sSign * 0.9, 1.0, midS);
-                if (pInSeat) {
-                  const sSc = pInSeat.scale;
-                  if (sSc > 3) {
-                    ctx.fillStyle = '#0055A4';
-                    ctx.fillRect(pInSeat.x - sSc * 0.16, pInSeat.y - sSc * 0.18, sSc * 0.32, sSc * 0.28);
-                  }
-                }
-              }
+              // (Sièges intérieurs modélisés en vraie 3D dans la vue intérieure)
             }
 
             // Flancs gauche (-1) et droit (+1) : élague la paroi cachée si aucune porte n'est ouverte sur ce module
@@ -459,43 +490,8 @@ export function pushPlayerCitadisToItemsImpl(renderer: CabViewRenderer, items: {
                     'rgba(250, 204, 21, 0.68)',
                     1.4
                   );
-                  const pSeat = cam.project(kmx, 1.38, wMid + 0.15);
-                  if (pSeat) {
-                    const sSc = pSeat.scale;
-                    if (sSc > 4) {
-                      ctx.fillStyle = '#0055A4';
-                      ctx.fillRect(pSeat.x - sSc * 0.14, pSeat.y - sSc * 0.15, sSc * 0.28, sSc * 0.24);
-                    }
-                  }
-                  const slotBase = (k + (m % 3) * 0.2) * 0.24;
-                  if (visExtPaxRatio > slotBase) {
-                    const crowdSilSlots: [number, number, string][] = [
-                      [0.2, 1.72, 'rgba(226, 232, 240, 0.78)'],
-                      [-0.26, 1.69, 'rgba(148, 163, 184, 0.76)'],
-                      [0.02, 1.74, 'rgba(203, 213, 225, 0.80)'],
-                    ];
-                    const maxSil =
-                      visExtPaxRatio > 0.86
-                        ? 3
-                        : visExtPaxRatio > 0.56
-                          ? 2
-                          : 1;
-                    for (let ps = 0; ps < maxSil; ps++) {
-                      const [sOff, hY, col] = crowdSilSlots[ps];
-                      const pPax = cam.project(kmx, hY, wMid + sOff);
-                      if (pPax) {
-                        const pSc = pPax.scale;
-                        if (pSc > 4.2) {
-                          const pr = Math.max(1.2, pSc * 0.11);
-                          ctx.fillStyle = col;
-                          ctx.beginPath();
-                          ctx.arc(pPax.x, pPax.y - pr * 1.1, pr, 0, Math.PI * 2);
-                          ctx.fill();
-                          ctx.fillRect(pPax.x - pr * 1.25, pPax.y, pr * 2.5, pr * 3.4);
-                        }
-                      }
-                    }
-                  }
+                  // Pas de carrés 2D plaqués sur la vitre : les sièges/voyageurs ne doivent pas déborder du flanc en vue oblique
+                  void visExtPaxRatio;
                 }
               }
 
@@ -755,7 +751,7 @@ export function pushPlayerCitadisToItemsImpl(renderer: CabViewRenderer, items: {
 
             const targetCabIsB = tram.activeCab === 'A';
             if (!forceExterior && end.isCabB === targetCabIsB) {
-              const markerY = tramH + 0.85 + Math.sin(timeMs * 0.005) * 0.1;
+              const markerY = tramH + 0.56;
               const marker = cam.project(end.x, markerY, end.s);
               if (marker && marker.rz < 42) {
                 const mSc = marker.scale;
@@ -1009,14 +1005,32 @@ export function drawCitadisEndMask3DImpl(renderer: CabViewRenderer, ctx: CanvasR
       ctx.stroke();
     }
 
-    const girouettePx = Math.round(fH * 0.075);
-    if (fW >= 42 && girouettePx >= 6) {
-      ctx.fillStyle = opts.powered ? '#F59E0B' : '#334155';
-      ctx.font = `700 ${girouettePx}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(opts.destText, fx + fW * 0.5, fy + fH * 0.072, fW * 0.76);
-    }
+    // Bandeau girouette LED ambre 3D fixe (ancré dans le plan du masque frontal, ne suit jamais la caméra)
+    const ledFaceS = cam.camS < sPos ? sPos - 0.012 : sPos + 0.012;
+    const ledKey = `CITADIS_LED:${opts.powered ? 'ON' : 'OFF'}:${opts.destText.slice(0, 28)}`;
+    const ledTex = renderer.getWorldSignTexture(ledKey, 512, 64, (c, w, h) => {
+      c.fillStyle = '#070B10';
+      c.fillRect(0, 0, w, h);
+      c.strokeStyle = '#1E293B';
+      c.lineWidth = 4;
+      c.strokeRect(2, 2, w - 4, h - 4);
+      c.fillStyle = opts.powered ? '#F59E0B' : '#334155';
+      c.font = '800 34px "JetBrains Mono", monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(opts.destText, w * 0.5, h * 0.54, w - 24);
+    });
+    renderer.drawTexturedQuadCross(
+      ctx,
+      cam,
+      ledTex,
+      ledFaceS,
+      centerX - halfW * 0.78,
+      centerX + halfW * 0.78,
+      3.00,
+      3.28,
+      3
+    );
 
     if (opts.powered) {
       const lr = Math.max(1.2, fW * 0.068);
@@ -1573,37 +1587,8 @@ export function drawTramModuleWallInteriorAndWindowsImpl(renderer: CabViewRender
         'rgba(250, 204, 21, 0.55)',
         1.2
       );
-      const pSeat = cam.project(wwm, 1.36, wm);
-      if (pSeat) {
-        const sSc = pSeat.scale;
-        if (sSc > 3.8) {
-          ctx.fillStyle = '#0055A4';
-          ctx.fillRect(pSeat.x - sSc * 0.13, pSeat.y - sSc * 0.14, sSc * 0.26, sSc * 0.22);
-        }
-      }
-      if (paxRatio > ((b + mIdx * 0.35) % 3) * 0.24 + 0.08) {
-        const crowdSilSlots: [number, number, string][] = [
-          [0.22, 1.72, 'rgba(226, 232, 240, 0.76)'],
-          [-0.25, 1.69, 'rgba(148, 163, 184, 0.74)'],
-          [0.01, 1.75, 'rgba(203, 213, 225, 0.80)'],
-        ];
-        const maxSil = paxRatio > 0.86 ? 3 : paxRatio > 0.56 ? 2 : 1;
-        for (let ps = 0; ps < maxSil; ps++) {
-          const [sOff, hY, col] = crowdSilSlots[ps];
-          const pPax = cam.project(wwm, hY, wm + sOff);
-          if (pPax) {
-            const pSc = pPax.scale;
-            if (pSc > 4.0) {
-              const r = Math.max(1.2, pSc * 0.1);
-              ctx.fillStyle = col;
-              ctx.beginPath();
-              ctx.arc(pPax.x, pPax.y - r * 1.1, r, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillRect(pPax.x - r * 1.15, pPax.y, r * 2.3, r * 3.1);
-            }
-          }
-        }
-      }
+      // Projection plane de la vitre : pas de carrés 2D plaqués hors perspective
+      void paxRatio;
     }
 
     // Portes doubles coulissantes + LED T9 verte/rouge sur les modules qui en sont dotés
@@ -2329,11 +2314,7 @@ export function pushAheadTramToItemsImpl(renderer: CabViewRenderer, items: { dis
     }
   }
 
-export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: CanvasRenderingContext2D, cam: Camera3D, rearS: number, frontS: number, getCenterX: (worldS: number) => number, powered: boolean, passengerCount: number, hourDecimal: number, destName: string, nextStationName: string, timeMs: number, doorNegXOpenings: number[] = [0, 0, 0, 0, 0, 0], doorPosXOpenings: number[] = [0, 0, 0, 0, 0, 0], pisInfo?: {
-      upcomingStops: string[];
-      isStoppingOrAtStop: boolean;
-      stopDisplayName: string;
-    }) {
+export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: CanvasRenderingContext2D, cam: Camera3D, rearS: number, frontS: number, getCenterX: (worldS: number) => number, powered: boolean, passengerCount: number, hourDecimal: number, destName: string, nextStationName: string, timeMs: number, doorNegXOpenings: number[] = [0, 0, 0, 0, 0, 0], doorPosXOpenings: number[] = [0, 0, 0, 0, 0, 0], pisInfo?: SaloonPisInfo) {
     const tramLen = Math.max(10, frontS - rearS);
     const moduleCount = renderer.lastEngine?.lineId === 'T14' ? 4 : 7;
     const doorCentersFromCabB =
@@ -2349,7 +2330,9 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
     }
     slices.sort((a, b) => b.dist - a.dist);
 
+    const renderedSeats: Array<{ seatS: number; side: -1 | 1; facingSign: 1 | -1 }> = [];
     const draw3DSeat = (seatS: number, side: -1 | 1, facingSign: 1 | -1) => {
+      renderedSeats.push({ seatS, side, facingSign });
       const cSeat = getCenterX(seatS);
       const xWall = cSeat + side * 1.18;
       const xAisle = cSeat + side * 0.68;
@@ -2582,7 +2565,8 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
         );
       }
 
-      if (!nearDoor) {
+      const inIsolatedCabZone = localM < CAB_DEPTH_M + 0.25 || localM > tramLen - CAB_DEPTH_M - 0.25;
+      if (!nearDoor && !inIsolatedCabZone) {
         const facingSign: 1 | -1 = sl.idx % 2 === 0 ? 1 : -1;
         draw3DSeat(sMid, -1, facingSign);
         draw3DSeat(sMid, 1, facingSign);
@@ -3157,98 +3141,63 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
         ? 0
         : Math.min(168, Math.max(2, Math.round(passengerCount * 0.56)));
     if (visPaxInside > 0) {
-      const paxColors = [
-        '#0EA5E9',
-        '#E2E8F0',
-        '#F59E0B',
-        '#10B981',
-        '#EC4899',
-        '#6366F1',
-        '#475569',
-        '#334155',
-        '#FB7185',
-        '#14B8A6',
-      ];
-      const skinTones = ['#FDBA74', '#E0AC69', '#8D5524', '#F1C27D'];
+      // 1. Placer les voyageurs assis STRICTEMENT sur des vrais sièges distincts (jamais dans le vide)
+      const seatCount = renderedSeats.length;
+      const seatedQuota = Math.min(visPaxInside, seatCount);
+      for (let p = 0; p < seatedQuota; p++) {
+        const seatIdx = Math.min(seatCount - 1, Math.floor((p * seatCount) / Math.max(1, seatedQuota)));
+        const picked = renderedSeats[seatIdx];
+        if (!picked) continue;
+        const worldX = getCenterX(picked.seatS) + picked.side * 0.93;
+        const pPaxDepth = cam.projectRaw(worldX, 1.1, picked.seatS);
+        if (pPaxDepth.rz < 0.75) continue;
 
-      // Remplir d'abord les places assises (~46), puis densifier allées, plateformes portes et intercirculations quand la rame est pleine
-      const seatedQuota = Math.min(visPaxInside, 46);
-      for (let p = 0; p < visPaxInside; p++) {
-        const seated = p < seatedQuota;
-        let pS: number;
-        let latX: number;
-        if (seated) {
-          const frac = (p + 0.5) / Math.max(1, seatedQuota);
-          pS = rearS + 2.3 + frac * (tramLen - 4.6);
-          const localM = pS - rearS;
-          const nearDoor = doorCentersFromCabB.some((dc) => Math.abs(dc - localM) < 1.12);
-          if (nearDoor) {
-            pS += p % 2 === 0 ? 1.15 : -1.15;
-          }
-          latX = (p % 2 === 0 ? -1 : 1) * 0.92;
-        } else {
-          const standIdx = p - seatedQuota;
-          const standTotal = Math.max(1, visPaxInside - seatedQuota);
-          const hash = Math.sin(standIdx * 12.9898 + 78.233) * 43758.5453;
-          const jitter = hash - Math.floor(hash);
-          const baseFrac = (standIdx + 0.35 + jitter * 0.3) / standTotal;
-          pS = rearS + 2.0 + Math.min(0.99, Math.max(0.01, baseFrac)) * (tramLen - 4.0);
-          const localM = pS - rearS;
-          const nearDoor = doorCentersFromCabB.some((dc) => Math.abs(dc - localM) < 1.2);
-          const laneHash = Math.sin(standIdx * 41.13 + 9.7) * 19341.2;
-          const laneFrac = laneHash - Math.floor(laneHash);
-          const laneSpread = nearDoor ? 0.72 : 0.48;
-          latX = (laneFrac * 2 - 1) * laneSpread;
-        }
-
-        const worldX = getCenterX(pS) + latX;
-        const pPaxDepth = cam.projectRaw(worldX, 1.1, pS);
-        if (pPaxDepth.rz < 1.05) continue;
-
-        const coat = paxColors[p % paxColors.length];
-        const skin = skinTones[p % skinTones.length];
-        const heightVar = seated ? 1 : 0.93 + ((p * 7) % 11) * 0.011;
-        const holdsPole = !seated && p % 3 === 0;
         saloonDecorItems.push({
           dist: pPaxDepth.rz,
           draw: () => {
-            const footY = seated ? 0.72 : 0.36;
-            const headY = seated ? 1.56 : 0.36 + 1.62 * heightVar;
-            const pf = cam.project(worldX, footY, pS);
-            const ph = cam.project(worldX, headY, pS);
-            if (!pf || !ph) return;
-            const hPx = pf.y - ph.y;
-            if (hPx < 4.5) return;
-
-            const sway = seated ? 0 : Math.sin(timeMs * 0.0022 + p * 1.7) * hPx * 0.012;
-            if (!seated) {
-              ctx.fillStyle = '#0F172A';
-              ctx.fillRect(pf.x - hPx * 0.11 + sway, ph.y + hPx * 0.56, hPx * 0.09, hPx * 0.44);
-              ctx.fillRect(pf.x + hPx * 0.02 + sway, ph.y + hPx * 0.56, hPx * 0.09, hPx * 0.44);
-              if (holdsPole) {
-                const armSide = latX < 0 ? 1 : -1;
-                ctx.strokeStyle = coat;
-                ctx.lineWidth = Math.max(1.4, hPx * 0.07);
-                ctx.beginPath();
-                ctx.moveTo(pf.x + armSide * hPx * 0.14 + sway, ph.y + hPx * 0.28);
-                ctx.lineTo(pf.x + armSide * hPx * 0.24 + sway, ph.y + hPx * 0.06);
-                ctx.stroke();
-              }
-            }
-            ctx.fillStyle = coat;
-            ctx.beginPath();
-            ctx.roundRect(
-              pf.x - hPx * 0.19 + sway,
-              ph.y + hPx * (seated ? 0.25 : 0.22),
-              hPx * 0.38,
-              hPx * (seated ? 0.62 : 0.38),
-              Math.max(2, hPx * 0.06)
+            drawSeatedPassenger3D(
+              renderer,
+              ctx,
+              cam,
+              getCenterX(picked.seatS),
+              picked.seatS,
+              picked.side,
+              picked.facingSign,
+              p * 11 + seatIdx,
+              powered ? 1.0 : 0.72
             );
-            ctx.fill();
-            ctx.fillStyle = skin;
-            ctx.beginPath();
-            ctx.arc(pf.x + sway, ph.y + hPx * 0.12, Math.max(2, hPx * 0.11), 0, Math.PI * 2);
-            ctx.fill();
+          },
+        });
+      }
+
+      // 2. Placer les voyageurs debout dans le couloir / vestibules (hors cabines isolées)
+      const standTotal = Math.max(0, visPaxInside - seatedQuota);
+      for (let standIdx = 0; standIdx < standTotal; standIdx++) {
+        const p = seatedQuota + standIdx;
+        const hash = Math.sin(standIdx * 12.9898 + 78.233) * 43758.5453;
+        const jitter = hash - Math.floor(hash);
+        const baseFrac = (standIdx + 0.35 + jitter * 0.3) / Math.max(1, standTotal);
+        let pS = rearS + CAB_DEPTH_M + 0.55 + Math.min(0.99, Math.max(0.01, baseFrac)) * Math.max(1, tramLen - 2 * (CAB_DEPTH_M + 0.55));
+        pS = Math.max(rearS + CAB_DEPTH_M + 0.55, Math.min(frontS - CAB_DEPTH_M - 0.55, pS));
+        const localM = pS - rearS;
+        const nearDoor = doorCentersFromCabB.some((dc) => Math.abs(dc - localM) < 1.2);
+        const laneHash = Math.sin(standIdx * 41.13 + 9.7) * 19341.2;
+        const laneFrac = laneHash - Math.floor(laneHash);
+        const laneSpread = nearDoor ? 0.62 : 0.42;
+        const latX = (laneFrac * 2 - 1) * laneSpread;
+
+        const worldX = getCenterX(pS) + latX;
+        const pPaxDepth = cam.projectRaw(worldX, 1.1, pS);
+        if (pPaxDepth.rz < 0.95) continue;
+
+        const holdsPoleSide: -1 | 0 | 1 = standIdx % 3 === 0 ? (latX < 0 ? 1 : -1) : 0;
+        saloonDecorItems.push({
+          dist: pPaxDepth.rz,
+          draw: () => {
+            drawStandingPassenger3D(renderer, ctx, cam, worldX, pS, 0.36, p * 7 + 5, timeMs, {
+              holdsPoleSide,
+              dayFactor: powered ? 1.0 : 0.72,
+            });
           },
         });
       }
@@ -3330,7 +3279,14 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
               clockStr,
               renderer.lastEngine?.tram.speedKmh ?? 0,
               stopDisplayName,
-              isAtStop
+              isAtStop,
+              {
+                doorSide: pisInfo?.doorSide,
+                serviceModeLabel: pisInfo?.serviceModeLabel,
+                timeMs,
+                distToNextM: pisInfo?.distToNextM,
+                progressFrac: pisInfo?.progressFrac,
+              }
             )
           : renderer.renderSaloonPisTexture(
               destName,
@@ -3340,7 +3296,8 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
               stopDisplayName,
               slideIdx,
               transT,
-              stopEase
+              stopEase,
+              pisInfo
             )
         : null;
 
@@ -3396,38 +3353,567 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
       item.draw();
     }
 
-    for (const cabInfo of [
-      { sWall: rearS + 1.1, label: 'CABINE B' },
-      { sWall: frontS - 1.1, label: 'CABINE A' },
-    ]) {
-      const cx = getCenterX(cabInfo.sWall);
+    // --- Isolated driver cabs (desk, windshield frame, swivel seat) + tinted-glass bulkhead & animated sliding door ---
+    const engTram = renderer.lastEngine?.tram;
+    const isPlayerInterior =
+      Boolean(renderer.lastEngine?.walk.insideTram) &&
+      (!renderer.lastEngine?.walk.ridingTramId || renderer.lastEngine?.walk.ridingTramId === 'PLAYER');
+    const cabConfigs: Array<{ cab: 'A' | 'B'; sBulk: number; sNose: number; dirSign: 1 | -1; opening: number; label: string }> = [
+      {
+        cab: 'B',
+        sBulk: rearS + CAB_DEPTH_M,
+        sNose: rearS,
+        dirSign: -1,
+        opening: isPlayerInterior ? (engTram?.cabBDoorOpening ?? 0) : 0,
+        label: 'CABINE B',
+      },
+      {
+        cab: 'A',
+        sBulk: frontS - CAB_DEPTH_M,
+        sNose: frontS,
+        dirSign: 1,
+        opening: isPlayerInterior ? (engTram?.cabADoorOpening ?? 0) : 0,
+        label: 'CABINE A',
+      },
+    ];
+
+    const isT14Accent = renderer.lastEngine?.lineId === 'T14';
+    const dduScreenCol = powered ? (isT14Accent ? '#14B8A6' : '#0EA5E9') : '#0F172A';
+
+    // Draw each cab's sealed shell + desk/windshield/seat furniture matching exact collision hitboxes
+    for (const cCfg of cabConfigs) {
+      const sDesk = cCfg.sNose - cCfg.dirSign * CAB_DESK_OFFSET_FROM_NOSE_M;
+      const cxDesk = getCenterX(sDesk);
+      const sSeat = cCfg.sBulk + cCfg.dirSign * CAB_SEAT_OFFSET_FROM_BULKHEAD_M;
+      const cxSeat = getCenterX(sSeat);
+      const sGlass = cCfg.sNose - cCfg.dirSign * 0.08;
+      const cxGlass = getCenterX(sGlass);
+      const cxBulk = getCenterX(cCfg.sBulk);
+      const nearCabDist = Math.abs(cam.camS - cCfg.sNose);
+      if (nearCabDist > 52) continue;
+
+      // Dark non-slip rubber driver cab floor mat (sealed edge-to-edge)
       renderer.drawClippedQuad(
         ctx,
         cam,
         [
-          cam.projectRaw(cx - 1.22, 0.36, cabInfo.sWall),
-          cam.projectRaw(cx + 1.22, 0.36, cabInfo.sWall),
-          cam.projectRaw(cx + 1.22, 2.7, cabInfo.sWall),
-          cam.projectRaw(cx - 1.22, 2.7, cabInfo.sWall),
+          cam.projectRaw(cxBulk - CAB_INTERIOR_HALF_W, 0.368, cCfg.sBulk),
+          cam.projectRaw(cxBulk + CAB_INTERIOR_HALF_W, 0.368, cCfg.sBulk),
+          cam.projectRaw(cxGlass + CAB_INTERIOR_HALF_W, 0.368, sGlass),
+          cam.projectRaw(cxGlass - CAB_INTERIOR_HALF_W, 0.368, sGlass),
         ],
-        'rgba(15, 23, 42, 0.88)',
-        '#475569',
-        1.5
+        '#111827',
+        '#1F2937',
+        0.8
       );
-      const pDoor = cam.project(cx, 1.75, cabInfo.sWall);
-      if (pDoor && pDoor.rz > 0.3 && pDoor.rz < 42) {
-        const tex = renderer.getWorldSignTexture(`CABPLAQUE:${cabInfo.label}`, 192, 56, (c, cw, ch) => {
-          c.fillStyle = '#0066CC';
+
+      // Sealed cab ceiling cap (eliminates roof openings inside cab)
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(cxBulk - CAB_INTERIOR_HALF_W, CAB_WALL_HEIGHT_TOP_M, cCfg.sBulk),
+          cam.projectRaw(cxBulk + CAB_INTERIOR_HALF_W, CAB_WALL_HEIGHT_TOP_M, cCfg.sBulk),
+          cam.projectRaw(cxGlass + CAB_INTERIOR_HALF_W, CAB_WALL_HEIGHT_TOP_M, sGlass),
+          cam.projectRaw(cxGlass - CAB_INTERIOR_HALF_W, CAB_WALL_HEIGHT_TOP_M, sGlass),
+        ],
+        '#1E293B',
+        '#334155',
+        0.8
+      );
+
+      // Sealed left & right interior cab side walls + side windows (zero side gaps)
+      for (const side of [-1, 1] as const) {
+        const xBulkW = cxBulk + side * CAB_INTERIOR_HALF_W;
+        const xGlassW = cxGlass + side * CAB_INTERIOR_HALF_W;
+        // Lower solid composite side panel
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xBulkW, 0.36, cCfg.sBulk),
+            cam.projectRaw(xGlassW, 0.36, sGlass),
+            cam.projectRaw(xGlassW, 1.12, sGlass),
+            cam.projectRaw(xBulkW, 1.12, cCfg.sBulk),
+          ],
+          '#1F2937',
+          '#334155',
+          1.0
+        );
+        // Upper side frieze header
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xBulkW, 2.34, cCfg.sBulk),
+            cam.projectRaw(xGlassW, 2.34, sGlass),
+            cam.projectRaw(xGlassW, CAB_WALL_HEIGHT_TOP_M, sGlass),
+            cam.projectRaw(xBulkW, CAB_WALL_HEIGHT_TOP_M, cCfg.sBulk),
+          ],
+          '#1E293B',
+          '#334155',
+          0.9
+        );
+        // Tinted cab side window glass
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xBulkW, 1.12, cCfg.sBulk),
+            cam.projectRaw(xGlassW, 1.12, sGlass),
+            cam.projectRaw(xGlassW, 2.34, sGlass),
+            cam.projectRaw(xBulkW, 2.34, cCfg.sBulk),
+          ],
+          'rgba(100, 150, 195, 0.22)',
+          '#334155',
+          1.1
+        );
+        // Thick A-pillar corner post sealing front corner seamlessly
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xGlassW - side * 0.14, 0.36, sGlass),
+            cam.projectRaw(xGlassW, 0.36, sGlass),
+            cam.projectRaw(xGlassW, CAB_WALL_HEIGHT_TOP_M, sGlass),
+            cam.projectRaw(xGlassW - side * 0.14, CAB_WALL_HEIGHT_TOP_M, sGlass),
+          ],
+          '#0F172A',
+          '#334155',
+          0.8
+        );
+      }
+
+      // Sealed lower front inner nose wall (closes gap completely below windshield)
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(cxGlass - CAB_INTERIOR_HALF_W, 0.36, sGlass),
+          cam.projectRaw(cxGlass + CAB_INTERIOR_HALF_W, 0.36, sGlass),
+          cam.projectRaw(cxGlass + CAB_INTERIOR_HALF_W, 1.14, sGlass),
+          cam.projectRaw(cxGlass - CAB_INTERIOR_HALF_W, 1.14, sGlass),
+        ],
+        '#0F172A',
+        '#334155',
+        1.0
+      );
+
+      // Sloped panoramic windshield mullions & tinted sun visor band
+      for (const side of [-1, 1] as const) {
+        renderer.drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(cxDesk + side * 1.12, 1.04, sDesk),
+          cam.projectRaw(cxGlass + side * 1.10, 2.54, sGlass),
+          '#1E293B',
+          4.2
+        );
+      }
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(cxGlass - CAB_INTERIOR_HALF_W, 2.26, sGlass),
+          cam.projectRaw(cxGlass + CAB_INTERIOR_HALF_W, 2.26, sGlass),
+          cam.projectRaw(cxGlass + CAB_INTERIOR_HALF_W, CAB_WALL_HEIGHT_TOP_M, sGlass),
+          cam.projectRaw(cxGlass - CAB_INTERIOR_HALF_W, CAB_WALL_HEIGHT_TOP_M, sGlass),
+        ],
+        'rgba(15, 23, 42, 0.90)'
+      );
+      // Light windshield glass tint (meets lower wall & upper visor cleanly)
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(cxGlass - (CAB_INTERIOR_HALF_W - 0.12), 1.14, sGlass),
+          cam.projectRaw(cxGlass + (CAB_INTERIOR_HALF_W - 0.12), 1.14, sGlass),
+          cam.projectRaw(cxGlass + (CAB_INTERIOR_HALF_W - 0.12), 2.26, sGlass),
+          cam.projectRaw(cxGlass - (CAB_INTERIOR_HALF_W - 0.12), 2.26, sGlass),
+        ],
+        'rgba(148, 200, 235, 0.14)',
+        '#334155',
+        1.1
+      );
+
+      // Driver desk / pupitre shroud (exact match to CAB_DESK_* hitbox)
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxDesk - CAB_DESK_HALF_WIDTH_M,
+        cxDesk + CAB_DESK_HALF_WIDTH_M,
+        0.38,
+        1.04,
+        sDesk - CAB_DESK_HALF_DEPTH_M,
+        sDesk + CAB_DESK_HALF_DEPTH_M,
+        '#1E293B',
+        '#0F172A',
+        '#334155',
+        '#475569',
+        0.9
+      );
+      // Upper console binnacle & glowing DDU mini screen
+      const scrS = sDesk + cCfg.dirSign * 0.04;
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxDesk - 0.42,
+        cxDesk + 0.42,
+        1.04,
+        1.22,
+        scrS - 0.15,
+        scrS + 0.15,
+        '#0F172A',
+        '#020617',
+        '#1E293B',
+        '#334155',
+        0.7
+      );
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(cxDesk - 0.28, 1.07, scrS - cCfg.dirSign * 0.16),
+          cam.projectRaw(cxDesk + 0.28, 1.07, scrS - cCfg.dirSign * 0.16),
+          cam.projectRaw(cxDesk + 0.28, 1.19, scrS - cCfg.dirSign * 0.16),
+          cam.projectRaw(cxDesk - 0.28, 1.19, scrS - cCfg.dirSign * 0.16),
+        ],
+        dduScreenCol
+      );
+      // Manipulator (left) & Emergency mushroom stop (right)
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxDesk - 0.72,
+        cxDesk - 0.58,
+        1.04,
+        1.22,
+        sDesk - 0.08,
+        sDesk + 0.08,
+        '#0F172A',
+        '#1E293B',
+        '#475569',
+        '#64748B',
+        0.6
+      );
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxDesk + 0.54,
+        cxDesk + 0.66,
+        1.04,
+        1.14,
+        sDesk - 0.06,
+        sDesk + 0.06,
+        '#DC2626',
+        '#991B1B',
+        '#EF4444',
+        '#FCA5A5',
+        0.6
+      );
+
+      // Driver swivel seat pedestal + ergonomic seat (exact match to CAB_SEAT_* hitbox)
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxSeat - 0.11,
+        cxSeat + 0.11,
+        0.36,
+        0.72,
+        sSeat - 0.11,
+        sSeat + 0.11,
+        '#334155',
+        '#1E293B',
+        '#475569',
+        '#64748B',
+        0.6
+      );
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxSeat - CAB_SEAT_HALF_WIDTH_M,
+        cxSeat + CAB_SEAT_HALF_WIDTH_M,
+        0.72,
+        0.82,
+        sSeat - CAB_SEAT_HALF_DEPTH_M,
+        sSeat + CAB_SEAT_HALF_DEPTH_M,
+        '#0F294A',
+        '#091A30',
+        '#1E40AF',
+        '#3B82F6',
+        0.7
+      );
+      const seatBackS = sSeat - cCfg.dirSign * (CAB_SEAT_HALF_DEPTH_M - 0.03);
+      renderer.drawWorldBox(
+        ctx,
+        cam,
+        cxSeat - (CAB_SEAT_HALF_WIDTH_M - 0.02),
+        cxSeat + (CAB_SEAT_HALF_WIDTH_M - 0.02),
+        0.82,
+        1.42,
+        seatBackS - 0.055,
+        seatBackS + 0.055,
+        '#1E3A8A',
+        '#0F294A',
+        '#1E40AF',
+        '#60A5FA',
+        0.7
+      );
+
+      // Overhead cab LED strip
+      if (powered) {
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(getCenterX(cCfg.sBulk) - 0.22, 2.66, cCfg.sBulk + cCfg.dirSign * 0.3),
+            cam.projectRaw(getCenterX(cCfg.sBulk) + 0.22, 2.66, cCfg.sBulk + cCfg.dirSign * 0.3),
+            cam.projectRaw(cxDesk + 0.22, 2.66, sDesk),
+            cam.projectRaw(cxDesk - 0.22, 2.66, sDesk),
+          ],
+          'rgba(224, 242, 254, 0.72)'
+        );
+      }
+
+      // Now draw the isolating bulkhead wall with tinted upper safety glass & animated sliding door!
+      const bS = cCfg.sBulk;
+      const bCx = getCenterX(bS);
+      const hw = CAB_INTERIOR_HALF_W;
+      const dhw = CAB_DOOR_HALF_W;
+      const yFloor = 0.36;
+      const yMid = CAB_WALL_HEIGHT_SOLID_M;
+      const yTop = CAB_WALL_HEIGHT_TOP_M;
+      const easedSlide = easeCabDoorSlide(cCfg.opening);
+      const doorShiftX = easedSlide * CAB_DOOR_SLIDE_MAX_M;
+      const isOpenEnough = cCfg.opening >= 0.65;
+
+      // Left & Right solid lower composite panels
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bCx - hw, yFloor, bS),
+          cam.projectRaw(bCx - dhw, yFloor, bS),
+          cam.projectRaw(bCx - dhw, yMid, bS),
+          cam.projectRaw(bCx - hw, yMid, bS),
+        ],
+        '#1E293B',
+        '#475569',
+        1.2
+      );
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bCx + dhw, yFloor, bS),
+          cam.projectRaw(bCx + hw, yFloor, bS),
+          cam.projectRaw(bCx + hw, yMid, bS),
+          cam.projectRaw(bCx + dhw, yMid, bS),
+        ],
+        '#1E293B',
+        '#475569',
+        1.2
+      );
+      // Brushed metallic dado rail strip
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx - hw, yMid, bS),
+        cam.projectRaw(bCx - dhw, yMid, bS),
+        '#94A3B8',
+        2.4
+      );
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx + dhw, yMid, bS),
+        cam.projectRaw(bCx + hw, yMid, bS),
+        '#94A3B8',
+        2.4
+      );
+
+      // Left & Right tinted upper safety glass panels (semi-transparent so saloon & cab see each other!)
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bCx - hw, yMid, bS),
+          cam.projectRaw(bCx - dhw, yMid, bS),
+          cam.projectRaw(bCx - dhw, yTop, bS),
+          cam.projectRaw(bCx - hw, yTop, bS),
+        ],
+        'rgba(12, 27, 42, 0.56)',
+        '#475569',
+        1.4
+      );
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bCx + dhw, yMid, bS),
+          cam.projectRaw(bCx + hw, yMid, bS),
+          cam.projectRaw(bCx + hw, yTop, bS),
+          cam.projectRaw(bCx + dhw, yTop, bS),
+        ],
+        'rgba(12, 27, 42, 0.56)',
+        '#475569',
+        1.4
+      );
+      // Soft diagonal glass reflections on wings
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx - hw + 0.14, yMid + 0.12, bS),
+        cam.projectRaw(bCx - dhw - 0.14, yTop - 0.12, bS),
+        'rgba(186, 230, 253, 0.20)',
+        2.2
+      );
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx + dhw + 0.14, yMid + 0.12, bS),
+        cam.projectRaw(bCx + hw - 0.14, yTop - 0.12, bS),
+        'rgba(186, 230, 253, 0.20)',
+        2.2
+      );
+
+      // Upper bulkhead transom beam + brushed aluminum sliding rail track
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bCx - hw, yTop, bS),
+          cam.projectRaw(bCx + hw, yTop, bS),
+          cam.projectRaw(bCx + hw, 2.74, bS),
+          cam.projectRaw(bCx - hw, 2.74, bS),
+        ],
+        '#0F172A',
+        '#334155',
+        1.2
+      );
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx - dhw - 0.08, yTop - 0.01, bS),
+        cam.projectRaw(bCx + hw - 0.04, yTop - 0.01, bS),
+        '#CBD5E1',
+        3.2
+      );
+      // Stainless threshold floor strip
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx - dhw, yFloor + 0.01, bS),
+        cam.projectRaw(bCx + dhw, yFloor + 0.01, bS),
+        '#94A3B8',
+        2.4
+      );
+      // Vertical doorway jamb posts
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx - dhw, yFloor, bS),
+        cam.projectRaw(bCx - dhw, yTop, bS),
+        '#64748B',
+        2.4
+      );
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(bCx + dhw, yFloor, bS),
+        cam.projectRaw(bCx + dhw, yTop, bS),
+        '#64748B',
+        2.4
+      );
+
+      // Lock indicator LED mounted on left jamb (green = open, red = locked)
+      const pLed = cam.project(bCx - dhw - 0.08, 1.38, bS);
+      if (pLed && pLed.rz > 0.25 && pLed.rz < 18) {
+        ctx.fillStyle = isOpenEnough ? '#10B981' : '#EF4444';
+        ctx.beginPath();
+        ctx.arc(pLed.x, pLed.y, Math.max(2.2, pLed.scale * 0.025), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Single sliding tinted-glass cab door (offset slightly toward saloon plane so it overlaps the right wing cleanly)
+      const doorPlaneS = bS - cCfg.dirSign * 0.035;
+      const dCx = getCenterX(doorPlaneS);
+      const dLeft = dCx - dhw + doorShiftX;
+      const dRight = dCx + dhw + doorShiftX;
+      const dClampedRight = Math.min(dCx + hw - 0.03, dRight);
+
+      // Solid lower composite kick panel on sliding door
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(dLeft, yFloor + 0.02, doorPlaneS),
+          cam.projectRaw(dClampedRight, yFloor + 0.02, doorPlaneS),
+          cam.projectRaw(dClampedRight, yMid - 0.02, doorPlaneS),
+          cam.projectRaw(dLeft, yMid - 0.02, doorPlaneS),
+        ],
+        '#243244',
+        '#64748B',
+        1.4
+      );
+      // Tinted upper safety glass on sliding door
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(dLeft, yMid - 0.02, doorPlaneS),
+          cam.projectRaw(dClampedRight, yMid - 0.02, doorPlaneS),
+          cam.projectRaw(dClampedRight, yTop - 0.04, doorPlaneS),
+          cam.projectRaw(dLeft, yTop - 0.04, doorPlaneS),
+        ],
+        'rgba(8, 22, 36, 0.62)',
+        '#94A3B8',
+        1.8
+      );
+      // Door diagonal glass highlight
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(dLeft + 0.08, yMid + 0.14, doorPlaneS),
+        cam.projectRaw(dClampedRight - 0.08, yTop - 0.18, doorPlaneS),
+        'rgba(224, 242, 254, 0.28)',
+        2.0
+      );
+      // Vertical brushed stainless grab handle
+      const handleX = Math.min(dClampedRight - 0.05, dLeft + 0.09);
+      renderer.drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(handleX, 1.02, doorPlaneS),
+        cam.projectRaw(handleX, 1.56, doorPlaneS),
+        '#E2E8F0',
+        3.2
+      );
+
+      // Frosted identification badge riding on the upper glass of the sliding door
+      const badgeMidX = (dLeft + dClampedRight) * 0.5;
+      const pDoorBadge = cam.project(badgeMidX, 1.98, doorPlaneS);
+      if (pDoorBadge && pDoorBadge.rz > 0.3 && pDoorBadge.rz < 42 && dClampedRight - dLeft > 0.36) {
+        const badgeAccent = isT14Accent ? '#00A88F' : '#006EB6';
+        const tex = renderer.getWorldSignTexture(`CABPLAQUE2:${cCfg.label}:${badgeAccent}`, 192, 52, (c, cw, ch) => {
+          c.fillStyle = 'rgba(15, 23, 42, 0.86)';
           c.beginPath();
-          c.roundRect(0, 0, cw, ch, 10);
+          c.roundRect(0, 0, cw, ch, 8);
           c.fill();
-          c.fillStyle = '#FFFFFF';
-          c.font = '700 28px "Outfit", sans-serif';
+          c.strokeStyle = badgeAccent;
+          c.lineWidth = 3;
+          c.stroke();
+          c.fillStyle = '#F8FAFC';
+          c.font = '800 24px "Outfit", sans-serif';
           c.textAlign = 'center';
           c.textBaseline = 'middle';
-          c.fillText(cabInfo.label, cw * 0.5, ch * 0.52);
+          c.fillText(cCfg.label, cw * 0.5, ch * 0.52);
         });
-        renderer.drawTexturedQuadCross(ctx, cam, tex, cabInfo.sWall, cx - 0.42, cx + 0.42, 1.63, 1.87, 1);
+        const bx0 = Math.max(dLeft + 0.04, badgeMidX - 0.26);
+        const bx1 = Math.min(dClampedRight - 0.04, badgeMidX + 0.26);
+        if (bx1 - bx0 > 0.16) {
+          renderer.drawTexturedQuadCross(ctx, cam, tex, doorPlaneS, bx0, bx1, 1.90, 2.06, 1);
+        }
       }
     }
   }

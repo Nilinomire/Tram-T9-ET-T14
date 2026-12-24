@@ -51,6 +51,7 @@ import {
   rollSignalOpenDurationSec,
 } from './signalStateMachine';
 import { isClosingWarningAnnouncement } from './doorBlockingModel';
+import { stepCabDoorOpening } from './cabBulkhead';
 import {
   getPccNominalReply,
   getPccPassengerAlarmReply,
@@ -588,6 +589,10 @@ export class TramSimulationEngine {
       regenEnergyKwh: 0,
       coasting: false,
       damaged: false,
+      cabADoorOpen: false,
+      cabBDoorOpen: false,
+      cabADoorOpening: 0,
+      cabBDoorOpening: 0,
     };
   }
 
@@ -1652,6 +1657,20 @@ export class TramSimulationEngine {
 
   public interactWalk() {
     return interactWalkImpl(this);
+  }
+
+  public toggleCabBulkheadDoor(cab?: 'A' | 'B') {
+    const targetCab = cab ?? this.tram.activeCab;
+    if (targetCab === 'A') {
+      this.tram.cabADoorOpen = !(this.tram.cabADoorOpen ?? false);
+    } else {
+      this.tram.cabBDoorOpen = !(this.tram.cabBDoorOpen ?? false);
+    }
+    audioEngine.playCabDoor();
+  }
+
+  public turnWalk180() {
+    this.adjustWalkLook(Math.PI, 0);
   }
 
   public takeControlOfRidingAiTram() {
@@ -2795,6 +2814,18 @@ export class TramSimulationEngine {
     } else {
       this.orlyPlaneProgress = -1;
     }
+
+    // 2a. Smooth sliding bulkhead door animation (runs while walking or driving)
+    this.tram.cabADoorOpening = stepCabDoorOpening(
+      this.tram.cabADoorOpening ?? 0,
+      Boolean(this.tram.cabADoorOpen),
+      dt
+    );
+    this.tram.cabBDoorOpening = stepCabDoorOpening(
+      this.tram.cabBDoorOpening ?? 0,
+      Boolean(this.tram.cabBDoorOpen),
+      dt
+    );
 
     // 2b. Walking mode movement & collisions complètes (portes ouvertes, quais, mobilier, poteaux, bâtiments, rames, voitures)
     if (this.tram.controlMode === 'WALKING') {

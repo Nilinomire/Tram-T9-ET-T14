@@ -1596,130 +1596,395 @@ export function pushTerminusSceneryToItemsImpl(renderer: CabViewRenderer, items:
     };
 
     if (isOrly) {
-      const sPlane = st.s + 55;
-      const planeCycle = (timeMs * 0.00009) % 1;
-      const planeX = -32 + planeCycle * 64;
-      const planeY = 12 + planeCycle * 8;
+      const df = renderer.currentAtmosphere?.daylight ?? 1;
+      const isDuskOrNight = df < 0.72;
+      const winGlow = isDuskOrNight ? 'rgba(253, 224, 71, 0.42)' : 'rgba(125, 211, 252, 0.34)';
+      const winDeep = isDuskOrNight ? 'rgba(251, 191, 36, 0.25)' : 'rgba(14, 165, 233, 0.22)';
+
+      // 1. Avion en approche / décollage sculpté en 3D (fuselage, ailes en flèche, dérive, réacteurs, feux nav)
+      const sPlane = st.s + 115;
+      const planeCycle = (timeMs * 0.000055) % 1;
+      const planeX = -46 + planeCycle * 92;
+      const planeY = 20 + planeCycle * 11;
       pushTermItem(sPlane, planeX, planeY, () => {
         const pPlane = cam.project(planeX, planeY, sPlane);
-        if (pPlane) {
-          const ps = pPlane.scale * 1.4;
-          if (ps >= 2) {
-            ctx.save();
-            ctx.translate(pPlane.x, pPlane.y);
-            ctx.rotate(-0.14);
-            ctx.fillStyle = '#F8FAFC';
-            ctx.beginPath();
-            ctx.ellipse(0, 0, ps * 1.1, ps * 0.2, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#0284C7';
-            ctx.beginPath();
-            ctx.moveTo(-ps * 0.9, 0);
-            ctx.lineTo(-ps * 1.25, -ps * 0.5);
-            ctx.lineTo(-ps * 0.7, 0);
-            ctx.fill();
-            ctx.fillStyle = '#CBD5E1';
-            ctx.beginPath();
-            ctx.moveTo(ps * 0.2, 0);
-            ctx.lineTo(-ps * 0.4, ps * 0.48);
-            ctx.lineTo(-ps * 0.15, 0);
-            ctx.fill();
-            if (Math.sin(timeMs * 0.01) > 0.2) {
-              ctx.fillStyle = '#EF4444';
-              ctx.beginPath();
-              ctx.arc(0, ps * 0.22, Math.max(1, ps * 0.09), 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.restore();
-          }
-        }
-      });
-
-      const sTower = st.s + 26;
-      pushTermItem(sTower, 17.5, 6, () => {
-        renderer.drawWorldBox(
-          ctx,
-          cam,
-          16.95,
-          18.05,
-          0,
-          13.5,
-          sTower - 0.55,
-          sTower + 0.55,
-          '#475569',
-          '#334155',
-          '#64748B'
-        );
-        renderer.drawWorldBox(
-          ctx,
-          cam,
-          16.2,
-          18.8,
-          13.5,
-          16.2,
-          sTower - 1.3,
-          sTower + 1.3,
-          '#0F172A',
-          '#1E293B',
-          '#334155',
-          '#38BDF8',
-          1.1
-        );
-        const tCab = cam.project(17.5, 16.2, sTower);
-        if (tCab) {
-          const tw = tCab.scale * 1.6;
-          const radSpan = Math.max(2, tw * 0.75 * Math.cos(timeMs * 0.003));
-          ctx.strokeStyle = '#E2E8F0';
-          ctx.lineWidth = Math.max(1, tw * 0.14);
+        if (!pPlane) return;
+        const ps = pPlane.scale * 2.1;
+        if (ps < 3) return;
+        ctx.save();
+        ctx.translate(pPlane.x, pPlane.y);
+        ctx.rotate(-0.11);
+        // Contrail faint streak
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.22)';
+        ctx.lineWidth = Math.max(1, ps * 0.07);
+        ctx.beginPath();
+        ctx.moveTo(-ps * 1.4, ps * 0.02);
+        ctx.lineTo(-ps * 4.2, ps * 0.06);
+        ctx.stroke();
+        // Far wing behind fuselage
+        ctx.fillStyle = '#CBD5E1';
+        ctx.beginPath();
+        ctx.moveTo(ps * 0.25, -ps * 0.04);
+        ctx.lineTo(-ps * 0.65, -ps * 0.34);
+        ctx.lineTo(-ps * 0.35, -ps * 0.02);
+        ctx.closePath();
+        ctx.fill();
+        // Tail stabilizer (airline navy blue)
+        ctx.fillStyle = '#0369A1';
+        ctx.beginPath();
+        ctx.moveTo(-ps * 1.05, -ps * 0.05);
+        ctx.lineTo(-ps * 1.48, -ps * 0.68);
+        ctx.lineTo(-ps * 1.18, -ps * 0.68);
+        ctx.lineTo(-ps * 0.72, -ps * 0.05);
+        ctx.closePath();
+        ctx.fill();
+        // Horizontal tailplane
+        ctx.fillStyle = '#94A3B8';
+        ctx.beginPath();
+        ctx.moveTo(-ps * 1.0, ps * 0.02);
+        ctx.lineTo(-ps * 1.38, ps * 0.14);
+        ctx.lineTo(-ps * 1.15, ps * 0.04);
+        ctx.closePath();
+        ctx.fill();
+        // Sculpted fuselage (white upper + slate lower belly)
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.moveTo(ps * 1.55, 0);
+        ctx.quadraticCurveTo(ps * 1.25, -ps * 0.19, ps * 0.65, -ps * 0.19);
+        ctx.lineTo(-ps * 1.15, -ps * 0.15);
+        ctx.lineTo(-ps * 1.38, -ps * 0.02);
+        ctx.lineTo(-ps * 1.15, ps * 0.13);
+        ctx.lineTo(ps * 0.75, ps * 0.14);
+        ctx.quadraticCurveTo(ps * 1.32, ps * 0.12, ps * 1.55, 0);
+        ctx.closePath();
+        ctx.fill();
+        // Lower belly shadow + blue airline cheatline
+        ctx.fillStyle = '#0284C7';
+        ctx.fillRect(-ps * 1.05, -ps * 0.01, ps * 2.1, Math.max(1, ps * 0.04));
+        // Cockpit windscreen
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.moveTo(ps * 1.36, -ps * 0.06);
+        ctx.lineTo(ps * 1.16, -ps * 0.11);
+        ctx.lineTo(ps * 1.14, -ps * 0.04);
+        ctx.lineTo(ps * 1.38, -ps * 0.02);
+        ctx.closePath();
+        ctx.fill();
+        // Near swept wing + turbofan engine pod
+        ctx.fillStyle = '#E2E8F0';
+        ctx.beginPath();
+        ctx.moveTo(ps * 0.35, ps * 0.04);
+        ctx.lineTo(-ps * 0.55, ps * 0.44);
+        ctx.lineTo(-ps * 0.25, ps * 0.04);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.roundRect(-ps * 0.08, ps * 0.15, ps * 0.34, ps * 0.12, ps * 0.05);
+        ctx.fill();
+        // Landing gear tiny struts if low
+        if (planeY < 26) {
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = Math.max(1, ps * 0.03);
           ctx.beginPath();
-          ctx.moveTo(tCab.x - radSpan, tCab.y - 4);
-          ctx.lineTo(tCab.x + radSpan, tCab.y - 4);
+          ctx.moveTo(ps * 0.9, ps * 0.12);
+          ctx.lineTo(ps * 0.9, ps * 0.26);
+          ctx.moveTo(-ps * 0.1, ps * 0.12);
+          ctx.lineTo(-ps * 0.1, ps * 0.26);
           ctx.stroke();
-
-          ctx.fillStyle = pulse > 0.6 ? '#EF4444' : '#7F1D1D';
+        }
+        // Strobe & landing lights
+        if (Math.sin(timeMs * 0.011) > 0.35) {
+          ctx.fillStyle = '#EF4444';
           ctx.beginPath();
-          ctx.arc(tCab.x, tCab.y - 8, Math.max(1.2, tw * 0.12), 0, Math.PI * 2);
+          ctx.arc(-ps * 0.55, ps * 0.44, Math.max(1.2, ps * 0.06), 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(ps * 1.1, ps * 0.08, Math.max(1.2, ps * 0.05), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       });
 
-      const sTerm = st.s + 8;
-      pushTermItem(sTerm, 10.7, 3.2, () => {
-        renderer.drawWorldBox(
-          ctx,
-          cam,
-          5.6,
-          15.8,
-          0.2,
-          6.4,
-          sTerm,
-          sTerm + 7.5,
-          '#1E293B',
-          '#0F172A',
-          '#334155'
-        );
-        const glassS = cam.camS < sTerm ? sTerm - 0.01 : sTerm + 7.51;
+      // 2. Parvis minéral aéroportuaire + voie dépose-minute taxis + passage piéton + bornes acier
+      const sPlaza0 = st.s - 28;
+      const sPlaza1 = st.s + 42;
+      pushTermItem(st.s + 6, 12.0, 0.08, () => {
         renderer.drawClippedQuad(
           ctx,
           cam,
           [
-            cam.projectRaw(6.2, 1.15, glassS),
-            cam.projectRaw(15.2, 1.15, glassS),
-            cam.projectRaw(15.2, 4.65, glassS),
-            cam.projectRaw(6.2, 4.65, glassS),
+            cam.projectRaw(5.4, 0.05, sPlaza0),
+            cam.projectRaw(28.0, 0.05, sPlaza0),
+            cam.projectRaw(28.0, 0.05, sPlaza1),
+            cam.projectRaw(5.4, 0.05, sPlaza1),
           ],
-          'rgba(56, 189, 248, 0.35)'
+          renderer.shadeHex('#CBD5E1', df)
         );
-        const termTex = renderer.getWorldSignTexture('TERM:ORLY4', 512, 84, (c, w, h) => {
-          c.fillStyle = '#0EA5E9';
+        // Voie dépose-minute (asphalte sombre)
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(6.2, 0.06, sPlaza0),
+            cam.projectRaw(10.4, 0.06, sPlaza0),
+            cam.projectRaw(10.4, 0.06, sPlaza1),
+            cam.projectRaw(6.2, 0.06, sPlaza1),
+          ],
+          renderer.shadeHex('#334155', df)
+        );
+        // Passage piéton zébré reliant le quai T9 au terminal
+        for (let z = 0; z < 6; z++) {
+          const zs0 = st.s - 12 + z * 1.5;
+          renderer.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(6.4, 0.07, zs0),
+              cam.projectRaw(10.2, 0.07, zs0),
+              cam.projectRaw(10.2, 0.07, zs0 + 0.72),
+              cam.projectRaw(6.4, 0.07, zs0 + 0.72),
+            ],
+            renderer.shadeHex('#F1F5F9', df)
+          );
+        }
+        // Tarmac aéroportuaire en arrière-plan
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(22.0, 0.04, st.s + 14),
+            cam.projectRaw(56.0, 0.04, st.s + 14),
+            cam.projectRaw(56.0, 0.04, st.s + 72),
+            cam.projectRaw(22.0, 0.04, st.s + 72),
+          ],
+          renderer.shadeHex('#475569', df)
+        );
+      }, 600);
+      // Balisage bleu de taxiway en bordure du tarmac (trié individuellement)
+      for (let l = 0; l < 6; l++) {
+        const ls = st.s + 22 + l * 8;
+        pushTermItem(ls, 27.5, 0.22, () => {
+          const lp = cam.project(27.5, 0.22, ls);
+          if (lp && lp.scale > 0.6) {
+            ctx.fillStyle = isDuskOrNight ? '#38BDF8' : '#0284C7';
+            ctx.beginPath();
+            ctx.arc(lp.x, lp.y, Math.max(1.2, lp.scale * 0.09), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      }
+      // Bornes de sécurité inox alignées le long du trottoir (triées individuellement)
+      for (let b = 0; b < 7; b++) {
+        const bs = st.s - 20 + b * 6.5;
+        pushTermItem(bs, 5.8, 0.5, () => {
+          renderer.drawWorldBox(
+            ctx, cam, 5.72, 5.88, 0.06, 0.92, bs - 0.08, bs + 0.08,
+            '#94A3B8', '#64748B', '#E2E8F0'
+          );
+        });
+      }
+
+      // 3. Tour de contrôle emblématique d'Orly (fût évasé en 3 étages + vigie octogonale vitrée + radar)
+      const sTower = st.s + 54;
+      const tX = 24.5;
+      pushTermItem(sTower, tX, 8, () => {
+        // Socle technique
+        renderer.drawWorldBox(
+          ctx, cam, tX - 2.8, tX + 2.8, 0, 2.8, sTower - 2.8, sTower + 2.8,
+          renderer.shadeHex('#CBD5E1', df), renderer.shadeHex('#94A3B8', df), renderer.shadeHex('#E2E8F0', df)
+        );
+        // Fût béton architectural étagé
+        renderer.drawWorldBox(
+          ctx, cam, tX - 1.55, tX + 1.55, 2.8, 13.5, sTower - 1.55, sTower + 1.55,
+          renderer.shadeHex('#94A3B8', df), renderer.shadeHex('#64748B', df), renderer.shadeHex('#CBD5E1', df)
+        );
+        // Anneau / collerette d'observation extérieure
+        renderer.drawWorldBox(
+          ctx, cam, tX - 2.7, tX + 2.7, 13.5, 14.5, sTower - 2.7, sTower + 2.7,
+          renderer.shadeHex('#E2E8F0', df), renderer.shadeHex('#94A3B8', df), '#F8FAFC'
+        );
+        // Vigie panoramique vitrée (halo ambre/cyan la nuit)
+        renderer.drawWorldBox(
+          ctx, cam, tX - 3.05, tX + 3.05, 14.5, 17.6, sTower - 3.05, sTower + 3.05,
+          isDuskOrNight ? '#0C4A6E' : '#0F172A',
+          '#1E293B',
+          '#334155',
+          isDuskOrNight ? '#38BDF8' : '#7DD3FC',
+          1.2
+        );
+        // Casquette supérieure de la tour
+        renderer.drawWorldBox(
+          ctx, cam, tX - 3.4, tX + 3.4, 17.6, 18.4, sTower - 3.4, sTower + 3.4,
+          renderer.shadeHex('#F8FAFC', df), renderer.shadeHex('#94A3B8', df), '#FFFFFF'
+        );
+        // Mât radar & balise rouge aéronautique
+        const tCab = cam.project(tX, 18.4, sTower);
+        if (tCab) {
+          const tw = tCab.scale * 2.0;
+          const radSpan = Math.max(3, tw * 0.85 * Math.cos(timeMs * 0.0028));
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.lineWidth = Math.max(1.2, tw * 0.14);
+          ctx.beginPath();
+          ctx.moveTo(tCab.x, tCab.y);
+          ctx.lineTo(tCab.x, tCab.y - Math.max(6, tw * 0.9));
+          ctx.stroke();
+          ctx.lineWidth = Math.max(1.5, tw * 0.16);
+          ctx.beginPath();
+          ctx.moveTo(tCab.x - radSpan, tCab.y - Math.max(5, tw * 0.65));
+          ctx.lineTo(tCab.x + radSpan, tCab.y - Math.max(5, tw * 0.65));
+          ctx.stroke();
+          ctx.fillStyle = pulse > 0.55 ? '#EF4444' : '#7F1D1D';
+          ctx.beginPath();
+          ctx.arc(tCab.x, tCab.y - Math.max(8, tw * 1.0), Math.max(1.5, tw * 0.13), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // 4. Terminal principal AÉROPORT D'ORLY (mur-rideau vitré, bandeaux alu brossé, auvent cantilever, enseigne rétroéclairée)
+      const sTerm0 = st.s + 6;
+      const sTerm1 = st.s + 26;
+      pushTermItem(sTerm0 + 10, 17.5, 5.4, () => {
+        // Corps principal du terminal (béton clair & acier sombre)
+        renderer.drawWorldBox(
+          ctx, cam, 11.4, 24.5, 0.1, 10.6, sTerm0, sTerm1,
+          renderer.shadeHex('#1E293B', df),
+          renderer.shadeHex('#0F172A', df),
+          renderer.shadeHex('#475569', df)
+        );
+        // Bandeau horizontal intermédiaire aluminium brossé (signature Orly)
+        renderer.drawWorldBox(
+          ctx, cam, 10.9, 24.7, 4.1, 5.3, sTerm0 - 0.15, sTerm1 + 0.15,
+          renderer.shadeHex('#E2E8F0', df),
+          renderer.shadeHex('#94A3B8', df),
+          renderer.shadeHex('#F8FAFC', df)
+        );
+        // Auvent cantilever aérien au-dessus du parvis
+        renderer.drawWorldBox(
+          ctx, cam, 7.6, 25.0, 10.4, 11.2, sTerm0 - 1.2, sTerm1 + 1.2,
+          renderer.shadeHex('#F1F5F9', df),
+          renderer.shadeHex('#64748B', df),
+          renderer.shadeHex('#FFFFFF', df)
+        );
+        // Piliers porteurs métalliques élancés sous l'auvent
+        for (const pS of [sTerm0 + 1.5, sTerm0 + 10.0, sTerm1 - 1.5]) {
+          renderer.drawWorldBox(
+            ctx, cam, 8.9, 9.25, 0.06, 10.4, pS - 0.18, pS + 0.18,
+            '#CBD5E1', '#64748B', '#F8FAFC'
+          );
+        }
+        // Spots lumineux encastrés sous l'auvent
+        for (let i = 0; i < 4; i++) {
+          const sxL = 9.2 + i * 0.7;
+          const pSpot = cam.project(sxL, 10.35, sTerm0 + 0.8);
+          if (pSpot && pSpot.scale > 0.8) {
+            ctx.fillStyle = isDuskOrNight ? '#FEF08A' : 'rgba(255,255,255,0.75)';
+            ctx.beginPath();
+            ctx.arc(pSpot.x, pSpot.y, Math.max(1.4, pSpot.scale * 0.14), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Façade vitrée avant (sTerm0) + meneaux verticaux en acier
+        const glassS = cam.camS < sTerm0 ? sTerm0 - 0.02 : sTerm1 + 0.02;
+        // Niveau Arrivées (rez-de-chaussée)
+        renderer.drawClippedQuad(
+          ctx, cam,
+          [
+            cam.projectRaw(11.8, 0.25, glassS),
+            cam.projectRaw(24.0, 0.25, glassS),
+            cam.projectRaw(24.0, 4.05, glassS),
+            cam.projectRaw(11.8, 4.05, glassS),
+          ],
+          winGlow
+        );
+        // Niveau Départs (double hauteur mur-rideau)
+        renderer.drawClippedQuad(
+          ctx, cam,
+          [
+            cam.projectRaw(11.8, 5.35, glassS),
+            cam.projectRaw(24.0, 5.35, glassS),
+            cam.projectRaw(24.0, 10.3, glassS),
+            cam.projectRaw(11.8, 10.3, glassS),
+          ],
+          winDeep
+        );
+        // Reflet oblique architectural sur la verrière
+        renderer.drawClippedQuad(
+          ctx, cam,
+          [
+            cam.projectRaw(13.2, 5.35, glassS),
+            cam.projectRaw(16.4, 5.35, glassS),
+            cam.projectRaw(18.6, 10.3, glassS),
+            cam.projectRaw(15.4, 10.3, glassS),
+          ],
+          'rgba(224, 242, 254, 0.22)'
+        );
+        // Meneaux verticaux régulièrement espacés
+        for (let m = 0; m <= 8; m++) {
+          const mx = 11.8 + m * ((24.0 - 11.8) / 8);
+          renderer.drawClippedLine(
+            ctx, cam,
+            cam.projectRaw(mx, 0.2, glassS),
+            cam.projectRaw(mx, 10.4, glassS),
+            '#334155',
+            1.6
+          );
+        }
+        // Enseigne architecturale rétroéclairée "AÉROPORT D'ORLY" (fixée sur le bandeau alu)
+        const termTex = renderer.getWorldSignTexture('TERM:ORLY_CLEAN', 640, 96, (c, w, h) => {
+          c.fillStyle = '#003B73';
           c.fillRect(0, 0, w, h);
+          c.fillStyle = '#00AEEF';
+          c.fillRect(0, 0, 18, h);
+          c.fillRect(0, h - 8, w, 8);
+          // Icône avion stylisée
           c.fillStyle = '#FFFFFF';
-          c.font = '800 38px "Outfit", sans-serif';
+          c.beginPath();
+          c.moveTo(64, h * 0.48);
+          c.lineTo(106, h * 0.26);
+          c.lineTo(94, h * 0.48);
+          c.lineTo(108, h * 0.68);
+          c.closePath();
+          c.fill();
+          c.font = '800 42px "Outfit", sans-serif';
           c.textAlign = 'center';
           c.textBaseline = 'middle';
-          c.fillText('AÉROPORT ORLY 4 · T9', w * 0.5, h * 0.52);
+          c.fillText("AÉROPORT D'ORLY", w * 0.56, h * 0.49);
         });
-        renderer.drawTexturedQuadCross(ctx, cam, termTex, glassS, 5.6, 15.8, 5.3, 6.4, 2);
+        const signS = cam.camS < sTerm0 ? sTerm0 - 0.18 : sTerm1 + 0.18;
+        renderer.drawTexturedQuadCross(ctx, cam, termTex, signS, 11.1, 24.4, 4.18, 5.26, 4);
+
+        // Passerelle télescopique (Jetway) côté tarmac
+        renderer.drawWorldBox(
+          ctx, cam, 24.5, 31.0, 3.6, 5.8, sTerm0 + 9.5, sTerm0 + 11.8,
+          renderer.shadeHex('#E2E8F0', df), renderer.shadeHex('#64748B', df), '#FFFFFF'
+        );
+      });
+
+      // 5. Aéronef stationné au contact de la passerelle sur le tarmac
+      const sParked = st.s + 22;
+      pushTermItem(sParked, 35.5, 3.2, () => {
+        // Fuselage blanc/bleu
+        renderer.drawWorldBox(
+          ctx, cam, 31.2, 43.5, 2.7, 5.1, sParked - 1.5, sParked + 1.5,
+          renderer.shadeHex('#F8FAFC', df), renderer.shadeHex('#CBD5E1', df), '#FFFFFF'
+        );
+        // Dérive verticale bleue
+        renderer.drawWorldBox(
+          ctx, cam, 42.2, 44.2, 5.1, 9.2, sParked - 0.25, sParked + 0.25,
+          '#0369A1', '#075985', '#0284C7'
+        );
+        // Aile horizontale + réacteur
+        renderer.drawWorldBox(
+          ctx, cam, 34.5, 37.8, 2.9, 3.25, sParked - 7.5, sParked + 7.5,
+          renderer.shadeHex('#E2E8F0', df), renderer.shadeHex('#94A3B8', df), '#F8FAFC'
+        );
+        renderer.drawWorldBox(
+          ctx, cam, 35.2, 37.1, 1.9, 2.9, sParked - 3.9, sParked - 2.6,
+          '#475569', '#1E293B', '#64748B'
+        );
       });
     } else if (st.id === 'place-ditalie') {
       const sMon = isDestinationTerminus ? st.s + 24 : st.s - 22;
@@ -1818,17 +2083,20 @@ export function pushTerminusSceneryToItemsImpl(renderer: CabViewRenderer, items:
           '#FACC15',
           1.0
         );
-        const poleTop = cam.project(6.45, 2.35, sMetro);
-        if (poleTop) {
-          const mr = poleTop.scale * 0.25;
-          if (mr >= 6.5) {
-            ctx.fillStyle = '#FACC15';
-            ctx.font = `800 ${Math.round(mr * 1.15)}px "Outfit", sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('M', poleTop.x, poleTop.y + 0.5);
-          }
-        }
+        const metroTex = renderer.getWorldSignTexture('METRO_M', 64, 64, (c, w, h) => {
+          c.fillStyle = '#1E293B';
+          c.fillRect(0, 0, w, h);
+          c.strokeStyle = '#FACC15';
+          c.lineWidth = 4;
+          c.strokeRect(2, 2, w - 4, h - 4);
+          c.fillStyle = '#FACC15';
+          c.font = '800 40px "Outfit", sans-serif';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText('M', w * 0.5, h * 0.54);
+        });
+        const mFaceS = cam.camS < sMetro ? sMetro - 0.056 : sMetro + 0.056;
+        renderer.drawTexturedQuadCross(ctx, cam, metroTex, mFaceS, 6.2, 6.7, 2.1, 2.6, 1);
       });
     } else {
       const sMetro = isDestinationTerminus ? st.s + 10 : st.s - 20;
@@ -1874,17 +2142,20 @@ export function pushTerminusSceneryToItemsImpl(renderer: CabViewRenderer, items:
           '#FACC15',
           1.0
         );
-        const poleTop = cam.project(6.35, 2.25, sMetro);
-        if (poleTop) {
-          const mr = poleTop.scale * 0.24;
-          if (mr >= 6.5) {
-            ctx.fillStyle = '#FACC15';
-            ctx.font = `800 ${Math.round(mr * 1.15)}px "Outfit", sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('M', poleTop.x, poleTop.y + 0.5);
-          }
-        }
+        const metroTex = renderer.getWorldSignTexture('METRO_M', 64, 64, (c, w, h) => {
+          c.fillStyle = '#1E293B';
+          c.fillRect(0, 0, w, h);
+          c.strokeStyle = '#FACC15';
+          c.lineWidth = 4;
+          c.strokeRect(2, 2, w - 4, h - 4);
+          c.fillStyle = '#FACC15';
+          c.font = '800 40px "Outfit", sans-serif';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText('M', w * 0.5, h * 0.54);
+        });
+        const mFaceS = cam.camS < sMetro ? sMetro - 0.056 : sMetro + 0.056;
+        renderer.drawTexturedQuadCross(ctx, cam, metroTex, mFaceS, 6.11, 6.59, 2.01, 2.49, 1);
       });
     }
 
@@ -2268,12 +2539,17 @@ export function drawParallelVehicleImpl(renderer: CabViewRenderer, ctx: CanvasRe
         ctx.fillRect(vx + vw * 0.08, fTL.y + vh * 0.18, vw * 0.84, vh * 0.4);
         ctx.fillStyle = '#090D12';
         ctx.fillRect(vx + vw * 0.14, fTL.y + vh * 0.07, vw * 0.72, Math.max(1.5, vh * 0.09));
-        if (seeingFront && vw >= 34 && Math.round(vh * 0.078) >= 6) {
-          ctx.fillStyle = '#F59E0B';
-          ctx.font = `700 ${Math.round(vh * 0.078)}px "JetBrains Mono", monospace`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('183 ORLY', vx + vw * 0.5, fTL.y + vh * 0.115, vw * 0.66);
+        if (seeingFront && vw >= 30) {
+          const busLedTex = renderer.getWorldSignTexture('BUS:183ORLY', 192, 32, (c, w, h) => {
+            c.fillStyle = '#090D12';
+            c.fillRect(0, 0, w, h);
+            c.fillStyle = '#F59E0B';
+            c.font = '800 22px "JetBrains Mono", monospace';
+            c.textAlign = 'center';
+            c.textBaseline = 'middle';
+            c.fillText('183 ORLY', w * 0.5, h * 0.54);
+          });
+          ctx.drawImage(busLedTex, vx + vw * 0.14, fTL.y + vh * 0.07, vw * 0.72, Math.max(2, vh * 0.09));
         }
       } else {
         ctx.fillStyle = '#0B131E';

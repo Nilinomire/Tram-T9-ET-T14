@@ -358,14 +358,20 @@ export function drawT14SaloonPisTexture(
   clockStr: string,
   speedKmh: number,
   stopDisplayName: string,
-  isAtStop: boolean
+  isAtStop: boolean,
+  extras?: {
+    doorSide?: 'LEFT' | 'RIGHT' | null;
+    serviceModeLabel?: string | null;
+    timeMs?: number;
+    distToNextM?: number;
+    progressFrac?: number;
+  }
 ): HTMLCanvasElement {
-  const key = `t14_pis_${isAtStop ? 'at_stop_' + stopDisplayName : nextStationName}_${clockStr}_${Math.round(speedKmh)}`;
   let canvas = t14TextureCache.get('t14_pis_canvas');
-  if (!canvas) {
+  if (!canvas || canvas.height !== 184) {
     canvas = document.createElement('canvas');
     canvas.width = 640;
-    canvas.height = 180;
+    canvas.height = 184;
     t14TextureCache.set('t14_pis_canvas', canvas);
   }
   const c = canvas.getContext('2d');
@@ -373,93 +379,186 @@ export function drawT14SaloonPisTexture(
 
   const w = canvas.width;
   const h = canvas.height;
+  const tSec = (extras?.timeMs ?? performance.now()) * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.2);
 
-  // Fond bleu nuit profond
-  c.fillStyle = '#061325';
+  // Deep teal-navy gradient backdrop
+  const bg = c.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#042227');
+  bg.addColorStop(0.55, '#072F38');
+  bg.addColorStop(1, '#041E26');
+  c.fillStyle = bg;
   c.fillRect(0, 0, w, h);
 
-  // Bandeau supérieur turquoise T14
-  c.fillStyle = T14_COLORS.lineTurquoise;
-  c.fillRect(0, 0, w, 44);
+  // Animated diagonal sheen
+  const sheenX = ((tSec * 85) % (w + 220)) - 110;
+  const sheen = c.createLinearGradient(sheenX - 60, 0, sheenX + 60, h);
+  sheen.addColorStop(0, 'rgba(45, 212, 191, 0)');
+  sheen.addColorStop(0.5, 'rgba(153, 246, 228, 0.075)');
+  sheen.addColorStop(1, 'rgba(45, 212, 191, 0)');
+  c.fillStyle = sheen;
+  c.fillRect(0, 0, w, h);
+
+  // Top IDFM T14 Turquoise Bar
+  const hdr = c.createLinearGradient(0, 0, w, 0);
+  hdr.addColorStop(0, T14_COLORS.lineTurquoise);
+  hdr.addColorStop(0.65, '#0D9488');
+  hdr.addColorStop(1, '#115E59');
+  c.fillStyle = hdr;
+  c.fillRect(0, 0, w, 42);
+  c.fillStyle = '#5EEAD4';
+  c.fillRect(0, 40, w, 2);
 
   // Badge T14
   c.fillStyle = '#FFFFFF';
   c.beginPath();
-  c.roundRect(10, 6, 52, 32, 4);
+  c.roundRect(12, 7, 56, 28, 6);
   c.fill();
   c.fillStyle = T14_COLORS.lineTurquoise;
-  c.font = '900 22px "Outfit", sans-serif';
+  c.font = '900 20px "Outfit", sans-serif';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText('T14', 36, 23);
+  c.fillText('T14', 40, 22);
 
-  // Titre ligne
-  c.fillStyle = '#FFFFFF';
-  c.font = '800 20px "Outfit", sans-serif';
+  // Direction label
+  c.fillStyle = '#CCFBF1';
+  c.font = '700 12px "Outfit", sans-serif';
   c.textAlign = 'left';
-  c.fillText('TRAMWAY T14 · ESBLY ↔ CRÉCY', 74, 23);
+  c.fillText(extras?.serviceModeLabel ? 'INFORMATION' : 'DIRECTION', 80, 14);
+  c.fillStyle = '#FFFFFF';
+  c.font = '800 18px "Outfit", sans-serif';
+  c.fillText(
+    extras?.serviceModeLabel ? 'RAME NON ACCESSIBLE' : destName.toUpperCase(),
+    80,
+    29,
+    w - 230
+  );
 
-  // Horloge & Vitesse en haut à droite
-  c.font = '700 18px "JetBrains Mono", monospace';
+  // Clock
+  c.fillStyle = '#FEF08A';
+  c.font = '800 21px "JetBrains Mono", monospace';
   c.textAlign = 'right';
-  c.fillText(`${clockStr}  ·  ${Math.round(speedKmh)} km/h`, w - 14, 23);
+  c.fillText(clockStr, w - 14, 22);
+
+  if (extras?.serviceModeLabel) {
+    c.fillStyle = '#F59E0B';
+    c.beginPath();
+    c.roundRect(w * 0.5 - 190, 62, 380, 74, 14);
+    c.fill();
+    c.fillStyle = '#0F172A';
+    c.font = '900 32px "Outfit", sans-serif';
+    c.textAlign = 'center';
+    c.fillText(extras.serviceModeLabel.toUpperCase(), w * 0.5, 99, 350);
+    c.fillStyle = '#FDE68A';
+    c.font = '700 16px "Outfit", sans-serif';
+    c.fillText('Merci de ne pas monter à bord', w * 0.5, 158);
+    return canvas;
+  }
 
   if (isAtStop) {
-    // Mode À quai
-    c.fillStyle = '#0F2942';
-    c.fillRect(10, 52, w - 20, h - 62);
-
-    c.fillStyle = T14_COLORS.lineAccent;
-    c.font = '800 22px "Outfit", sans-serif';
+    c.fillStyle = '#5EEAD4';
+    c.font = '800 16px "Outfit", sans-serif';
     c.textAlign = 'center';
-    c.fillText('ARRÊT EN GARE', w * 0.5, 84);
+    c.fillText('ARRÊT EN GARE', w * 0.5, 70);
 
     c.fillStyle = '#FFFFFF';
     c.font = '900 36px "Outfit", sans-serif';
-    c.fillText(stopDisplayName.toUpperCase(), w * 0.5, 134, w - 40);
-  } else {
-    // Mode En route : Prochain arrêt + Thermomètre simplifié
-    c.fillStyle = '#FFFFFF';
-    c.font = '700 17px "Outfit", sans-serif';
-    c.textAlign = 'left';
-    c.fillText(`Prochain arrêt : `, 18, 74);
-    c.fillStyle = T14_COLORS.lineAccent;
-    c.font = '900 24px "Outfit", sans-serif';
-    c.fillText(nextStationName, 150, 74, w - 170);
+    c.fillText(stopDisplayName.toUpperCase(), w * 0.5, 112, w - 130);
 
-    // Ligne thermomètre des 5 gares
-    const stationsList = ['Esbly', 'Montry - Condé', 'Couilly', 'Villiers', 'Crécy'];
-    const lineY = 132;
-    const startX = 40;
-    const endX = w - 40;
-    c.strokeStyle = '#1E3A8A';
-    c.lineWidth = 6;
+    if (extras?.doorSide === 'LEFT' || extras?.doorSide === 'RIGHT') {
+      const isLeft = extras.doorSide === 'LEFT';
+      const shift = Math.sin(tSec * 6.5) * 4;
+      const bx = isLeft ? 48 - shift : w - 48 + shift;
+      const dir = isLeft ? -1 : 1;
+      c.strokeStyle = '#34D399';
+      c.lineWidth = 5;
+      c.lineCap = 'round';
+      for (let i = 0; i < 2; i++) {
+        const ox = bx + dir * i * 14;
+        c.beginPath();
+        c.moveTo(ox - dir * 10, 80);
+        c.lineTo(ox + dir * 2, 102);
+        c.lineTo(ox - dir * 10, 124);
+        c.stroke();
+      }
+      c.fillStyle = '#6EE7B7';
+      c.font = '800 13px "Outfit", sans-serif';
+      c.fillText(isLeft ? 'DESCENTE À GAUCHE' : 'DESCENTE À DROITE', w * 0.5, 160);
+    }
+  } else {
+    c.fillStyle = 'rgba(20, 184, 166, 0.16)';
     c.beginPath();
-    c.moveTo(startX, lineY);
-    c.lineTo(endX, lineY);
+    c.roundRect(14, 52, w - 28, 52, 10);
+    c.fill();
+    c.fillStyle = '#99F6E4';
+    c.font = '700 13px "Outfit", sans-serif';
+    c.textAlign = 'left';
+    c.fillText('PROCHAIN ARRÊT', 28, 66);
+    c.fillStyle = '#FFFFFF';
+    c.font = '900 26px "Outfit", sans-serif';
+    c.fillText(nextStationName, 28, 88, w - 190);
+
+    if (extras?.distToNextM !== undefined) {
+      const dM = Math.max(0, Math.round(extras.distToNextM));
+      c.fillStyle = '#FEF08A';
+      c.font = '800 17px "JetBrains Mono", monospace';
+      c.textAlign = 'right';
+      c.fillText(dM >= 1000 ? `${(dM / 1000).toFixed(1)} km` : `${dM} m`, w - 28, 78);
+    } else {
+      c.fillStyle = '#FEF08A';
+      c.font = '800 17px "JetBrains Mono", monospace';
+      c.textAlign = 'right';
+      c.fillText(`${Math.round(Math.abs(speedKmh))} km/h`, w - 28, 78);
+    }
+
+    // Animated 5-station thermometer
+    const stationsList = ['Esbly', 'Montry - Condé', 'Couilly', 'Villiers', 'Crécy'];
+    const lineY = 136;
+    const startX = 56;
+    const endX = w - 56;
+    const segW = (endX - startX) / (stationsList.length - 1);
+
+    c.fillStyle = 'rgba(94, 234, 212, 0.25)';
+    c.beginPath();
+    c.roundRect(startX, lineY - 4, endX - startX, 8, 4);
+    c.fill();
+
+    let nextIdx = stationsList.findIndex((s) =>
+      nextStationName.toLowerCase().includes(s.toLowerCase().slice(0, 5))
+    );
+    if (nextIdx < 0) nextIdx = 0;
+
+    // Animated pulse at next stop
+    const activeX = startX + nextIdx * segW;
+    c.strokeStyle = `rgba(254, 240, 138, ${0.4 + pulse * 0.5})`;
+    c.lineWidth = 3;
+    c.beginPath();
+    c.arc(activeX, lineY, 12 + pulse * 4, 0, Math.PI * 2);
     c.stroke();
 
-    const segW = (endX - startX) / (stationsList.length - 1);
     stationsList.forEach((stName, idx) => {
       const cx = startX + idx * segW;
-      const isNext = nextStationName.toLowerCase().includes(stName.toLowerCase().slice(0, 5));
-      c.fillStyle = isNext ? '#FACC15' : '#38BDF8';
+      const isNext = idx === nextIdx;
+      c.fillStyle = isNext ? '#FEF08A' : '#FFFFFF';
       c.beginPath();
-      c.arc(cx, lineY, isNext ? 8 : 5, 0, Math.PI * 2);
+      c.arc(cx, lineY, isNext ? 9 : 6, 0, Math.PI * 2);
       c.fill();
+      c.strokeStyle = T14_COLORS.lineTurquoise;
+      c.lineWidth = 2;
+      c.stroke();
 
-      c.fillStyle = isNext ? '#FDE047' : '#94A3B8';
-      c.font = isNext ? '800 13px "Outfit", sans-serif' : '600 11px "Outfit", sans-serif';
+      c.fillStyle = isNext ? '#FEF08A' : '#CCFBF1';
+      c.font = isNext ? '800 14px "Outfit", sans-serif' : '700 12px "Outfit", sans-serif';
       c.textAlign = 'center';
-      c.fillText(stName, cx, lineY + 22, segW - 4);
+      c.fillText(stName, cx, lineY + 26, segW - 4);
     });
   }
 
-  // Cadre fin
-  c.strokeStyle = '#1E3A8A';
-  c.lineWidth = 3;
+  c.strokeStyle = '#5EEAD4';
+  c.globalAlpha = 0.5;
+  c.lineWidth = 2;
   c.strokeRect(1, 1, w - 2, h - 2);
-
+  c.globalAlpha = 1;
   return canvas;
 }
 
@@ -1376,85 +1475,131 @@ export function drawT14DualisEndMask3D(
     destLabel?: string;
   }
 ) {
-  const pBottom = cam.project(cx, 0.35, sPos);
-  const pTop = cam.project(cx, tramH, sPos);
-  if (!pBottom || !pTop) return;
+  const bL = cam.projectRaw(cx - halfW, 0.35, sPos);
+  const bR = cam.projectRaw(cx + halfW, 0.35, sPos);
+  const tR = cam.projectRaw(cx + halfW, tramH, sPos);
+  const tL = cam.projectRaw(cx - halfW, tramH, sPos);
+  if (bL.rz < 0.3 && bR.rz < 0.3) return;
+  const midZ = Math.max(0.5, (bL.rz + bR.rz) * 0.5);
+  const wPx = (halfW * 2 * cam.focal) / midZ;
+  if (wPx < 3) return;
 
-  const scale = (pBottom.scale + pTop.scale) * 0.5;
-  const wPx = halfW * 2 * scale;
-  const hPx = Math.abs(pBottom.y - pTop.y);
+  const drawPlaneQuad = (
+    x0: number,
+    x1: number,
+    y0: number,
+    y1: number,
+    fill: string,
+    stroke?: string,
+    lw = 1
+  ) => {
+    const p0 = cam.projectRaw(cx + x0, y0, sPos);
+    const p1 = cam.projectRaw(cx + x1, y0, sPos);
+    const p2 = cam.projectRaw(cx + x1, y1, sPos);
+    const p3 = cam.projectRaw(cx + x0, y1, sPos);
+    if (p0.rz < 0.25 && p1.rz < 0.25 && p2.rz < 0.25 && p3.rz < 0.25) return;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
+    ctx.closePath();
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    }
+  };
 
-  ctx.save();
-  ctx.translate(pBottom.x, pBottom.y);
+  // 1. Carrosserie 3D fixée dans le plan du nez Dualis
+  drawPlaneQuad(-halfW, halfW, 0.35, tramH, '#E2E8F0', '#CBD5E1', 0.8);
+  // 2. Bandeau noir pare-brise
+  drawPlaneQuad(-halfW * 0.88, halfW * 0.88, tramH * 0.42, tramH * 0.88, '#0F172A');
+  // 3. Liseré Carmillon SNCF
+  drawPlaneQuad(-halfW * 0.88, halfW * 0.88, tramH * 0.35, tramH * 0.40, T14_COLORS.sncfCarmillon);
+  // 4. Trappe attelage Scharfenberg
+  drawPlaneQuad(-halfW * 0.28, halfW * 0.28, 0.35, 0.65, '#334155');
 
-  // 1. Carrosserie aérodynamique arrondie (gris clair IDFM)
-  ctx.fillStyle = '#E2E8F0';
-  ctx.beginPath();
-  ctx.roundRect(-wPx * 0.5, -hPx, wPx, hPx, [wPx * 0.28, wPx * 0.28, wPx * 0.08, wPx * 0.08]);
-  ctx.fill();
-
-  // 2. Bandeau noir continu pare-brise
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.roundRect(-wPx * 0.44, -hPx * 0.88, wPx * 0.88, hPx * 0.48, [wPx * 0.18, wPx * 0.18, 2, 2]);
-  ctx.fill();
-
-  // 3. Liseré rouge Carmillon SNCF sous pare-brise
-  ctx.fillStyle = T14_COLORS.sncfCarmillon;
-  ctx.fillRect(-wPx * 0.44, -hPx * 0.38, wPx * 0.88, Math.max(2, hPx * 0.035));
-
-  // 4. Cartouche T14 turquoise IDFM central
-  const badgeW = wPx * 0.24;
-  const badgeH = hPx * 0.09;
-  ctx.fillStyle = T14_COLORS.lineTurquoise;
-  ctx.beginPath();
-  ctx.roundRect(-badgeW * 0.5, -hPx * 0.33, badgeW, badgeH, 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 ${Math.max(6, Math.round(badgeH * 0.65))}px "Outfit", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('T14', 0, -hPx * 0.285);
-
-  // 5. Girouette frontale LED ambre
-  if (opts.destLabel) {
-    ctx.fillStyle = '#050505';
-    ctx.fillRect(-wPx * 0.35, -hPx * 0.84, wPx * 0.7, hPx * 0.1);
-    ctx.fillStyle = '#FBBF24';
-    ctx.font = `800 ${Math.max(6, Math.round(hPx * 0.065))}px "JetBrains Mono", monospace`;
-    ctx.fillText(`T14 ${opts.destLabel.toUpperCase().slice(0, 16)}`, 0, -hPx * 0.79);
+  // 5. Girouette LED + cartouche T14 en texture 3D affinée dans le plan exact du nez (ne suit pas la caméra)
+  const destKey = `T14_FACE:${opts.destLabel ?? ''}`;
+  let faceTex = t14TextureCache.get(destKey);
+  if (!faceTex) {
+    faceTex = document.createElement('canvas');
+    faceTex.width = 512;
+    faceTex.height = 192;
+    const c = faceTex.getContext('2d');
+    if (c) {
+      c.clearRect(0, 0, 512, 192);
+      // Bandeau girouette LED ambre
+      c.fillStyle = '#05080D';
+      c.fillRect(36, 10, 440, 62);
+      c.strokeStyle = '#334155';
+      c.lineWidth = 4;
+      c.strokeRect(36, 10, 440, 62);
+      if (opts.destLabel) {
+        c.fillStyle = '#FBBF24';
+        c.font = '800 34px "JetBrains Mono", monospace';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(`T14 ${opts.destLabel.toUpperCase().slice(0, 16)}`, 256, 43, 412);
+      }
+      // Cartouche T14 turquoise
+      c.fillStyle = T14_COLORS.lineTurquoise;
+      c.fillRect(190, 128, 132, 54);
+      c.fillStyle = '#FFFFFF';
+      c.font = '800 36px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('T14', 256, 156);
+    }
+    t14TextureCache.set(destKey, faceTex);
+  }
+  const q0 = cam.projectRaw(cx - halfW * 0.88, tramH * 0.28, sPos);
+  const q1 = cam.projectRaw(cx + halfW * 0.88, tramH * 0.28, sPos);
+  const q2 = cam.projectRaw(cx + halfW * 0.88, tramH * 0.90, sPos);
+  const q3 = cam.projectRaw(cx - halfW * 0.88, tramH * 0.90, sPos);
+  const rawLeft = q0.rx <= q1.rx ? [q3, q2, q0, q1] : [q2, q3, q1, q0];
+  const [pTopA, pTopB, pBotA, pBotB] = rawLeft;
+  if (pTopA.rz > 0.3 && pTopB.rz > 0.3 && pBotA.rz > 0.3 && pBotB.rz > 0.3) {
+    const texW = faceTex.width;
+    const texH = faceTex.height;
+    const drawTri = (
+      x0: number, y0: number, x1: number, y1: number, x2: number, y2: number,
+      a: number, b: number, c: number, d: number, e: number, f: number
+    ) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.clip();
+      ctx.transform(a, b, c, d, e, f);
+      ctx.drawImage(faceTex!, 0, 0, texW, texH, 0, 0, texW, texH);
+      ctx.restore();
+    };
+    drawTri(
+      pTopA.x, pTopA.y, pTopB.x, pTopB.y, pBotA.x, pBotA.y,
+      (pTopB.x - pTopA.x) / texW, (pTopB.y - pTopA.y) / texW,
+      (pBotA.x - pTopA.x) / texH, (pBotA.y - pTopA.y) / texH,
+      pTopA.x, pTopA.y
+    );
+    const c2 = (pBotB.x - pTopB.x) / texH;
+    const d2 = (pBotB.y - pTopB.y) / texH;
+    drawTri(
+      pTopB.x, pTopB.y, pBotB.x, pBotB.y, pBotA.x, pBotA.y,
+      (pBotB.x - pBotA.x) / texW, (pBotB.y - pBotA.y) / texW,
+      c2, d2,
+      pBotA.x - c2 * texH, pBotA.y - d2 * texH
+    );
   }
 
-  // 6. Phares inclinés Dualis (feux avant blancs ou feux arrière rouges)
-  const lampY = -hPx * 0.22;
-  const lampX = wPx * 0.32;
-  const lampW = wPx * 0.11;
-  const lampH = hPx * 0.065;
-
-  if (opts.headlightsOn) {
-    ctx.fillStyle = '#FEF08A';
-    ctx.beginPath();
-    ctx.ellipse(-lampX, lampY, lampW, lampH, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(lampX, lampY, lampW, lampH, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (opts.taillightsOn) {
-    ctx.fillStyle = '#EF4444';
-    ctx.beginPath();
-    ctx.ellipse(-lampX, lampY, lampW * 0.8, lampH * 0.8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(lampX, lampY, lampW * 0.8, lampH * 0.8, 0, 0, Math.PI * 2);
-    ctx.fill();
+  // 6. Optiques avant / arrière ancrées dans le plan 3D
+  const lampColor = opts.headlightsOn ? '#FEF08A' : opts.taillightsOn ? '#EF4444' : null;
+  if (lampColor) {
+    drawPlaneQuad(-halfW * 0.78, -halfW * 0.50, 0.78, 1.02, lampColor);
+    drawPlaneQuad(halfW * 0.50, halfW * 0.78, 0.78, 1.02, lampColor);
   }
-
-  // 7. Trappe attelage Scharfenberg central
-  ctx.fillStyle = '#334155';
-  ctx.beginPath();
-  ctx.roundRect(-wPx * 0.14, -hPx * 0.12, wPx * 0.28, hPx * 0.1, 2);
-  ctx.fill();
-
-  ctx.restore();
 }

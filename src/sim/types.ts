@@ -565,6 +565,11 @@ export interface TramState {
   damageSeverity?: CollisionSeverity;
   damageDetails?: CollisionDamageDetails;
   highVisVest?: boolean;
+  /** Interior isolated driver-cab sliding bulkhead door state (Cab A & B) */
+  cabADoorOpen?: boolean;
+  cabBDoorOpen?: boolean;
+  cabADoorOpening?: number; // 0 (closed) .. 1 (open)
+  cabBDoorOpening?: number; // 0 (closed) .. 1 (open)
 }
 
 export interface CabMotionState {
@@ -793,6 +798,8 @@ export interface InteractActionInfo {
   kind:
     | 'ENTER_CAB_B'
     | 'ENTER_CAB_A'
+    | 'TOGGLE_CAB_DOOR_A'
+    | 'TOGGLE_CAB_DOOR_B'
     | 'TAKE_CONTROL_AI_TRAM'
     | 'UNBLOCK_DOOR'
     | 'MANUAL_CLOSE_DOOR'

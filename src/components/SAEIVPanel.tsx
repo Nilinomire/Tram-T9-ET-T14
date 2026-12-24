@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
-  Check,
   Clock,
+  DoorOpen,
   MapPin,
   Megaphone,
   OctagonAlert,
@@ -10,11 +11,12 @@ import {
   ShieldAlert,
   TrafficCone,
   Users,
+  Zap,
 } from 'lucide-react';
 import { formatServiceClock } from '../sim/t9LineData';
 import { PlayerServiceMode, SimulationSnapshot } from '../sim/types';
 
-type SaeivTab = 'MAP' | 'ANNOUNCEMENTS' | 'PCC';
+type SaeivTab = 'MAP' | 'TCMS' | 'DOORS' | 'ANNOUNCEMENTS' | 'PCC';
 
 interface SAEIVPanelProps {
   snapshot: SimulationSnapshot;
@@ -35,6 +37,7 @@ interface SAEIVPanelProps {
   onCollisionAnnounce?: () => void;
   onCollisionCut750v?: () => void;
   onCollisionFinishMission?: () => void;
+  onToggleCabBulkheadDoor?: (cab: 'A' | 'B') => void;
 }
 
 const ANNOUNCEMENT_PRESETS: { id: string; title: string; subtitle: string }[] = [
@@ -164,6 +167,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   onCollisionAnnounce,
   onCollisionCut750v,
   onCollisionFinishMission,
+  onToggleCabBulkheadDoor,
 }) => {
   const [activeTab, setActiveTab] = useState<SaeivTab>('MAP');
   const [incidentExpanded, setIncidentExpanded] = useState(false);
@@ -591,16 +595,16 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
         tram.powered ? 'opacity-100' : 'opacity-75'
       }`}
     >
-      {/* COLONNE PRINCIPALE : En-tête + Écran central (Pleine largeur si Alerte/Annonces/PCC) + 3 Boutons du bas */}
+      {/* COLONNE PRINCIPALE : En-tête + Écran central (Pleine largeur si TCMS/Portes/Alerte/Annonces/PCC) + 5 Boutons DDU du bas */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* En-tête SAEIV compact */}
-        <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#101B28] px-2">
+        {/* En-tête DDU / SAEIV Alstom Citadis */}
+        <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-gradient-to-r from-[#0C1726] via-[#102033] to-[#0C1726] px-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <span
               className="shrink-0 rounded px-1.5 py-0.5 font-display text-[9px] font-bold text-white"
               style={{ backgroundColor: snapshot.lineColorHex ?? '#0066CC' }}
             >
-              SAEIV · {snapshot.lineShortCode ?? 'T9'} · {tram.activeCab}
+              DDU · {snapshot.lineShortCode ?? 'T9'} · {tram.activeCab}
             </span>
             <span className="truncate text-[10px] font-semibold text-slate-200">
               {tram.serviceMode === 'HORS_SERVICE'
@@ -810,6 +814,19 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                   />
                 )}
 
+                {/* Halo animé sur la prochaine station */}
+                {nextSt && nextSt.id !== anchorSt?.id && (
+                  <circle
+                    cx={getCurveX(nextY)}
+                    cy={nextY}
+                    r="4.2"
+                    fill="none"
+                    stroke={provOrder !== null && nextSt.order === provOrder ? '#F59E0B' : '#38BDF8'}
+                    strokeWidth="0.9"
+                    className="ddu-beacon-pulse"
+                  />
+                )}
+
                 {/* Flèche rouge dynamique montante centrée sur la ligne */}
                 <g transform={`translate(${arrowX}, ${arrowY})`}>
                   <path
@@ -872,8 +889,277 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
             )
           )}
 
+          {activeTab === 'TCMS' && (() => {
+            const isT14Line = snapshot.lineId === 'T14';
+            const carCount = isT14Line ? 4 : 7;
+            const loadPct = Math.min(100, Math.round((tram.passengerCount / Math.max(1, tram.maxPassengers)) * 100));
+            const tractionPct = Math.min(100, Math.round((Math.abs(tram.tractionForceKn) / 140) * 100));
+            const isTraction = tram.tractionForceKn > 2;
+            const isRegen = tram.brakeMode === 'REGEN';
+            const isDisc = tram.brakeMode === 'DISC';
+            const isFu = tram.isEmergencyBrake || tram.brakeMode === 'EMERGENCY_TRACK';
+            const isoCount =
+              tram.isolatedLeftDoors.filter(Boolean).length +
+              tram.isolatedRightDoors.filter(Boolean).length;
+            const pantoColor = tram.powered ? '#22C55E' : '#EF4444';
+            const flowClass = isTraction
+              ? 'ddu-power-flow'
+              : isRegen
+                ? 'ddu-power-flow-rev'
+                : '';
+            const flowColor = isTraction ? '#34D399' : isRegen ? '#38BDF8' : isFu ? '#F43F5E' : '#475569';
+            const brakeLabel = isFu
+              ? 'FU PATINS'
+              : isRegen
+                ? 'RÉGÉNÉRATION'
+                : isDisc
+                  ? 'DISQUES'
+                  : tram.coasting
+                    ? 'ERRE (ÉCO)'
+                    : isTraction
+                      ? 'TRACTION'
+                      : 'NEUTRE';
+            const brakeTone = isFu
+              ? 'text-rose-300'
+              : isRegen
+                ? 'text-sky-300'
+                : isDisc
+                  ? 'text-amber-300'
+                  : tram.coasting
+                    ? 'text-teal-300'
+                    : isTraction
+                      ? 'text-emerald-300'
+                      : 'text-slate-400';
+
+            return (
+              <div className="ddu-panel-enter flex h-full min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden bg-[#08101A] p-2">
+                {/* Schéma articulé de la rame avec pantographe 750V DC et flux d'énergie animé */}
+                <div className="rounded-lg border border-slate-800 bg-[#0B1522] px-2 py-1">
+                  <div className="mb-0.5 flex items-center justify-between text-[9px] font-semibold">
+                    <span className="flex items-center gap-1 text-slate-300">
+                      <Zap className="h-3 w-3" style={{ color: pantoColor }} />
+                      750V DC · {tram.powered ? 'En tension' : 'Isolé'}
+                    </span>
+                    <span className={`font-mono-tabular font-bold ${brakeTone}`}>{brakeLabel}</span>
+                  </div>
+                  <svg viewBox="0 0 320 40" className="h-[38px] w-full">
+                    {/* Caténaire + flux d'énergie */}
+                    <line x1="6" y1="5" x2="314" y2="5" stroke="#334155" strokeWidth="1.5" />
+                    <line
+                      x1="12"
+                      y1="5"
+                      x2="308"
+                      y2="5"
+                      stroke={tram.powered ? flowColor : '#334155'}
+                      strokeWidth="2"
+                      strokeDasharray={flowClass ? '6 6' : undefined}
+                      className={flowClass}
+                    />
+                    {/* Pantographe */}
+                    <path
+                      d={isT14Line ? 'M 152 16 L 160 6 L 168 16' : 'M 114 16 L 122 6 L 130 16'}
+                      fill="none"
+                      stroke={pantoColor}
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {/* Caisses articulées */}
+                    {Array.from({ length: carCount }).map((_, i) => {
+                      const gap = 3;
+                      const totalW = 296 - gap * (carCount - 1);
+                      const cw = totalW / carCount;
+                      const x = 12 + i * (cw + gap);
+                      const isEnd = i === 0 || i === carCount - 1;
+                      const isMotor = isEnd || (!isT14Line && (i === 2 || i === 4));
+                      const isActiveCabEnd = (tram.activeCab === 'B' && i === 0) || (tram.activeCab === 'A' && i === carCount - 1);
+                      return (
+                        <g key={i}>
+                          <rect
+                            x={x}
+                            y={16}
+                            width={cw}
+                            height={18}
+                            rx={isEnd ? 5 : 2}
+                            fill={isActiveCabEnd ? (isT14Line ? '#0F766E' : '#0369A1') : '#162232'}
+                            stroke={isMotor && (isTraction || isRegen) ? flowColor : '#334155'}
+                            strokeWidth="1.2"
+                          />
+                          <rect
+                            x={x + 4}
+                            y={20}
+                            width={Math.max(4, cw - 8)}
+                            height={6}
+                            rx={1}
+                            fill="#09111B"
+                            opacity="0.7"
+                          />
+                          {/* Bogie moteur indicateur */}
+                          {isMotor && (
+                            <circle
+                              cx={x + cw * 0.5}
+                              cy={35}
+                              r="2.4"
+                              fill={isFu ? '#F43F5E' : isTraction || isRegen ? flowColor : '#475569'}
+                            />
+                          )}
+                          {/* Niveau de charge par caisse */}
+                          <rect
+                            x={x + 3}
+                            y={29}
+                            width={Math.max(2, ((cw - 6) * loadPct) / 100)}
+                            height={2.5}
+                            rx={1}
+                            fill={loadPct > 80 ? '#F43F5E' : loadPct > 55 ? '#FBBF24' : '#38BDF8'}
+                          />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+
+                {/* Métriques clés TCMS (Effort kN, Adhérence, Éco-conduite, Charge) */}
+                <div className="grid grid-cols-4 gap-1.5 text-[10px]">
+                  <div className="rounded-lg border border-slate-800 bg-[#0B1522] px-2 py-1">
+                    <div className="text-[8px] font-semibold text-slate-400">Effort</div>
+                    <div className={`font-mono-tabular text-xs font-extrabold ${brakeTone}`}>
+                      {tram.tractionForceKn > 0 ? `+${tram.tractionForceKn.toFixed(0)}` : tram.tractionForceKn.toFixed(0)} kN
+                    </div>
+                    <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full transition-all duration-150"
+                        style={{
+                          width: `${tractionPct}%`,
+                          backgroundColor: flowColor,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#0B1522] px-2 py-1">
+                    <div className="text-[8px] font-semibold text-slate-400">Adhérence</div>
+                    <div className="font-mono-tabular text-xs font-extrabold text-sky-200">
+                      μ {snapshot.weather.effectiveMu.toFixed(2)}
+                    </div>
+                    <div className="text-[8px] text-slate-400">
+                      Sable {Math.round(tram.sandReservePct)}%
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#0B1522] px-2 py-1">
+                    <div className="text-[8px] font-semibold text-slate-400">Énergie régén.</div>
+                    <div className="font-mono-tabular text-xs font-extrabold text-emerald-300">
+                      {tram.regenEnergyKwh.toFixed(1)} kWh
+                    </div>
+                    <div className="text-[8px] text-slate-400">
+                      {tram.coasting ? 'Marche erre' : 'En traction'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#0B1522] px-2 py-1">
+                    <div className="text-[8px] font-semibold text-slate-400">Sécurité</div>
+                    <div className={`font-mono-tabular text-xs font-extrabold ${tram.damaged || isoCount > 0 || tram.vacmaWarning ? 'text-amber-300' : 'text-emerald-300'}`}>
+                      {tram.damaged ? 'AVARIE' : tram.vacmaWarning ? 'VACMA !' : isoCount > 0 ? `${isoCount} isol.` : 'OK'}
+                    </div>
+                    <div className="text-[8px] text-slate-400">
+                      Charge {loadPct}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {activeTab === 'DOORS' && (() => {
+            const count = tram.doorLeftOpenings.length;
+            const cabAOp = Math.round((tram.cabADoorOpening ?? 0) * 100);
+            const cabBOp = Math.round((tram.cabBDoorOpening ?? 0) * 100);
+            const renderDoorCell = (side: 'LEFT' | 'RIGHT', idx: number) => {
+              const op = side === 'LEFT' ? (tram.doorLeftOpenings[idx] ?? 0) : (tram.doorRightOpenings[idx] ?? 0);
+              const iso = side === 'LEFT' ? tram.isolatedLeftDoors[idx] : tram.isolatedRightDoors[idx];
+              const req = side === 'LEFT' ? tram.doorLeftRequests[idx] : tram.doorRightRequests[idx];
+              const blocked =
+                tram.blockedDoorSide === side &&
+                (tram.blockedDoorIndex === idx || tram.blockedDoorIndices?.includes(idx));
+              const label = `${side === 'LEFT' ? 'G' : 'D'}${count - idx}`;
+              return (
+                <div
+                  key={`${side}-${idx}`}
+                  className={`flex flex-col items-center justify-center rounded border px-1 py-0.5 text-[9px] font-bold ${
+                    blocked
+                      ? 'border-red-400 bg-red-950/70 text-red-100'
+                      : iso
+                        ? 'border-amber-400/70 bg-amber-950/50 text-amber-200'
+                        : op > 0.08
+                          ? 'border-emerald-400/70 bg-emerald-950/50 text-emerald-100'
+                          : req
+                            ? 'border-sky-400/60 bg-sky-950/40 text-sky-200'
+                            : 'border-slate-800 bg-[#0B1522] text-slate-400'
+                  }`}
+                >
+                  <span className="leading-none">{label}</span>
+                  <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-900">
+                    <div
+                      className="h-full transition-all duration-150"
+                      style={{
+                        width: `${Math.round(op * 100)}%`,
+                        backgroundColor: blocked ? '#F43F5E' : iso ? '#F59E0B' : '#34D399',
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            };
+            return (
+              <div className="ddu-panel-enter flex h-full min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden bg-[#08101A] p-2">
+                <div className="flex items-center justify-between text-[9px] font-semibold">
+                  <span className="text-slate-300">
+                    Synoptique portes · Mode {tram.doorOpenMode === 'AUTO' ? 'Automatique' : 'Manuel'}
+                  </span>
+                  <span className={tram.doorsLocked ? 'font-bold text-emerald-300' : 'font-bold text-amber-300'}>
+                    {tram.doorsLocked ? 'Verrouillées' : 'Déverrouillées'}
+                  </span>
+                </div>
+
+                {/* Portes gauche / droite */}
+                <div className="flex flex-col gap-1">
+                  <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+                    {Array.from({ length: count }).map((_, i) => renderDoorCell('LEFT', i))}
+                  </div>
+                  <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+                    {Array.from({ length: count }).map((_, i) => renderDoorCell('RIGHT', i))}
+                  </div>
+                </div>
+
+                {/* Commandes directes des portes coulissantes vitrées Cabine A & Cabine B */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['B', 'A'] as const).map((cab) => {
+                    const isOpen = cab === 'A' ? Boolean(tram.cabADoorOpen) : Boolean(tram.cabBDoorOpen);
+                    const pct = cab === 'A' ? cabAOp : cabBOp;
+                    return (
+                      <button
+                        key={cab}
+                        type="button"
+                        onClick={() => onToggleCabBulkheadDoor?.(cab)}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[10px] font-bold transition active:scale-95 ${
+                          isOpen
+                            ? 'border-emerald-400/70 bg-emerald-950/50 text-emerald-100'
+                            : 'border-slate-700 bg-[#0D1826] text-slate-200 hover:border-sky-400/60'
+                        }`}
+                      >
+                        <span className="truncate">
+                          Porte cab. {cab}
+                        </span>
+                        <span className="font-mono-tabular text-[9px] opacity-85">
+                          {isOpen ? `Ouv. ${pct}%` : pct > 0 ? `Ferm. ${pct}%` : 'Fermée'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {activeTab === 'ANNOUNCEMENTS' && (
-            <div className="saeiv-scroll grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain touch-pan-y p-1.5 sm:grid-cols-3">
+            <div className="ddu-panel-enter saeiv-scroll grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-1.5 overflow-y-auto overscroll-contain touch-pan-y p-1.5 sm:grid-cols-3">
               {ANNOUNCEMENT_PRESETS.map((preset) => {
                 const justPlayed = lastPlayedId === preset.id;
                 return (
@@ -891,9 +1177,13 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       <span className="truncate text-[11px] font-bold">
                         {preset.title}
                       </span>
-                      {justPlayed && (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                      )}
+                      {justPlayed ? (
+                        <div className="flex h-3 items-end gap-[2px] shrink-0" aria-hidden="true">
+                          <span className="ddu-eq-bar h-2.5 w-[2px] rounded-full bg-emerald-300" style={{ animationDelay: '0ms' }} />
+                          <span className="ddu-eq-bar h-3 w-[2px] rounded-full bg-emerald-300" style={{ animationDelay: '140ms' }} />
+                          <span className="ddu-eq-bar h-2 w-[2px] rounded-full bg-emerald-300" style={{ animationDelay: '280ms' }} />
+                        </div>
+                      ) : null}
                     </div>
                     <span className="truncate text-[9px] text-slate-400">
                       {preset.subtitle}
@@ -1527,42 +1817,84 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
           )}
         </div>
 
-        {/* 3 CADRES EN BAS DU SAEIV */}
-        <div className="grid shrink-0 grid-cols-3 gap-1.5 border-t border-slate-800 bg-[#080E16] p-1.5">
+        {/* 5 ONGLETS DDU / TCMS / SAEIV EN BAS DU PUPITRE */}
+        <div className="grid shrink-0 grid-cols-5 gap-1 border-t border-slate-800 bg-[#080E16] p-1">
           <button
             type="button"
+            title="Carte de ligne"
+            aria-label="Carte de ligne"
             onClick={() => {
               setActiveTab('MAP');
               setIncidentExpanded(false);
             }}
-            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1.5 text-[10px] font-bold transition ${
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-bold transition whitespace-nowrap shrink-0 ${
               !isFullWidthView
-                ? 'border-orange-500 bg-orange-500/15 text-orange-200'
-                : 'border-orange-500/40 bg-[#101824] text-slate-300 hover:border-orange-400'
+                ? 'border-sky-400 bg-sky-500/18 text-sky-100'
+                : 'border-slate-700/80 bg-[#101824] text-slate-300 hover:border-sky-400/60'
             }`}
           >
-            <MapPin className="h-3 w-3 shrink-0" />
-            <span>Carte</span>
+            <MapPin className="h-3.5 w-3.5 shrink-0" />
+            <span className={isFullWidthView ? 'inline' : 'sr-only'}>Carte</span>
           </button>
 
           <button
             type="button"
+            title="TCMS · Systèmes"
+            aria-label="TCMS Systèmes"
+            onClick={() => {
+              setIncidentExpanded(false);
+              setActiveTab((prev) => (prev === 'TCMS' ? 'MAP' : 'TCMS'));
+            }}
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-bold transition whitespace-nowrap shrink-0 ${
+              activeTab === 'TCMS'
+                ? 'border-emerald-400 bg-emerald-500/18 text-emerald-100'
+                : 'border-slate-700/80 bg-[#101824] text-slate-300 hover:border-emerald-400/60'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5 shrink-0" />
+            <span className={isFullWidthView ? 'inline' : 'sr-only'}>TCMS</span>
+          </button>
+
+          <button
+            type="button"
+            title="Portes"
+            aria-label="Portes"
+            onClick={() => {
+              setIncidentExpanded(false);
+              setActiveTab((prev) => (prev === 'DOORS' ? 'MAP' : 'DOORS'));
+            }}
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-bold transition whitespace-nowrap shrink-0 ${
+              activeTab === 'DOORS'
+                ? 'border-teal-400 bg-teal-500/18 text-teal-100'
+                : 'border-slate-700/80 bg-[#101824] text-slate-300 hover:border-teal-400/60'
+            }`}
+          >
+            <DoorOpen className="h-3.5 w-3.5 shrink-0" />
+            <span className={isFullWidthView ? 'inline' : 'sr-only'}>Portes</span>
+          </button>
+
+          <button
+            type="button"
+            title="Annonces voyageurs"
+            aria-label="Annonces voyageurs"
             onClick={() => {
               setIncidentExpanded(false);
               setActiveTab((prev) => (prev === 'ANNOUNCEMENTS' ? 'MAP' : 'ANNOUNCEMENTS'));
             }}
-            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1.5 text-[10px] font-bold transition ${
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-bold transition whitespace-nowrap shrink-0 ${
               activeTab === 'ANNOUNCEMENTS'
-                ? 'border-orange-500 bg-orange-500/15 text-orange-200'
-                : 'border-orange-500/40 bg-[#101824] text-slate-300 hover:border-orange-400'
+                ? 'border-orange-500 bg-orange-500/18 text-orange-100'
+                : 'border-slate-700/80 bg-[#101824] text-slate-300 hover:border-orange-400/60'
             }`}
           >
-            <Megaphone className="h-3 w-3 shrink-0" />
-            <span>Annonces</span>
+            <Megaphone className="h-3.5 w-3.5 shrink-0" />
+            <span className={isFullWidthView ? 'inline' : 'sr-only'}>Annonces</span>
           </button>
 
           <button
             type="button"
+            title={activeRadioIncident ? 'Alerte PCC' : 'Radio PCC'}
+            aria-label={activeRadioIncident ? 'Alerte PCC' : 'Radio PCC'}
             onClick={() => {
               if (activeTab === 'PCC') {
                 setActiveTab('MAP');
@@ -1572,21 +1904,21 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                 if (activeRadioIncident) setIncidentExpanded(true);
               }
             }}
-            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1.5 text-[10px] font-bold transition ${
+            className={`flex min-h-[28px] items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-bold transition whitespace-nowrap shrink-0 ${
               hasPccAlert
                 ? 'border-red-400 bg-red-500/20 text-red-200'
                 : activeTab === 'PCC'
-                  ? 'border-orange-500 bg-orange-500/15 text-orange-200'
-                  : 'border-orange-500/40 bg-[#101824] text-slate-300 hover:border-orange-400'
+                  ? 'border-orange-500 bg-orange-500/18 text-orange-100'
+                  : 'border-slate-700/80 bg-[#101824] text-slate-300 hover:border-orange-400/60'
             }`}
           >
             {isPccStopActive ? (
-              <OctagonAlert className="h-3 w-3 shrink-0 text-red-300" />
+              <OctagonAlert className="h-3.5 w-3.5 shrink-0 text-red-300" />
             ) : (
-              <Radio className="h-3 w-3 shrink-0" />
+              <Radio className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span className="truncate">
-              {activeRadioIncident ? 'Alerte PCC !' : 'PCC · Régul.'}
+            <span className={isFullWidthView ? 'inline truncate' : 'sr-only'}>
+              {activeRadioIncident ? 'Alerte !' : 'PCC'}
             </span>
           </button>
         </div>

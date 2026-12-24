@@ -50,7 +50,7 @@ import {
 } from '../sim/types';
 
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cab/cabTypes';
-import { getSurfacePatternsImpl, isSignalFrontFacingImpl, isSielBoardInViewportImpl, computeAiDoorOpeningImpl, subtractOpenDoorSpansImpl, getStationBannerTextureImpl, getWorldSignTextureImpl, getSielBoardTextureImpl, renderSaloonPisTextureImpl, drawTexturedQuadVerticalImpl, drawTexturedQuadCrossImpl, hasRoadIntersectionNearImpl, isInsideStationPlatformImpl, isTooCloseToSignalImpl, findSafeSignSImpl, buildBidirectionalCurveLookupImpl, buildBidirectionalGradeLookupImpl, createCameraImpl, appendClippedLineToPathImpl, drawClippedLineImpl, appendClippedQuadToPathImpl, drawClippedQuadImpl, drawClippedQuad4Impl, drawWorldBoxImpl, getTimeOfDayLightingImpl, shadeHexImpl } from './cab/cabPrimitives';
+import { type SaloonPisInfo, getSurfacePatternsImpl, isSignalFrontFacingImpl, isSielBoardInViewportImpl, computeAiDoorOpeningImpl, subtractOpenDoorSpansImpl, getStationBannerTextureImpl, getWorldSignTextureImpl, getSielBoardTextureImpl, renderSaloonPisTextureImpl, drawTexturedQuadVerticalImpl, drawTexturedQuadCrossImpl, hasRoadIntersectionNearImpl, isInsideStationPlatformImpl, isTooCloseToSignalImpl, findSafeSignSImpl, buildBidirectionalCurveLookupImpl, buildBidirectionalGradeLookupImpl, createCameraImpl, appendClippedLineToPathImpl, drawClippedLineImpl, appendClippedQuadToPathImpl, drawClippedQuadImpl, drawClippedQuad4Impl, drawWorldBoxImpl, getTimeOfDayLightingImpl, shadeHexImpl } from './cab/cabPrimitives';
 import { drawGroundRainSplashesImpl, projectSkyPointImpl, drawSkyImpl, drawVolumetricCloudsImpl, drawScenerySliceImpl, drawCyclistOnBikeLaneImpl, drawSidewalkPedestrianImpl, drawCatenaryMastImpl, drawSpeedSignImpl, drawTrackSignImpl, pushTerminusSceneryToItemsImpl, drawOrlyDepotYardImpl, drawWorkZoneMarkerImpl, drawParallelVehicleImpl } from './cab/skyAndSceneryRenderer';
 import { pushT14PlatformToItemsImpl, pushPlatformToItemsImpl, getVisiblePlatformPassengerCountImpl } from './cab/stationsRenderer';
 import { drawTerminusTurnoutRailsImpl, drawOriginTurnoutRailsImpl, drawTerminusSwitchSignalImpl, drawTiroirShuntSignalImpl, drawTiroirEntrySignalImpl, drawBufferStopImpl, drawOrlyDepotSignalImpl, drawIntersectionSurfaceImpl, pushIntersectionToItemsImpl } from './cab/trackAndSignalsRenderer';
@@ -333,9 +333,10 @@ export class CabViewRenderer {
     stopDisplayName: string,
     slideIdx: number,
     transT: number,
-    stopEase: number
+    stopEase: number,
+    extras?: SaloonPisInfo
   ): HTMLCanvasElement {
-    return renderSaloonPisTextureImpl(this, destName, nextStationName, upcomingStops, clockStr, stopDisplayName, slideIdx, transT, stopEase);
+    return renderSaloonPisTextureImpl(this, destName, nextStationName, upcomingStops, clockStr, stopDisplayName, slideIdx, transT, stopEase, extras);
   }
 
   public drawTexturedQuadVertical(
@@ -2299,7 +2300,7 @@ export class CabViewRenderer {
           ctx,
           cam,
           st,
-          st.s - 56,
+          st.s - 51,
           st.s + 6,
           -4.95,
           -8.95,
@@ -2323,7 +2324,7 @@ export class CabViewRenderer {
         ctx,
         cam,
         st,
-        st.s - 56,
+        st.s - 51,
         st.s + 6,
         1.35,
         5.35,
@@ -3359,11 +3360,7 @@ export class CabViewRenderer {
     timeMs: number,
     doorNegXOpenings: number[] = [0, 0, 0, 0, 0, 0],
     doorPosXOpenings: number[] = [0, 0, 0, 0, 0, 0],
-    pisInfo?: {
-      upcomingStops: string[];
-      isStoppingOrAtStop: boolean;
-      stopDisplayName: string;
-    }
+    pisInfo?: SaloonPisInfo
   ) {
     return drawCitadisSaloonInteriorImpl(this, ctx, cam, rearS, frontS, getCenterX, powered, passengerCount, hourDecimal, destName, nextStationName, timeMs, doorNegXOpenings, doorPosXOpenings, pisInfo);
   }

@@ -1144,11 +1144,17 @@ export function updatePccRegulationImpl(engine: TramSimulationEngine, dt: number
       return;
     }
 
-    // 3. Décision rare de Terminus Provisoire conducteur pour résorber un retard sévère
-    const provThresh = intenseMode ? 195 : 255;
+    // 3. Décision sélective de Terminus Provisoire individuel (1 à 2 rames max, jamais toute la ligne)
+    const provThresh = intenseMode ? 210 : 270;
+    const activeIndividualTpCount =
+      (engine.playerShortTurnStationId ? 1 : 0) +
+      engine.aheadTrams.filter((a) => a.provisionalShortTurnS != null).length +
+      engine.oppositeTrams.filter((o) => o.provisionalShortTurnS != null).length;
     if (
       !engine.pccProvisionalRolled &&
       currentDelaySec >= provThresh &&
+      !engine.playerShortTurnStationId &&
+      activeIndividualTpCount < 2 &&
       engine.pccRegulation.mode !== 'PROVISIONAL_TERMINUS'
     ) {
       const crossoverIds = ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules'];
@@ -1160,45 +1166,12 @@ export function updatePccRegulationImpl(engine: TramSimulationEngine, dt: number
       );
       if (candidate) {
         engine.pccProvisionalRolled = true;
-        candidate.platformPassengers = 0;
-        engine.refreshStationDynamicMeta(candidate);
-        engine.pccRegulation = {
-          ...engine.pccRegulation,
-          mode: 'PROVISIONAL_TERMINUS',
-          reason: `Régulation PCC (+${Math.round(currentDelaySec / 60)} min de retard)`,
-          provisionalTerminusId: candidate.id,
-          provisionalTerminusName: candidate.name,
-          provisionalTerminusS: candidate.s,
-          disruptionAnnouncedCount: engine.pccRegulation.disruptionAnnouncedCount + 1,
-        };
-        const platStartS = candidate.s - 46;
-        engine.terminusSwitch = {
-          id: `term-sw-prov-${candidate.id}`,
-          name: `Aiguille Terminus Provisoire ${candidate.name}`,
-          s: platStartS - 50,
-          switchStartS: platStartS - 30,
-          switchEndS: platStartS,
-          aspect: 'ORANGE_DIAGONAL',
-          occupiedTimer: 0,
-          directToDeparture: true,
-          violationLogged: false,
-        };
-        engine.terminusApproachRolled = true;
-        engine.terminusSwitchNotified = false;
-        engine.telemetry.totalStations = candidate.order;
-        engine.isolateProvisionalCutOff(candidate.s);
-        const provDest = engine.getCanonicalForwardDest();
-        for (const a of engine.aheadTrams) {
-          if (a.s <= candidate.s + 25) {
-            a.destinationLabel = provDest;
-          }
-        }
-
-        const pccOrder = `PCC Régulation ${engine.lineId} : Retard critique — service limité ! TERMINUS PROVISOIRE ordonné à ${candidate.name} (aiguillage en diagonale).`;
+        engine.playerShortTurnStationId = candidate.id;
+        const pccOrder = `PCC Régulation ${engine.lineId} : Retard important (+${Math.round(currentDelaySec / 60)} min) — seule votre rame est limitée en terminus provisoire à ${candidate.name}. Les autres rames poursuivent normalement.`;
         engine.pccMessage = {
           id: engine.bannerSeq++,
           text: pccOrder,
-          expiresAt: engine.telemetry.simTimeSec + 10,
+          expiresAt: engine.telemetry.simTimeSec + 11,
         };
         if (engine.tram.controlMode === 'DRIVING') {
           audioEngine.playRadioChirp(true);
@@ -1206,13 +1179,14 @@ export function updatePccRegulationImpl(engine: TramSimulationEngine, dt: number
         engine.pushToast(pccOrder, 'CRITICAL');
         engine.logPccDecision(
           'PROVISIONAL',
-          `Terminus provisoire · ${candidate.name}`,
-          `Retard joueur +${Math.round(currentDelaySec / 60)} min : retournement anticipé activé.`
+          `TP individuel · Rame Joueur → ${candidate.name}`,
+          `Retard +${Math.round(currentDelaySec / 60)} min : rame limitée (${activeIndividualTpCount + 1}/2 TP actifs) ; le reste de la ligne continue.`
         );
         engine.triggerAnnouncement(
-          `Mesdames et messieurs, ce tramway a pour terminus provisoire ${candidate.name} en raison d’importantes perturbations sur la ligne. La desserte continue jusqu’à ${candidate.name} où tous les voyageurs seront invités à descendre.`,
+          `Mesdames et messieurs, en raison de la régulation du trafic, cette rame aura exceptionnellement pour terminus ${candidate.name}. Les rames suivantes poursuivent jusqu’au terminus habituel.`,
           'ALERT'
         );
+        engine.sielCache.clear();
       }
     } else if (
       !engine.pccSecondAnnounceDone &&
@@ -2493,23 +2467,44 @@ export function assignRareAiProvisionalTerminusIfNeededImpl(engine: TramSimulati
     ) {
       return;
     }
+    const MAX_ACTIVE_SHORT_TURNS = 2;
+    const activeShortTurns =
+      (engine.playerShortTurnStationId ? 1 : 0) +
+      engine.aheadTrams.filter((t) => t.provisionalShortTurnS != null).length +
+      engine.oppositeTrams.filter((t) => t.provisionalShortTurnS != null).length;
+    if (activeShortTurns >= MAX_ACTIVE_SHORT_TURNS) {
+      return;
+    }
+
     const now = engine.telemetry.simTimeSec;
     const hwSec = engine.getEffectiveHeadwayPhysicalSec();
-    const delayThresh = Math.max(210, hwSec * 1.2);
+    const delayThresh = Math.max(240, hwSec * 1.25);
     const crossoverIds = ['porte-de-choisy', 'mairie-de-vitry', 'rouget-de-lisle', 'les-saules'];
 
-    for (const a of engine.aheadTrams) {
-      if ((a.turnaroundPhase ?? 'NONE') !== 'NONE' || a.provisionalShortTurnS != null) continue;
-      const d = now + a.scheduleLeadSec - getScheduledTimeAtPosition(engine.stations, a.s) + a.delayTimer;
-      if (d < delayThresh) continue;
+    // Sélectionner en priorité la rame LA PLUS EN RETARD (1 ou 2 max, le reste continue jusqu'au terminus)
+    const delayedCandidates = engine.aheadTrams
+      .filter((a) => (a.turnaroundPhase ?? 'NONE') === 'NONE' && a.provisionalShortTurnS == null)
+      .map((a) => ({
+        tram: a,
+        delaySec: now + a.scheduleLeadSec - getScheduledTimeAtPosition(engine.stations, a.s) + a.delayTimer,
+      }))
+      .filter((entry) => entry.delaySec >= delayThresh)
+      .sort((x, y) => y.delaySec - x.delaySec);
 
+    for (const { tram: a, delaySec: d } of delayedCandidates) {
       const candidate = engine.stations.find(
         (st) =>
           crossoverIds.includes(st.id) &&
           st.s - a.s >= 340 &&
-          st.s - a.s <= 950
+          st.s - a.s <= 980
       );
       if (!candidate) continue;
+
+      // Éviter d'affecter deux rames consécutives au même TP si une autre est déjà retournée là
+      const sameTpAlreadyUsed = engine.aheadTrams.some(
+        (other) => other.id !== a.id && other.shortTurnStationId === candidate.id
+      );
+      if (sameTpAlreadyUsed) continue;
 
       // Vérifie un trou marqué dans le sens opposé en aval de cette station
       const oppGapSec = engine.oppositeTrams
@@ -2518,8 +2513,8 @@ export function assignRareAiProvisionalTerminusIfNeededImpl(engine: TramSimulati
           const dt = engine.getOppScheduleElapsedAt(o.s) - engine.getOppScheduleElapsedAt(candidate.s - 45);
           return Math.min(minSec, Math.max(0, dt));
         }, 9999);
-      if (oppGapSec >= Math.max(hwSec * 1.65, 420) && engine.isTrack2TerminusDepartureClear(candidate.s, a.id)) {
-        engine.aiProvisionalCooldownSec = 320;
+      if (oppGapSec >= Math.max(hwSec * 1.55, 400) && engine.isTrack2TerminusDepartureClear(candidate.s, a.id)) {
+        engine.aiProvisionalCooldownSec = 360;
         a.provisionalShortTurnS = candidate.s;
         a.shortTurnStationId = candidate.id;
         a.shortTurnStationName = candidate.name;
@@ -2528,8 +2523,8 @@ export function assignRareAiProvisionalTerminusIfNeededImpl(engine: TramSimulati
         a.destinationLabel = `Terminus prov. ${engine.getCanonicalStationDest(candidate)}`;
         engine.logPccDecision(
           'PROVISIONAL',
-          `Retournement IA · ${candidate.name}`,
-          `Rame ${a.id} limitée à ${candidate.name} (+${Math.round(d / 60)} min retard) pour couvrir Voie 2.`
+          `TP sélectif IA · ${candidate.name}`,
+          `Rame ${a.id} (+${Math.round(d / 60)} min) limitée seule (${activeShortTurns + 1}/${MAX_ACTIVE_SHORT_TURNS}) pour combler un trou de ${Math.round(oppGapSec / 60)} min Voie 2 ; les autres rames poursuivent.`
         );
         break;
       }
@@ -2916,12 +2911,13 @@ export function scheduleOrApplyPlayerPaceImpl(engine: TramSimulationEngine, mode
       let applyDelaySec: number;
       if (mode === 'SLOW') {
         const speedDelta = Math.max(0, currentSpeedKmh - 30);
-        applyDelaySec = Math.round(Math.max(2, Math.min(20, 2 + speedDelta * 0.36)));
+        // Temps de réaction + décélération réaliste (minimum 15 s, jusqu'à 45 s à haute vitesse)
+        applyDelaySec = Math.round(Math.max(15, Math.min(45, 15 + speedDelta * 0.85)));
       } else {
         const lineLimit = getSpeedLimitAt(engine.speedZones, engine.tram.s);
         const targetKmh = Math.min(80, Math.max(35, lineLimit));
         const speedDelta = Math.max(0, targetKmh - currentSpeedKmh);
-        applyDelaySec = Math.round(Math.max(2, Math.min(18, 2 + speedDelta * 0.28)));
+        applyDelaySec = Math.round(Math.max(10, Math.min(30, 10 + speedDelta * 0.45)));
       }
       const applyAt = now + applyDelaySec;
       engine.pendingPlayerPaceMode = mode;

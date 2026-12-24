@@ -68,6 +68,14 @@ import { getDynamicPresetAnnouncement, PRESET_ANNOUNCEMENTS } from '../data/anno
 import { buildBackgroundRadioIncident } from '../data/incidentCatalog';
 import { TOASTS } from '../data/toastMessages';
 import {
+  CAB_MIN_WALK_REL_S,
+  findNearbyCabBulkheadDoor,
+  getCabStandSpawnRelS,
+  isInsideCabZone,
+  resolveBulkheadCollision,
+  resolveCabFurnitureCollision,
+} from '../cabBulkhead';
+import {
   CAR_COLORS,
   EMPTY_MASS_KG,
   GRAVITY,
@@ -147,6 +155,8 @@ export function sitBackInCabImpl(engine: TramSimulationEngine, targetCab?: 'A' |
     engine.walk.seatKind = null;
     engine.walk.ridingTramId = null;
     engine.walk.insideTram = false;
+    engine.tram.cabADoorOpen = false;
+    engine.tram.cabBDoorOpen = false;
     engine.switchToCab(targetCab ?? engine.tram.activeCab);
   }
 
@@ -204,16 +214,21 @@ export function exitDriverSeatImpl(engine: TramSimulationEngine) {
       return;
     }
 
-    // Mode libre : le conducteur se lève directement dans le salon de sa rame Citadis 405
-    const spawnS = engine.tram.activeCab === 'A' ? cabPos.cabAS - 2.0 : cabPos.cabBS + 2.0;
+    // Mode libre : le conducteur se lève DANS sa cabine de conduite isolée (porte coulissante fermée derrière lui)
+    const tramLen = engine.getTramLengthM();
+    const spawnRelS = getCabStandSpawnRelS(tramLen, engine.tram.activeCab);
+    const spawnS = cabPos.cabBS + spawnRelS;
     const centerX = engine.getTramCenterXAtWorldS(spawnS);
-    const initYaw = engine.tram.activeCab === 'A' ? Math.PI : 0;
+    // Face forward toward the windshield so turning 180° reveals the tinted glass bulkhead & sliding door
+    const initYaw = engine.tram.activeCab === 'A' ? 0 : Math.PI;
 
     engine.tram.controlMode = 'WALKING';
+    engine.tram.cabADoorOpen = false;
+    engine.tram.cabBDoorOpen = false;
     engine.walk = {
       s: spawnS,
       x: centerX,
-      y: 2.04,
+      y: 2.02,
       yaw: initYaw,
       pitch: 0,
       insideTram: true,
@@ -223,7 +238,7 @@ export function exitDriverSeatImpl(engine: TramSimulationEngine) {
       seated: false,
       seatKind: null,
       ridingTramId: 'PLAYER',
-      ridingRelS: spawnS - cabPos.cabBS,
+      ridingRelS: spawnRelS,
       ridingRelX: 0,
     };
     engine.syncAudioStateNow(true);
@@ -407,12 +422,25 @@ export function interactWalkImpl(engine: TramSimulationEngine) {
       return;
     }
 
+    if (action.kind === 'TOGGLE_CAB_DOOR_A') {
+      engine.toggleCabBulkheadDoor('A');
+      return;
+    }
+    if (action.kind === 'TOGGLE_CAB_DOOR_B') {
+      engine.toggleCabBulkheadDoor('B');
+      return;
+    }
+
     audioEngine.playCabDoor();
     if (action.kind === 'TAKE_CONTROL_AI_TRAM') {
       engine.takeControlOfRidingAiTram();
     } else if (action.kind === 'ENTER_CAB_B') {
+      engine.tram.cabADoorOpen = false;
+      engine.tram.cabBDoorOpen = false;
       engine.switchToCab('B');
     } else if (action.kind === 'ENTER_CAB_A') {
+      engine.tram.cabADoorOpen = false;
+      engine.tram.cabBDoorOpen = false;
       engine.switchToCab('A');
     }
   }
@@ -723,7 +751,7 @@ export function isPointOnConcretePlatformImpl(engine: TramSimulationEngine, worl
       (!engine.isSingleTrack && worldX <= -4.95 && worldX >= -8.95) ||
       (worldX >= 1.35 && worldX <= 5.35);
     if (!onPlatWidth) return false;
-    return engine.stations.some((st) => worldS >= st.s - 61 && worldS <= st.s + 11);
+    return engine.stations.some((st) => worldS >= st.s - 56 && worldS <= st.s + 11);
   }
 
 export function getGroundElevationAtImpl(engine: TramSimulationEngine, worldS: number, worldX: number) : number {
@@ -731,7 +759,7 @@ export function getGroundElevationAtImpl(engine: TramSimulationEngine, worldS: n
     const onTrack1PlatX = worldX >= 1.35 && worldX <= 5.35;
     if (onTrack2PlatX || onTrack1PlatX) {
       for (const st of engine.stations) {
-        const sStart = st.s - 56;
+        const sStart = st.s - 51;
         const sEnd = st.s + 6;
         if (worldS >= sStart && worldS <= sEnd) {
           return 1.78;
@@ -841,16 +869,51 @@ export function computeInteractActionImpl(engine: TramSimulationEngine) : Intera
       }
     }
 
-    // Prise de poste uniquement une fois physiquement à l'intérieur d'une rame (joueur ou rame IA)
+    // Prise de poste & porte coulissante isolée de cabine (Cab A / Cab B)
     if (engine.walk.insideTram && engine.walk.ridingTramId === 'PLAYER') {
-      const distB = Math.hypot(engine.walk.s - cabPos.cabBS, engine.walk.x - cabPos.cabBX);
-      const distA = Math.hypot(engine.walk.s - cabPos.cabAS, engine.walk.x - cabPos.cabAX);
+      const tramLen = engine.getTramLengthM();
+      const relS = engine.walk.ridingRelS ?? (engine.walk.s - cabPos.cabBS);
+      const relX = engine.walk.ridingRelX ?? 0;
 
-      if (distB <= 4.8 && !engine.isCabSwitchBlockedByOrlyLock('B')) {
+      // Priority 1: Sliding bulkhead door toggle when facing or right next to the glass door
+      const nearDoor = findNearbyCabBulkheadDoor(relS, relX, tramLen);
+      const inCabA = isInsideCabZone(relS, tramLen, 'A');
+      const inCabB = isInsideCabZone(relS, tramLen, 'B');
+      const lookCos = Math.cos(engine.walk.yaw);
+      const lookingBackFromCabA = inCabA && lookCos < -0.25;
+      const lookingBackFromCabB = inCabB && lookCos > 0.25;
+      const onSaloonSide = !inCabA && !inCabB;
+
+      if (nearDoor && (onSaloonSide || (nearDoor.cab === 'A' && lookingBackFromCabA) || (nearDoor.cab === 'B' && lookingBackFromCabB))) {
+        const isOpen =
+          nearDoor.cab === 'A'
+            ? Boolean(engine.tram.cabADoorOpen)
+            : Boolean(engine.tram.cabBDoorOpen);
+        return {
+          label: `${isOpen ? 'Fermer' : 'Ouvrir'} porte cabine ${nearDoor.cab}`,
+          kind: nearDoor.cab === 'A' ? 'TOGGLE_CAB_DOOR_A' : 'TOGGLE_CAB_DOOR_B',
+          distanceM: nearDoor.distM,
+        };
+      }
+
+      if (inCabB && !engine.isCabSwitchBlockedByOrlyLock('B')) {
+        const distB = Math.hypot(engine.walk.s - cabPos.cabBS, engine.walk.x - cabPos.cabBX);
         return { label: 'Prendre le poste (Cab. B)', kind: 'ENTER_CAB_B', distanceM: Math.round(distB * 10) / 10 };
       }
-      if (distA <= 4.8 && !engine.isCabSwitchBlockedByOrlyLock('A')) {
+      if (inCabA && !engine.isCabSwitchBlockedByOrlyLock('A')) {
+        const distA = Math.hypot(engine.walk.s - cabPos.cabAS, engine.walk.x - cabPos.cabAX);
         return { label: 'Prendre le poste (Cab. A)', kind: 'ENTER_CAB_A', distanceM: Math.round(distA * 10) / 10 };
+      }
+      if (nearDoor) {
+        const isOpen =
+          nearDoor.cab === 'A'
+            ? Boolean(engine.tram.cabADoorOpen)
+            : Boolean(engine.tram.cabBDoorOpen);
+        return {
+          label: `${isOpen ? 'Fermer' : 'Ouvrir'} porte cabine ${nearDoor.cab}`,
+          kind: nearDoor.cab === 'A' ? 'TOGGLE_CAB_DOOR_A' : 'TOGGLE_CAB_DOOR_B',
+          distanceM: nearDoor.distM,
+        };
       }
     } else if (engine.walk.insideTram && engine.walk.ridingTramId && engine.walk.ridingTramId !== 'PLAYER') {
       const ridingId = engine.walk.ridingTramId;
@@ -971,14 +1034,37 @@ export function stepWalkingSimulationImpl(engine: TramSimulationEngine, dt: numb
           engine.walk.y = engine.getGroundElevationAt(engine.walk.s, engine.walk.x);
         } else {
           if (!engine.walk.seated) {
-            const nextRelS = Math.max(1.25, Math.min(tramLen - 1.25, (engine.walk.ridingRelS ?? tramLen * 0.5) + ds));
+            const prevRelS = engine.walk.ridingRelS ?? tramLen * 0.5;
+            const rawNextRelS = Math.max(CAB_MIN_WALK_REL_S, Math.min(tramLen - CAB_MIN_WALK_REL_S, prevRelS + ds));
             let nextRelX = (engine.walk.ridingRelX ?? 0) + dx;
 
             const INT_R = 0.17;
-            // Collisions physiques avec toutes les rangées de sièges (hors plateformes de portes)
+            // Cloison vitrée isolée & porte coulissante des cabines A et B
+            const bulkheadRes = resolveBulkheadCollision(
+              prevRelS,
+              rawNextRelS,
+              nextRelX,
+              tramLen,
+              ridingId === 'PLAYER' ? (engine.tram.cabADoorOpening ?? 0) : 0,
+              ridingId === 'PLAYER' ? (engine.tram.cabBDoorOpening ?? 0) : 0,
+              INT_R
+            );
+            let resolvedRelS = bulkheadRes.relS;
+            nextRelX = bulkheadRes.relX;
+
+            // Hitbox et collision physiques avec le pupitre et le siège conducteur dans les cabines A et B
+            const cabFurnRes = resolveCabFurnitureCollision(
+              resolvedRelS,
+              nextRelX,
+              tramLen,
+              INT_R
+            );
+            resolvedRelS = cabFurnRes.relS;
+            nextRelX = cabFurnRes.relX;
+
+            // Collisions physiques avec toutes les rangées de sièges (hors cabines et plateformes de portes)
             const moduleCount = engine.isSingleTrack ? 4 : 7;
             const sliceCount = moduleCount === 4 ? 32 : 26;
-            let resolvedRelS = nextRelS;
             const pushSaloonBox = (x0: number, x1: number, s0: number, s1: number) => {
               const minX = Math.min(x0, x1) - INT_R;
               const maxX = Math.max(x0, x1) + INT_R;
@@ -992,8 +1078,8 @@ export function stepWalkingSimulationImpl(engine: TramSimulationEngine, dt: numb
                 const minPen = Math.min(penLeft, penRight, penBack, penFront);
                 if (minPen === penLeft) nextRelX = minX;
                 else if (minPen === penRight) nextRelX = maxX;
-                else if (minPen === penBack) resolvedRelS = Math.max(1.25, minS);
-                else resolvedRelS = Math.min(tramLen - 1.25, maxS);
+                else if (minPen === penBack) resolvedRelS = Math.max(CAB_MIN_WALK_REL_S, minS);
+                else resolvedRelS = Math.min(tramLen - CAB_MIN_WALK_REL_S, maxS);
               }
             };
 
@@ -1001,6 +1087,7 @@ export function stepWalkingSimulationImpl(engine: TramSimulationEngine, dt: numb
               const s0 = 0.6 + (i / sliceCount) * (tramLen - 1.2);
               const s1 = 0.6 + ((i + 1) / sliceCount) * (tramLen - 1.2);
               const localM = (s0 + s1) * 0.5;
+              if (localM < 2.55 || localM > tramLen - 2.55) continue;
               if (Math.abs(localM - resolvedRelS) > 1.4) continue;
               if (DOOR_CENTERS.some((dc) => Math.abs(dc - localM) < 0.96)) continue;
               pushSaloonBox(-1.20, -0.66, localM - 0.24, localM + 0.24);

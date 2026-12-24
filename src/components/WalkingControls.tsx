@@ -1,8 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Armchair,
-  Compass,
-  Footprints,
+  DoorOpen,
   Hand,
   SlidersHorizontal,
   TrainFront,
@@ -11,7 +10,6 @@ import { triggerHaptic } from '../sim/hapticUtility';
 import {
   InteractActionInfo,
   LineId,
-  PlayerRole,
   PlayerWalkState,
   RouteStation,
   SimulationSnapshot,
@@ -21,10 +19,8 @@ import {
 interface WalkingControlsProps {
   walk: PlayerWalkState;
   activeCab: 'A' | 'B';
-  cabBDistanceM: number;
   doorManualTarget?: SimulationSnapshot['doorManualTarget'];
   interactAction: InteractActionInfo | null;
-  playerRole: PlayerRole;
   lineId: LineId;
   nearbyStationSiel: StationSielInfo | null;
   behindQueueCount: number;
@@ -32,20 +28,19 @@ interface WalkingControlsProps {
   stations: RouteStation[];
   onWalkInput: (forward: number, strafe: number) => void;
   onInteract: () => void;
-  onRecenterLook: () => void;
   onToggleSit: () => void;
   onOpenSandbox: () => void;
   onTeleportWalk: (stationIdx: number) => void;
   onReturnToDrive: () => void;
+  onToggleCabDoor?: (cab: 'A' | 'B') => void;
+  cabDoorOpen?: boolean;
 }
 
 export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
   walk,
   activeCab,
-  cabBDistanceM,
   doorManualTarget,
   interactAction,
-  playerRole,
   lineId,
   nearbyStationSiel,
   behindQueueCount,
@@ -53,11 +48,12 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
   stations,
   onWalkInput,
   onInteract,
-  onRecenterLook,
   onToggleSit,
   onOpenSandbox,
   onTeleportWalk,
   onReturnToDrive,
+  onToggleCabDoor,
+  cabDoorOpen = false,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -66,25 +62,11 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
   const stickRafRef = useRef<number | null>(null);
 
   const maxRadius = 58;
-  const targetCabLabel = activeCab === 'A' ? 'Cabine B' : 'Cabine A';
   const doorRepairActive =
     Boolean(doorManualTarget) &&
     doorManualTarget!.phase !== 'NONE' &&
     doorManualTarget!.phase !== 'DONE';
   const isT14 = lineId === 'T14';
-  const lineAccentClass = isT14 ? 'text-teal-300' : 'text-sky-400';
-
-  const ridingAi =
-    walk.insideTram && walk.ridingTramId && walk.ridingTramId !== 'PLAYER';
-  const locationLabel = walk.seated
-    ? walk.seatKind === 'TRAM_SEAT'
-      ? `Assis dans la rame ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
-      : 'Assis sur le banc de la station'
-    : ridingAi
-      ? `À bord d’une rame ${lineId} (IA)`
-      : walk.insideTram
-        ? `À bord de votre ${isT14 ? 'Citadis Dualis' : 'Citadis 405'}`
-        : 'Sur le quai / le long de la ligne';
 
   const applyStickFromPointer = (clientX: number, clientY: number) => {
     const pad = padRef.current;
@@ -148,44 +130,13 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
       {/* Top Sandbox / Walking HUD */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          {/* Left: Status + Queue Alert */}
+          {/* Left: Door manual repair alert (only when active) + Queue Alert */}
           <div className="flex flex-col items-start gap-1.5">
-            <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-slate-700/90 bg-[#0E1622]/90 px-3 py-2 text-xs text-slate-100 shadow-lg">
-              <Footprints
-                className={`h-4 w-4 shrink-0 ${
-                  doorRepairActive
-                    ? 'text-amber-400'
-                    : playerRole === 'PASSENGER'
-                      ? 'text-emerald-400'
-                      : lineAccentClass
-                }`}
-              />
-              <div>
-                <div className="flex items-center gap-2 font-display font-bold text-white">
-                  <span>{locationLabel}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                      playerRole === 'PASSENGER'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : isT14
-                          ? 'bg-teal-500/20 text-teal-200'
-                          : 'bg-[#0066CC]/30 text-sky-200'
-                    }`}
-                  >
-                    {playerRole === 'PASSENGER' ? 'Voyageur libre' : 'Conducteur debout'}
-                  </span>
-                </div>
-                <div
-                  className={`font-mono-tabular text-[11px] ${
-                    doorRepairActive ? 'text-amber-300' : isT14 ? 'text-teal-300' : 'text-sky-300'
-                  }`}
-                >
-                  {doorRepairActive && doorManualTarget
-                    ? `${doorManualTarget.phase === 'UNBLOCK_PAX' ? '1/2 Dégager seuil' : '2/2 Verrouiller carré'} Porte ${doorManualTarget.side === 'LEFT' ? 'G' : 'D'}${doorManualTarget.doorNumber} à ${doorManualTarget.distanceM.toFixed(1)} m`
-                    : `${targetCabLabel} à ${cabBDistanceM.toFixed(1)} m · Glissez la vue pour tourner`}
-                </div>
+            {doorRepairActive && doorManualTarget && (
+              <div className="pointer-events-auto rounded-xl border border-amber-400/60 bg-amber-950/90 px-3 py-1.5 font-mono-tabular text-[11px] font-bold text-amber-200 shadow-lg">
+                {`${doorManualTarget.phase === 'UNBLOCK_PAX' ? '1/2 Dégager seuil' : '2/2 Verrouiller carré'} Porte ${doorManualTarget.side === 'LEFT' ? 'G' : 'D'}${doorManualTarget.doorNumber} à ${doorManualTarget.distanceM.toFixed(1)} m`}
               </div>
-            </div>
+            )}
 
             {behindQueueCount > 0 && (
               <div className="pointer-events-auto rounded-lg border border-amber-400/55 bg-amber-950/90 px-2.5 py-1 font-mono-tabular text-[11px] font-bold text-amber-200 shadow-lg">
@@ -246,22 +197,24 @@ export const WalkingControls: React.FC<WalkingControlsProps> = React.memo(({
               <span>Reprendre le poste</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('INTERFACE');
-                onRecenterLook();
-              }}
-              onContextMenu={(e) => e.preventDefault()}
-              className="flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0E1622]/90 px-3 py-1.5 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95 whitespace-nowrap shrink-0"
-            >
-              <Compass className={`h-3.5 w-3.5 ${doorRepairActive ? 'text-amber-400' : 'text-sky-400'}`} />
-              <span>
-                {doorRepairActive && doorManualTarget
-                  ? `Viser P${doorManualTarget.doorNumber}`
-                  : `Viser ${targetCabLabel}`}
-              </span>
-            </button>
+            {walk.insideTram && (!walk.ridingTramId || walk.ridingTramId === 'PLAYER') && onToggleCabDoor && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('CONTROL');
+                  onToggleCabDoor(activeCab);
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                className={`flex min-h-[40px] touch-none select-none items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-lg transition active:scale-95 whitespace-nowrap shrink-0 ${
+                  cabDoorOpen
+                    ? 'border-emerald-400/70 bg-emerald-950/80 text-emerald-100 hover:bg-emerald-900/80'
+                    : 'border-slate-700 bg-[#0E1622]/90 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <DoorOpen className={`h-3.5 w-3.5 ${cabDoorOpen ? 'text-emerald-300' : 'text-amber-300'}`} />
+                <span>{cabDoorOpen ? `Fermer cab. ${activeCab}` : `Ouvrir cab. ${activeCab}`}</span>
+              </button>
+            )}
           </div>
         </div>
 

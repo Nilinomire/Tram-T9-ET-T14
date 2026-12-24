@@ -303,155 +303,468 @@ export function getSielBoardTextureImpl(renderer: CabViewRenderer, stationName: 
     return canvas;
   }
 
-export function renderSaloonPisTextureImpl(renderer: CabViewRenderer, destName: string, nextStationName: string, upcomingStops: string[], clockStr: string, stopDisplayName: string, slideIdx: number, transT: number, stopEase: number) : HTMLCanvasElement {
-    if (!renderer.saloonPisTexCanvas) {
-      renderer.saloonPisTexCanvas = document.createElement('canvas');
-      renderer.saloonPisTexCanvas.width = 472;
-      renderer.saloonPisTexCanvas.height = 136;
+export interface SaloonPisInfo {
+  upcomingStops: string[];
+  isStoppingOrAtStop: boolean;
+  stopDisplayName: string;
+  distToNextM?: number;
+  progressFrac?: number; // 0..1 between previous and next stop
+  nextConnections?: string[];
+  doorSide?: 'LEFT' | 'RIGHT' | null;
+  paxRatio?: number; // 0..1
+  speedKmh?: number;
+  serviceModeLabel?: string | null;
+  timeMs?: number;
+  upcomingStopsConnections?: string[][];
+}
+
+function getConnectionBadgeColor(code: string): { bg: string; fg: string } {
+  const c = code.toUpperCase();
+  if (c === 'M5') return { bg: '#F28E42', fg: '#0F172A' };
+  if (c === 'M6') return { bg: '#6EC49D', fg: '#0F172A' };
+  if (c === 'M7') return { bg: '#F59CB7', fg: '#0F172A' };
+  if (c === 'M14') return { bg: '#662483', fg: '#FFFFFF' };
+  if (c === 'M15') return { bg: '#A6192E', fg: '#FFFFFF' };
+  if (c.includes('RER C') || c === 'C') return { bg: '#FFCD00', fg: '#0F172A' };
+  if (c === 'P' || c.includes('LIGNE P')) return { bg: '#F0B323', fg: '#0F172A' };
+  if (c.startsWith('T3')) return { bg: '#E6671E', fg: '#FFFFFF' };
+  if (c.startsWith('T7')) return { bg: '#8D5E2A', fg: '#FFFFFF' };
+  if (c.startsWith('T9')) return { bg: '#006EB6', fg: '#FFFFFF' };
+  if (c.startsWith('T14')) return { bg: '#00A88F', fg: '#FFFFFF' };
+  if (c.includes('TVM')) return { bg: '#00818A', fg: '#FFFFFF' };
+  if (c.includes('ORLY')) return { bg: '#0055A4', fg: '#FFFFFF' };
+  return { bg: '#334155', fg: '#E2E8F0' };
+}
+
+function formatPisConnectionShort(conn: string): string {
+  const up = conn.toUpperCase();
+  if (up.includes('MÉTRO 5') || up.includes('METRO 5') || up === 'M5') return 'M5';
+  if (up.includes('MÉTRO 6') || up.includes('METRO 6') || up === 'M6') return 'M6';
+  if (up.includes('MÉTRO 7') || up.includes('METRO 7') || up === 'M7') return 'M7';
+  if (up.includes('MÉTRO 14') || up.includes('METRO 14') || up === 'M14') return 'M14';
+  if (up.includes('MÉTRO 15') || up.includes('METRO 15') || up === 'M15') return 'M15';
+  if (up.includes('RER C')) return 'RER C';
+  if (up.includes('LIGNE P') || up === 'P') return 'P';
+  if (up.includes('T3A')) return 'T3a';
+  if (up.includes('T7')) return 'T7';
+  if (up.includes('TVM')) return 'TVM';
+  if (up.includes('ORLYVAL')) return 'ORLYVAL';
+  return conn.length > 7 ? conn.slice(0, 7) : conn;
+}
+
+export function renderSaloonPisTextureImpl(
+  renderer: CabViewRenderer,
+  destName: string,
+  nextStationName: string,
+  upcomingStops: string[],
+  clockStr: string,
+  stopDisplayName: string,
+  slideIdx: number,
+  transT: number,
+  stopEase: number,
+  extras?: SaloonPisInfo
+): HTMLCanvasElement {
+  if (!renderer.saloonPisTexCanvas || renderer.saloonPisTexCanvas.width !== 640) {
+    renderer.saloonPisTexCanvas = document.createElement('canvas');
+    renderer.saloonPisTexCanvas.width = 640;
+    renderer.saloonPisTexCanvas.height = 184;
+  }
+  const canvas = renderer.saloonPisTexCanvas;
+  const c = canvas.getContext('2d');
+  if (!c) return canvas;
+
+  const iw = canvas.width;
+  const ih = canvas.height;
+  const tSec = (extras?.timeMs ?? performance.now()) * 0.001;
+  const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.2);
+  const lineId = renderer.lastEngine?.lineId ?? 'T9';
+  const primaryHex = lineId === 'T14' ? '#00A88F' : '#006EB6';
+  const accentHex = lineId === 'T14' ? '#2DD4BF' : '#38BDF8';
+  const glowHex = lineId === 'T14' ? '#14B8A6' : '#0EA5E9';
+
+  // Rich IDFM deep navy gradient backdrop
+  const bg = c.createLinearGradient(0, 0, iw, ih);
+  bg.addColorStop(0, '#071B34');
+  bg.addColorStop(0.52, '#0A2647');
+  bg.addColorStop(1, '#081E38');
+  c.fillStyle = bg;
+  c.fillRect(0, 0, iw, ih);
+
+  // Subtle diagonal light sheen sweeping slowly across the screen
+  const sheenX = ((tSec * 90) % (iw + 220)) - 110;
+  const sheenGrad = c.createLinearGradient(sheenX - 60, 0, sheenX + 60, ih);
+  sheenGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+  sheenGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.065)');
+  sheenGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  c.fillStyle = sheenGrad;
+  c.fillRect(0, 0, iw, ih);
+
+  const drawHeader = (modeLabel: string, rightText: string) => {
+    const hdrH = 42;
+    const hGrad = c.createLinearGradient(0, 0, iw, 0);
+    hGrad.addColorStop(0, primaryHex);
+    hGrad.addColorStop(0.58, '#0284C7');
+    hGrad.addColorStop(1, '#0B355C');
+    c.fillStyle = hGrad;
+    c.fillRect(0, 0, iw, hdrH);
+
+    // Subtle bright bottom edge
+    c.fillStyle = accentHex;
+    c.fillRect(0, hdrH - 2, iw, 2);
+
+    // White rounded IDFM line badge
+    c.fillStyle = '#FFFFFF';
+    c.beginPath();
+    c.roundRect(12, 7, 54, 28, 6);
+    c.fill();
+    c.fillStyle = primaryHex;
+    c.font = '900 20px "Outfit", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(lineId, 39, 22);
+
+    // Direction / Mode title
+    c.fillStyle = '#E0F2FE';
+    c.font = '700 13px "Outfit", sans-serif';
+    c.textAlign = 'left';
+    c.fillText(modeLabel, 78, 15);
+    c.fillStyle = '#FFFFFF';
+    c.font = '800 18px "Outfit", sans-serif';
+    c.fillText(rightText, 78, 30, iw - 230);
+
+    // Clock on right with subtle divider
+    c.fillStyle = 'rgba(255,255,255,0.22)';
+    c.fillRect(iw - 112, 9, 1, 24);
+    c.fillStyle = '#FEF08A';
+    c.font = '800 21px "JetBrains Mono", monospace';
+    c.textAlign = 'right';
+    c.fillText(clockStr, iw - 14, 22);
+  };
+
+  // Dedicated fixed out-of-service screen (Sans voyageurs / Hors service / Dépôt)
+  if (extras?.serviceModeLabel) {
+    drawHeader('INFORMATION SERVICE', 'RAME NON ACCESSIBLE');
+    const stripeW = 28;
+    c.save();
+    c.globalAlpha = 0.14;
+    c.fillStyle = '#F59E0B';
+    const animOff = (tSec * 24) % (stripeW * 2);
+    for (let sx = -stripeW * 2; sx < iw + stripeW * 2; sx += stripeW * 2) {
+      c.beginPath();
+      c.moveTo(sx + animOff, ih);
+      c.lineTo(sx + animOff + 22, 42);
+      c.lineTo(sx + animOff + 40, 42);
+      c.lineTo(sx + animOff + 18, ih);
+      c.closePath();
+      c.fill();
     }
-    const canvas = renderer.saloonPisTexCanvas;
-    const c = canvas.getContext('2d');
-    if (!c) return canvas;
+    c.restore();
 
-    const iw = canvas.width;
-    const ih = canvas.height;
-    c.fillStyle = '#082F49';
-    c.fillRect(0, 0, iw, ih);
+    c.fillStyle = '#F59E0B';
+    c.beginPath();
+    c.roundRect(iw * 0.5 - 190, 62, 380, 74, 14);
+    c.fill();
 
-    const drawHeader = (rightNote: string) => {
-      c.fillStyle = 'rgba(2, 132, 199, 0.28)';
-      c.fillRect(0, 0, iw, ih * 0.3);
-      const pad = iw * 0.035;
-      const badgeW = iw * 0.14;
-      const badgeH = ih * 0.24;
-      c.fillStyle = '#38BDF8';
-      c.fillRect(pad, ih * 0.03, badgeW, badgeH);
-      c.fillStyle = '#0F172A';
-      c.font = `800 ${Math.round(ih * 0.19)}px "Outfit", sans-serif`;
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.fillText(renderer.lastEngine?.lineId ?? 'T9', pad + badgeW * 0.5, ih * 0.15);
+    c.fillStyle = '#0F172A';
+    c.font = '900 32px "Outfit", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(extras.serviceModeLabel.toUpperCase(), iw * 0.5, 99, 350);
 
-      c.fillStyle = '#BAE6FD';
-      c.font = `700 ${Math.round(ih * 0.15)}px "Outfit", sans-serif`;
-      c.textAlign = 'left';
-      c.fillText(rightNote, pad + badgeW + iw * 0.025, ih * 0.15, iw * 0.56);
-
-      c.fillStyle = '#FEF08A';
-      c.font = `700 ${Math.round(ih * 0.16)}px "JetBrains Mono", monospace`;
-      c.textAlign = 'right';
-      c.fillText(clockStr, iw - pad, ih * 0.15);
-    };
-
-    const drawEnRouteSlide = (idx: number, offsetX: number, alpha: number) => {
-      if (alpha <= 0.02) return;
-      c.save();
-      c.globalAlpha = alpha;
-      c.translate(offsetX, 0);
-
-      if (idx === 0) {
-        drawHeader('DIRECTION');
-        c.fillStyle = '#F8FAFC';
-        c.font = `800 ${Math.round(ih * 0.34)}px "Outfit", sans-serif`;
-        c.textAlign = 'center';
-        c.textBaseline = 'middle';
-        c.fillText(destName.toUpperCase(), iw * 0.5, ih * 0.65, iw * 0.9);
-      } else if (idx === 1) {
-        drawHeader(`→ ${destName}`);
-        const count = Math.max(1, upcomingStops.length);
-        const lineY = ih * 0.52;
-        const leftX = iw * 0.13;
-        const rightX = iw * 0.87;
-        c.strokeStyle = '#38BDF8';
-        c.lineWidth = Math.max(2, ih * 0.045);
-        c.beginPath();
-        c.moveTo(leftX, lineY);
-        c.lineTo(rightX, lineY);
-        c.stroke();
-
-        c.fillStyle = '#38BDF8';
-        c.beginPath();
-        c.moveTo(rightX + iw * 0.035, lineY);
-        c.lineTo(rightX - iw * 0.01, lineY - ih * 0.07);
-        c.lineTo(rightX - iw * 0.01, lineY + ih * 0.07);
-        c.closePath();
-        c.fill();
-
-        for (let k = 0; k < count; k++) {
-          const t = count === 1 ? 0 : k / (count - 1);
-          const nx = leftX + t * (rightX - leftX);
-          const rNode = k === 0 ? ih * 0.085 : ih * 0.062;
-          c.fillStyle = k === 0 ? '#FFFFFF' : '#0EA5E9';
-          c.beginPath();
-          c.arc(nx, lineY, rNode, 0, Math.PI * 2);
-          c.fill();
-          if (k === 0) {
-            c.strokeStyle = '#FEF08A';
-            c.lineWidth = ih * 0.025;
-            c.stroke();
-          }
-          const rawName = upcomingStops[k];
-          const shortName = rawName.length > 13 ? `${rawName.slice(0, 12)}.` : rawName;
-          c.fillStyle = k === 0 ? '#FEF08A' : '#E2E8F0';
-          c.font = `${k === 0 ? '800' : '600'} ${Math.round(ih * 0.145)}px "Outfit", sans-serif`;
-          c.textAlign = 'center';
-          c.textBaseline = 'middle';
-          const labelY = k % 2 === 0 ? ih * 0.8 : ih * 0.37;
-          c.fillText(shortName, nx, labelY, iw * 0.25);
-        }
-      } else {
-        drawHeader(`LIGNE ${renderer.lastEngine?.lineId ?? 'T9'}`);
-        c.fillStyle = '#F8FAFC';
-        c.font = `800 ${Math.round(ih * 0.26)}px "Outfit", sans-serif`;
-        c.textAlign = 'center';
-        c.textBaseline = 'middle';
-        c.fillText(destName.toUpperCase(), iw * 0.5, ih * 0.48, iw * 0.9);
-
-        c.fillStyle = 'rgba(14, 165, 233, 0.32)';
-        c.fillRect(0, ih * 0.67, iw, ih * 0.33);
-        c.fillStyle = '#7DD3FC';
-        c.font = `700 ${Math.round(ih * 0.17)}px "Outfit", sans-serif`;
-        c.textAlign = 'center';
-        c.fillText(`Prochain arrêt : ${nextStationName}`, iw * 0.5, ih * 0.84, iw * 0.92);
-      }
-      c.restore();
-    };
-
-    const enRouteAlpha = 1 - stopEase;
-    if (enRouteAlpha > 0.02) {
-      c.save();
-      c.globalAlpha = enRouteAlpha;
-      if (transT <= 0.001) {
-        drawEnRouteSlide(slideIdx, 0, 1);
-      } else {
-        const nextSlideIdx = (slideIdx + 1) % 3;
-        drawEnRouteSlide(slideIdx, -transT * iw * 0.38, 1 - transT);
-        drawEnRouteSlide(nextSlideIdx, (1 - transT) * iw * 0.38, transT);
-      }
-      c.restore();
-    }
-
-    if (stopEase > 0.02) {
-      c.save();
-      c.globalAlpha = stopEase;
-      c.translate(0, (1 - stopEase) * ih * 0.28);
-      c.fillStyle = '#073B61';
-      c.fillRect(0, 0, iw, ih);
-      drawHeader(`Dir. ${destName}`);
-
-      c.fillStyle = '#38BDF8';
-      c.font = `800 ${Math.round(ih * 0.16)}px "Outfit", sans-serif`;
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.fillText('ARRÊT', iw * 0.5, ih * 0.44);
-
-      c.fillStyle = '#FFFFFF';
-      c.font = `800 ${Math.round(ih * 0.3)}px "Outfit", sans-serif`;
-      c.fillText(stopDisplayName, iw * 0.5, ih * 0.74, iw * 0.9);
-      c.restore();
-    }
+    c.fillStyle = '#FDE68A';
+    c.font = '700 16px "Outfit", sans-serif';
+    c.fillText('Merci de ne pas monter à bord', iw * 0.5, 158);
     return canvas;
   }
+
+  const drawConnectionPills = (conns: string[] | undefined, xLeft: number, yCenter: number) => {
+    if (!conns || conns.length === 0) return;
+    let cx = xLeft;
+    const shown = conns.slice(0, 5);
+    for (const raw of shown) {
+      const short = formatPisConnectionShort(raw);
+      const colors = getConnectionBadgeColor(short);
+      c.font = '800 12px "Outfit", sans-serif';
+      const pillW = Math.max(28, c.measureText(short).width + 14);
+      if (cx + pillW > iw - 14) break;
+      c.fillStyle = colors.bg;
+      c.beginPath();
+      c.roundRect(cx, yCenter - 11, pillW, 22, 5);
+      c.fill();
+      c.fillStyle = colors.fg;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(short, cx + pillW * 0.5, yCenter);
+      cx += pillW + 6;
+    }
+  };
+
+  const drawOccupancyBar = (ratio: number | undefined, xRight: number, yCenter: number) => {
+    if (ratio === undefined) return;
+    const pct = Math.max(0, Math.min(1, ratio));
+    const active = pct > 0.8 ? 3 : pct > 0.45 ? 2 : 1;
+    const color = active === 3 ? '#F43F5E' : active === 2 ? '#FBBF24' : '#34D399';
+    c.fillStyle = '#94A3B8';
+    c.font = '700 11px "Outfit", sans-serif';
+    c.textAlign = 'right';
+    c.textBaseline = 'middle';
+    c.fillText('AFFLUENCE', xRight - 46, yCenter);
+    for (let i = 0; i < 3; i++) {
+      c.fillStyle = i < active ? color : 'rgba(148,163,184,0.28)';
+      c.beginPath();
+      c.roundRect(xRight - 36 + i * 12, yCenter - 7, 9, 14, 3);
+      c.fill();
+    }
+  };
+
+  const drawEnRouteSlide = (idx: number, offsetX: number, alpha: number) => {
+    if (alpha <= 0.02) return;
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(offsetX, 0);
+
+    if (idx === 0) {
+      // Slide 0: Crisp Direction + Next Stop hero card + Correspondences
+      drawHeader('DIRECTION', destName.toUpperCase());
+
+      // Accent left capsule card for next stop
+      c.fillStyle = 'rgba(14, 165, 233, 0.16)';
+      c.beginPath();
+      c.roundRect(14, 52, iw - 28, 86, 12);
+      c.fill();
+      c.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      c.lineWidth = 1.5;
+      c.stroke();
+
+      c.fillStyle = '#7DD3FC';
+      c.font = '700 14px "Outfit", sans-serif';
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      c.fillText('PROCHAIN ARRÊT', 30, 74);
+
+      if (extras?.distToNextM !== undefined) {
+        const dM = Math.max(0, Math.round(extras.distToNextM));
+        const dTxt = dM >= 1000 ? `${(dM / 1000).toFixed(1)} km` : `${dM} m`;
+        c.fillStyle = '#FEF08A';
+        c.font = '800 16px "JetBrains Mono", monospace';
+        c.textAlign = 'right';
+        c.fillText(dTxt, iw - 30, 74);
+      }
+
+      c.fillStyle = '#FFFFFF';
+      c.font = '900 34px "Outfit", sans-serif';
+      c.textAlign = 'left';
+      c.fillText(nextStationName, 30, 110, iw - 64);
+
+      // Footer bar: correspondences + occupancy indicator
+      drawConnectionPills(extras?.nextConnections, 16, 160);
+      drawOccupancyBar(extras?.paxRatio, iw - 16, 160);
+    } else if (idx === 1) {
+      // Slide 1: Animated Dynamic Line Thermometer with pulsing tram beacon
+      drawHeader('PARCOURS', `→ ${destName}`);
+
+      const count = Math.max(2, Math.min(4, upcomingStops.length));
+      const lineY = 104;
+      const leftX = 68;
+      const rightX = iw - 68;
+      const span = rightX - leftX;
+
+      // Dim future track line
+      c.fillStyle = 'rgba(56, 189, 248, 0.25)';
+      c.beginPath();
+      c.roundRect(leftX, lineY - 5, span, 10, 5);
+      c.fill();
+
+      // Animated bright progress fill approaching the first stop
+      const prog = Math.max(0.08, Math.min(0.96, extras?.progressFrac ?? 0.55));
+      const activeEnd = leftX + span * (0.04 + 0.14 * prog);
+      const pGrad = c.createLinearGradient(leftX - 28, lineY, activeEnd, lineY);
+      pGrad.addColorStop(0, glowHex);
+      pGrad.addColorStop(1, '#FEF08A');
+      c.fillStyle = pGrad;
+      c.beginPath();
+      c.roundRect(leftX - 28, lineY - 5, activeEnd - (leftX - 28), 10, 5);
+      c.fill();
+
+      // Moving tram dot chevron along approach
+      const chevronX = activeEnd;
+      c.fillStyle = '#FEF08A';
+      c.beginPath();
+      c.arc(chevronX, lineY, 7 + pulse * 2.5, 0, Math.PI * 2);
+      c.fill();
+
+      // Arrowhead at right
+      c.fillStyle = accentHex;
+      c.beginPath();
+      c.moveTo(rightX + 26, lineY);
+      c.lineTo(rightX + 8, lineY - 11);
+      c.lineTo(rightX + 8, lineY + 11);
+      c.closePath();
+      c.fill();
+
+      for (let k = 0; k < count; k++) {
+        const t = count === 1 ? 0 : k / (count - 1);
+        const nx = leftX + t * span;
+        const isFirst = k === 0;
+
+        if (isFirst) {
+          c.strokeStyle = `rgba(254, 240, 138, ${0.35 + pulse * 0.5})`;
+          c.lineWidth = 3;
+          c.beginPath();
+          c.arc(nx, lineY, 13 + pulse * 5, 0, Math.PI * 2);
+          c.stroke();
+        }
+        c.fillStyle = isFirst ? '#FEF08A' : '#FFFFFF';
+        c.beginPath();
+        c.arc(nx, lineY, isFirst ? 10 : 7, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = primaryHex;
+        c.lineWidth = 2.5;
+        c.stroke();
+
+        const rawName = upcomingStops[k] ?? '';
+        const shortName = rawName.length > 17 ? `${rawName.slice(0, 16)}.` : rawName;
+        c.fillStyle = isFirst ? '#FEF08A' : '#E2E8F0';
+        c.font = `${isFirst ? '800' : '700'} ${isFirst ? 17 : 14}px "Outfit", sans-serif`;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText(shortName, nx, isFirst ? 68 : 138, span / (count - 0.6));
+
+        const stopConns = extras?.upcomingStopsConnections?.[k];
+        if (stopConns && stopConns.length > 0 && k > 0) {
+          const short = formatPisConnectionShort(stopConns[0]);
+          const cc = getConnectionBadgeColor(short);
+          c.fillStyle = cc.bg;
+          c.beginPath();
+          c.roundRect(nx - 17, 154, 34, 17, 4);
+          c.fill();
+          c.fillStyle = cc.fg;
+          c.font = '800 10px "Outfit", sans-serif';
+          c.fillText(short, nx, 163);
+        }
+      }
+      // Subtle animated dots indicating live progress
+      drawOccupancyBar(extras?.paxRatio, iw - 16, 164);
+    } else {
+      // Slide 2: Vibrant Destination Banner + Bottom Strip
+      drawHeader(`LIGNE ${lineId}`, `ÎLE-DE-FRANCE MOBILITÉS`);
+      c.fillStyle = '#FFFFFF';
+      c.font = '900 38px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(destName.toUpperCase(), iw * 0.5, 88, iw - 40);
+
+      const strip = c.createLinearGradient(0, 128, iw, 128);
+      strip.addColorStop(0, primaryHex);
+      strip.addColorStop(0.5, '#0284C7');
+      strip.addColorStop(1, primaryHex);
+      c.fillStyle = strip;
+      c.fillRect(0, 130, iw, 54);
+
+      c.fillStyle = '#E0F2FE';
+      c.font = '700 15px "Outfit", sans-serif';
+      c.textAlign = 'left';
+      c.fillText('PROCHAIN ARRÊT', 20, 148);
+      c.fillStyle = '#FEF08A';
+      c.font = '900 22px "Outfit", sans-serif';
+      c.fillText(nextStationName, 20, 168, iw - 160);
+
+      if (extras?.speedKmh !== undefined) {
+        c.fillStyle = '#FFFFFF';
+        c.font = '800 20px "JetBrains Mono", monospace';
+        c.textAlign = 'right';
+        c.fillText(`${Math.round(Math.abs(extras.speedKmh))} km/h`, iw - 20, 158);
+      }
+    }
+    c.restore();
+  };
+
+  const enRouteAlpha = 1 - stopEase;
+  if (enRouteAlpha > 0.02) {
+    c.save();
+    c.globalAlpha = enRouteAlpha;
+    if (transT <= 0.001) {
+      drawEnRouteSlide(slideIdx, 0, 1);
+    } else {
+      const nextSlideIdx = (slideIdx + 1) % 3;
+      drawEnRouteSlide(slideIdx, -transT * iw * 0.36, 1 - transT);
+      drawEnRouteSlide(nextSlideIdx, (1 - transT) * iw * 0.36, transT);
+    }
+    c.restore();
+  }
+
+  // Arriving / At-Stop Card with animated door opening side chevrons!
+  if (stopEase > 0.02) {
+    c.save();
+    c.globalAlpha = stopEase;
+    c.translate(0, (1 - stopEase) * ih * 0.24);
+    const stopBg = c.createLinearGradient(0, 0, iw, ih);
+    stopBg.addColorStop(0, '#043A5E');
+    stopBg.addColorStop(0.5, '#075985');
+    stopBg.addColorStop(1, '#043A5E');
+    c.fillStyle = stopBg;
+    c.fillRect(0, 0, iw, ih);
+
+    drawHeader('ARRÊT EN COURS', `Dir. ${destName}`);
+
+    // Pulsing emerald/cyan side door opening chevrons
+    const chevAlpha = 0.55 + 0.45 * pulse;
+    const chevShift = Math.sin(tSec * 6.5) * 4;
+    if (extras?.doorSide === 'LEFT' || extras?.doorSide === 'RIGHT') {
+      const isLeft = extras.doorSide === 'LEFT';
+      const baseX = isLeft ? 48 - chevShift : iw - 48 + chevShift;
+      const dir = isLeft ? -1 : 1;
+      c.save();
+      c.globalAlpha *= chevAlpha;
+      c.strokeStyle = '#34D399';
+      c.lineWidth = 5;
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      for (let i = 0; i < 2; i++) {
+        const ox = baseX + dir * i * 14;
+        c.beginPath();
+        c.moveTo(ox - dir * 10, 76);
+        c.lineTo(ox + dir * 2, 98);
+        c.lineTo(ox - dir * 10, 120);
+        c.stroke();
+      }
+      c.restore();
+
+      c.fillStyle = '#6EE7B7';
+      c.font = '800 13px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(isLeft ? 'OUVERTURE À GAUCHE' : 'OUVERTURE À DROITE', iw * 0.5, 160);
+    } else {
+      c.fillStyle = '#7DD3FC';
+      c.font = '700 14px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('PRÉPAREZ-VOUS À DESCENDRE', iw * 0.5, 160);
+    }
+
+    c.fillStyle = '#FEF08A';
+    c.font = '800 16px "Outfit", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('ARRÊT', iw * 0.5, 68);
+
+    c.fillStyle = '#FFFFFF';
+    c.font = '900 38px "Outfit", sans-serif';
+    c.fillText(stopDisplayName, iw * 0.5, 110, iw - 140);
+
+    c.restore();
+  }
+
+  // Crisp metallic outer border
+  c.strokeStyle = accentHex;
+  c.globalAlpha = 0.5;
+  c.lineWidth = 2;
+  c.strokeRect(1, 1, iw - 2, ih - 2);
+  c.globalAlpha = 1;
+
+  return canvas;
+}
 
 export function drawTexturedQuadVerticalImpl(renderer: CabViewRenderer, ctx: CanvasRenderingContext2D, cam: Camera3D, tex: HTMLCanvasElement, worldX: number, sStart: number, sEnd: number, yBot: number, yTop: number, slices = 8) {
     const midS = (sStart + sEnd) * 0.5;
@@ -557,15 +870,22 @@ export function drawTexturedQuadVerticalImpl(renderer: CabViewRenderer, ctx: Can
 export function drawTexturedQuadCrossImpl(renderer: CabViewRenderer, ctx: CanvasRenderingContext2D, cam: Camera3D, tex: HTMLCanvasElement, worldS: number, xA: number, xB: number, yBot: number, yTop: number, slices = 4) {
     const rawMin = cam.projectRaw(Math.min(xA, xB), yBot, worldS);
     const rawMax = cam.projectRaw(Math.max(xA, xB), yBot, worldS);
+    // Avoid sub-pixel shimmering / inversion when the quad is far or degenerate
+    if (rawMin.rz < -2 && rawMax.rz < -2) return;
+    const midDepth = Math.max(NEAR_Z, (rawMin.rz + rawMax.rz) * 0.5);
+    const spanPx = (Math.abs(xB - xA) * cam.focal) / midDepth;
+    if (spanPx < 2.2) return;
+    const effectiveSlices = spanPx < 28 ? 1 : Math.max(1, Math.min(8, slices));
+
     // Déterminer quel bord est à gauche à l'écran pour que le texte reste toujours lisible de gauche à droite
     const leftX = rawMin.rx <= rawMax.rx ? Math.min(xA, xB) : Math.max(xA, xB);
     const rightX = leftX === Math.min(xA, xB) ? Math.max(xA, xB) : Math.min(xA, xB);
     const texW = tex.width;
     const texH = tex.height;
 
-    for (let i = 0; i < slices; i++) {
-      const u0 = i / slices;
-      const u1 = (i + 1) / slices;
+    for (let i = 0; i < effectiveSlices; i++) {
+      const u0 = i / effectiveSlices;
+      const u1 = (i + 1) / effectiveSlices;
       const wx0 = leftX + (rightX - leftX) * u0;
       const wx1 = leftX + (rightX - leftX) * u1;
 
@@ -595,6 +915,7 @@ export function drawTexturedQuadCrossImpl(renderer: CabViewRenderer, ctx: Canvas
       const topA = cam.projectRaw(cwx0, yTop, worldS);
       const botB = cam.projectRaw(cwx1, yBot, worldS);
       const topB = cam.projectRaw(cwx1, yTop, worldS);
+      if (Math.hypot(topB.x - topA.x, topB.y - topA.y) < 0.8) continue;
 
       const drawTexTri = (
         p0x: number,

@@ -459,12 +459,15 @@ export function applyCabSwitchGeometryAndScheduleImpl(engine: TramSimulationEngi
             engine.tram.terminusPhase === 'AT_DEPARTURE_PLATFORM' ||
             engine.tram.terminusPhase === 'NONE'
           ) {
-            engine.tram.lateralX = engine.isSingleTrack ? 0 : -3.6;
-            engine.tram.tailLateralX = engine.isSingleTrack ? 0 : -3.6;
-            engine.tram.onDepartureTrack = false;
-            if (turningAtCabATp && personalTpSt) {
-              engine.tram.s = personalTpSt.s - tramLen;
-              engine.prevTramS = engine.tram.s;
+            // Ne jamais téléporter la rame sur la voie opposée lors d'un changement de cabine manuel
+            if (keepAutopilot) {
+              engine.tram.lateralX = engine.isSingleTrack ? 0 : -3.6;
+              engine.tram.tailLateralX = engine.isSingleTrack ? 0 : -3.6;
+              engine.tram.onDepartureTrack = false;
+              if (turningAtCabATp && personalTpSt) {
+                engine.tram.s = personalTpSt.s - tramLen;
+                engine.prevTramS = engine.tram.s;
+              }
             }
             const remPause = Math.max(
               0,
@@ -505,11 +508,14 @@ export function applyCabSwitchGeometryAndScheduleImpl(engine: TramSimulationEngi
           engine.playerShortTurnStationId = null;
           engine.restoreLineTerminusSwitchGeometry();
           engine.restoreLineOriginSwitchGeometry();
-          engine.tram.s = personalTpSt.s;
-          engine.prevTramS = personalTpSt.s;
-          engine.tram.lateralX = 0;
-          engine.tram.tailLateralX = 0;
-          engine.tram.onDepartureTrack = false;
+          // Conserver la position physique exacte lors d'un changement de cabine manuel
+          if (keepAutopilot) {
+            engine.tram.s = personalTpSt.s;
+            engine.prevTramS = personalTpSt.s;
+            engine.tram.lateralX = 0;
+            engine.tram.tailLateralX = 0;
+            engine.tram.onDepartureTrack = false;
+          }
           for (let i = 0; i < engine.stations.length; i++) {
             engine.stations[i].served = i < tpIdx;
             engine.stations[i].actualArrivalSec = null;
