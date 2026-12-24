@@ -10,6 +10,7 @@ import {
   resetCareerProfile,
   saveCareerProfile,
 } from './sim/careerData';
+import { buildRouteForLine } from './sim/lineRegistry';
 import { Direction, LineId, PlayerRole, RealismLevel, WeatherMode } from './sim/types';
 
 export default function App() {
@@ -26,9 +27,46 @@ export default function App() {
   const [realismLevel, setRealismLevel] = useState<RealismLevel>('REALISTIC');
   const [playerRole, setPlayerRole] = useState<PlayerRole>('DRIVER');
   const [fastClockEnabled, setFastClockEnabled] = useState(false);
+  const [initialProvisionalTerminusId, setInitialProvisionalTerminusId] = useState<string | null>(null);
 
   const handleStartSandbox = () => {
     audioEngine.init();
+    setInitialProvisionalTerminusId(null);
+    setActiveCareerMission(null);
+    setGameMode('SANDBOX');
+    setInService(true);
+  };
+
+  const handleStartRandomSandbox = () => {
+    audioEngine.init();
+    const lines: LineId[] = ['T9', 'T14'];
+    const pickedLine = lines[Math.floor(Math.random() * lines.length)];
+    const pickedDir: Direction = Math.random() < 0.5 ? 'SOUTHBOUND' : 'NORTHBOUND';
+    const routeStations = buildRouteForLine(pickedLine, pickedDir).stations;
+    const maxStart = Math.max(0, routeStations.length - 3);
+    const pickedStartIdx = Math.floor(Math.random() * (maxStart + 1));
+    // 55% de chance d'avoir un terminus provisoire aléatoire avant le bout de ligne
+    let pickedEndId: string | null = null;
+    if (Math.random() < 0.55 && pickedStartIdx + 2 < routeStations.length - 1) {
+      const minEnd = pickedStartIdx + 2;
+      const maxEnd = routeStations.length - 2;
+      const endIdx = minEnd + Math.floor(Math.random() * (maxEnd - minEnd + 1));
+      pickedEndId = routeStations[endIdx]?.id ?? null;
+    }
+    const pickedHourMin = 300 + Math.floor(Math.random() * 1110); // 05:00 à 23:30
+    const pickedWeather: WeatherMode = 'DYNAMIC';
+    const difficulties: RealismLevel[] = ['CALM', 'REALISTIC', 'INTENSE'];
+    const pickedDifficulty = difficulties[Math.floor(Math.random() * difficulties.length)];
+
+    setLineId(pickedLine);
+    setDirection(pickedDir);
+    setStartStationIdx(pickedStartIdx);
+    setInitialProvisionalTerminusId(pickedEndId);
+    setStartMinuteOfDay(pickedHourMin);
+    setWeatherMode(pickedWeather);
+    setRealismLevel(pickedDifficulty);
+    setPlayerRole('DRIVER');
+    setFastClockEnabled(false);
     setActiveCareerMission(null);
     setGameMode('SANDBOX');
     setInService(true);
@@ -79,12 +117,14 @@ export default function App() {
           realismLevel={realismLevel}
           initialRole={playerRole}
           fastClockEnabled={fastClockEnabled}
+          initialProvisionalTerminusId={initialProvisionalTerminusId}
           careerMission={activeCareerMission}
           careerProfile={careerProfile}
           onCompleteCareerEvaluation={handleCompleteCareerEvaluation}
           onExitToBriefing={() => {
             setInService(false);
             setActiveCareerMission(null);
+            setInitialProvisionalTerminusId(null);
           }}
         />
       ) : (
@@ -112,6 +152,7 @@ export default function App() {
           onChangePlayerRole={setPlayerRole}
           onChangeFastClock={setFastClockEnabled}
           onStart={handleStartSandbox}
+          onStartRandomSandbox={handleStartRandomSandbox}
         />
       )}
       <OfflineIndicator />

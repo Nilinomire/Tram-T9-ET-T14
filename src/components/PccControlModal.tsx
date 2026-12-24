@@ -785,7 +785,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 IA Régulation · Poste de Commandement {snapshot.lineShortCode ?? 'T9'}
               </h2>
               <p className="text-[11px] text-slate-400">
-                Supervision temps réel · {stations.length} stations · {snapshot.lineId === 'T14' ? 'Esbly ↔ Crécy-la-Chapelle (Voie unique)' : "Place d'Italie ↔ Orly T4"}
+                Supervision temps réel · {stations.length} stations · {snapshot.lineId === 'T14' ? 'Esbly ↔ Crécy-la-Chapelle (Voie unique)' : "Place d'Italie ↔ Aéroport d'Orly"}
               </p>
             </div>
           </div>
@@ -2020,7 +2020,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                         onClick={() => onSetProvisionalTerminus(null)}
                         className="min-h-[36px] rounded-lg border border-emerald-500/50 bg-emerald-950/60 px-3 py-1 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-900/70 whitespace-nowrap shrink-0"
                       >
-                        Rétablir Orly T4
+                        Rétablir Aéroport d'Orly
                       </button>
                     )}
                   </div>

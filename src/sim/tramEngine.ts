@@ -1134,7 +1134,7 @@ export class TramSimulationEngine {
       );
     } else if (isMorningOrlySolo) {
       this.pushToast(
-        'Début de service 05h00 : vous sortez seul du dépôt d’Orly vers Aéroport d’Orly T4 avant la mise en place de la ligne.',
+        'Début de service 05h00 : vous sortez seul du dépôt d’Orly vers Aéroport d’Orly avant la mise en place de la ligne.',
         'INFO'
       );
     } else {

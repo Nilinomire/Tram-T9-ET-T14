@@ -16,7 +16,7 @@ import {
 /**
  * Données réelles des 19 stations de la ligne T9 d'Île-de-France (Porte de Choisy -> Orly - Gaston Viens),
  * prolongées au nord de 5 stations dans Paris 13e jusqu'à Place d'Italie (boucle Olympiades / M7 / M14)
- * et au sud de 3 stations vers l'Aéroport d'Orly T4 (total : 27 stations, 15 190 m).
+ * et au sud de 3 stations vers l'Aéroport d'Orly (total : 27 stations, 15 190 m).
  */
 export const NORTH_EXTENSION_M = 2350;
 
@@ -405,7 +405,7 @@ const BASE_T9_STATIONS: StationDef[] = [
   {
     id: 'aeroport-orly-t4',
     index: 22,
-    name: "Aéroport d'Orly T4",
+    name: "Aéroport d'Orly",
     city: 'Orly Aéroport',
     distanceM: 12840,
     connections: ['M14', 'T7', 'Orlyval'],
@@ -614,7 +614,7 @@ const RAW_SPEED_ZONES: SpeedZone[] = [
   { startS: NORTH_EXTENSION_M + 10020, endS: NORTH_EXTENSION_M + 10820, limitKmh: 45, label: 'Courbe Orly & Rond-Point Fer à Cheval' },
   { startS: NORTH_EXTENSION_M + 10820, endS: NORTH_EXTENSION_M + 12180, limitKmh: 85, label: "Rampe & Voie rapide Cœur d'Orly" },
   { startS: NORTH_EXTENSION_M + 12180, endS: NORTH_EXTENSION_M + 12560, limitKmh: 45, label: "Giratoire Cœur d'Orly" },
-  { startS: NORTH_EXTENSION_M + 12560, endS: NORTH_EXTENSION_M + 13060, limitKmh: 55, label: 'Approche Orly T4' },
+  { startS: NORTH_EXTENSION_M + 12560, endS: NORTH_EXTENSION_M + 13060, limitKmh: 55, label: "Approche Aéroport d'Orly" },
 ];
 
 const RAW_TRACK_SEGMENTS: TrackSegment[] = [

@@ -1007,7 +1007,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                           </button>
                         )}
 
-                        {!accidentRecovery.inspectionDone && (
+                        {!accidentRecovery.inspectionDone ? (
                           <div className="flex items-center justify-between rounded border border-amber-500/40 bg-amber-950/40 px-2 py-1 text-[9px] font-semibold text-amber-100">
                             <span>
                               {sev === 'SEVERE' && !accidentRecovery.power750vCut
@@ -1020,6 +1020,16 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                               {constatRem} s
                             </span>
                           </div>
+                        ) : (
+                          !accidentRecovery.passengersEvacuated && (
+                            <button
+                              type="button"
+                              onClick={() => onAccidentEvacuate?.()}
+                              className="min-h-[32px] w-full rounded-md border border-amber-400/80 bg-amber-600/30 px-2.5 py-1 text-[10px] font-extrabold text-amber-50 transition hover:bg-amber-600/45"
+                            >
+                              Évacuer les voyageurs & sécuriser le périmètre
+                            </button>
+                          )
                         )}
                       </div>
                     )}
@@ -1029,7 +1039,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       <div className="mt-1.5 flex flex-col gap-1">
                         <div className="text-[10px] font-bold text-sky-200">
                           Rejoignez {accidentRecovery.nextStationDisembarkName ?? 'la prochaine station'} (
-                          {sev === 'MODERATE' ? 'max 20 km/h' : 'vitesse normale'}), passez en Sans voyageurs et débarquez tout le monde.
+                          {sev === 'MODERATE' ? 'max 20 km/h' : 'max 35 km/h'}), passez en Sans voyageurs et débarquez tout le monde.
                         </div>
                         {onSetServiceMode && tram.serviceMode !== 'SANS_VOYAGEURS' && (
                           <button
@@ -1059,7 +1069,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       </div>
                     )}
 
-                    {/* Fin de mission (COLLISION FORTE) */}
+                    {/* Fin de mission (fallback secours immédiat) */}
                     {accidentRecovery.step === 'END_MISSION_RELIEF' && (
                       <div className="mt-1.5 flex flex-col gap-1">
                         <div className="text-[10px] font-bold text-rose-200">
@@ -1075,33 +1085,131 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                       </div>
                     )}
 
+                    {/* Choix de la suite post-constat */}
                     {accidentRecovery.step === 'CHOOSE_REMOVAL' && (
                       <div className="mt-1.5 flex flex-col gap-1">
+                        <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-300">
+                          {sev === 'SEVERE'
+                            ? 'Rame immobilisée — ordonner le retrait :'
+                            : 'Constat terminé — choisir la procédure de retrait :'}
+                        </div>
                         <button
                           type="button"
                           onClick={() => onAccidentChooseRemoval?.('TOW_DEPOT')}
                           className="min-h-[32px] w-full rounded-md border border-rose-400/70 bg-rose-600/25 px-2.5 py-1 text-left text-[10px] font-bold text-rose-100 transition hover:bg-rose-600/35"
                         >
-                          Remorquage direct vers le dépôt & évacuation débris
+                          Demander remorquage rail-route → dépôt SMR
                         </button>
+                        {sev !== 'SEVERE' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onAccidentChooseRemoval?.('SIDING_CLEAR')}
+                              className="min-h-[32px] w-full rounded-md border border-amber-400/70 bg-amber-600/20 px-2.5 py-1 text-left text-[10px] font-bold text-amber-100 transition hover:bg-amber-600/30"
+                            >
+                              Repli voie de tiroir / garage (max 15 km/h)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAccidentChooseRemoval?.('HLP_DEPOT')}
+                              className="min-h-[32px] w-full rounded-md border border-sky-400/70 bg-sky-600/20 px-2.5 py-1 text-left text-[10px] font-bold text-sky-100 transition hover:bg-sky-600/30"
+                            >
+                              HLP dégradé → dépôt SMR (max 20 km/h)
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
 
+                    {/* Phase 1 remorquage : approche & attelage rail-route */}
+                    {accidentRecovery.step === 'TOW_DISPATCH' && (
+                      <div className="mt-1.5 flex flex-col gap-1 rounded border border-amber-500/40 bg-amber-950/40 px-2 py-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-amber-100">
+                          <span>Véhicule rail-route en approche & attelage…</span>
+                          <span className="font-mono-tabular text-amber-300">
+                            {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
+                          </span>
+                        </div>
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-black/40">
+                          <div
+                            className="h-full bg-amber-400 transition-all duration-200"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, (1 - accidentRecovery.progressTimerSec / Math.max(1, accidentRecovery.progressTotalSec)) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Phase 2 : remorquage automatique OU conduite HLP / tiroir */}
                     {accidentRecovery.step === 'DRIVING_TO_DEPOT' && (
-                      <div className="mt-1.5 flex items-center justify-between text-[9px] font-bold text-sky-200">
-                        <span>Remorquage vers dépôt en cours…</span>
-                        <span className="font-mono-tabular text-amber-300">
-                          {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
-                        </span>
-                      </div>
+                      accidentRecovery.removalMode === 'TOW_DEPOT' ? (
+                        <div className="mt-1.5 flex flex-col gap-1 rounded border border-sky-500/40 bg-sky-950/40 px-2 py-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-sky-100">
+                            <span>Remorquage vers dépôt SMR…</span>
+                            <span className="font-mono-tabular text-sky-300">
+                              {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
+                            </span>
+                          </div>
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-black/40">
+                            <div
+                              className="h-full bg-sky-400 transition-all duration-200"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, (1 - accidentRecovery.progressTimerSec / Math.max(1, accidentRecovery.progressTotalSec)) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 flex flex-col gap-1">
+                          <div className="text-[10px] font-bold text-sky-200">
+                            {accidentRecovery.targetDestinationLabel}
+                          </div>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onAccidentClear?.()}
+                              className="min-h-[30px] flex-1 rounded-md border border-emerald-400/75 bg-emerald-600/30 px-2 py-1 text-[10px] font-bold text-emerald-100 hover:bg-emerald-600/45"
+                            >
+                              Confirmer arrivée / dégagement
+                            </button>
+                            {onAccidentCancelHlp && (
+                              <button
+                                type="button"
+                                onClick={() => onAccidentCancelHlp()}
+                                className="min-h-[30px] rounded-md border border-slate-500/60 bg-slate-800/70 px-2 py-1 text-[9px] font-semibold text-slate-200 hover:bg-slate-700"
+                              >
+                                Retour
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
                     )}
 
+                    {/* Phase 3 : nettoyage rails */}
                     {accidentRecovery.step === 'CLEARING_DEBRIS' && (
                       <div className="mt-1.5 flex items-center justify-between rounded bg-emerald-950/50 px-2 py-1.5 text-[10px] font-bold text-emerald-200">
-                        <span>Nettoyage débris & contrôle des rails…</span>
+                        <span>Nettoyage rails & contrôle géométrie…</span>
                         <span className="font-mono-tabular">
                           {Math.max(1, Math.ceil(accidentRecovery.progressTimerSec))} s
                         </span>
+                      </div>
+                    )}
+
+                    {/* Arrivée SMR / tiroir : récapitulatif final */}
+                    {accidentRecovery.step === 'DEPOT_ARRIVAL_SUMMARY' && (
+                      <div className="mt-1.5 flex flex-col gap-1.5">
+                        <div className="rounded border border-emerald-400/50 bg-emerald-950/50 px-2 py-1 text-[10px] font-bold text-emerald-100">
+                          {accidentRecovery.targetDestinationLabel || 'Dépôt SMR atteint'} — voie principale libérée.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onCollisionFinishMission?.()}
+                          className="min-h-[32px] w-full rounded-md border border-emerald-400 bg-emerald-600/40 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-emerald-600/55"
+                        >
+                          Fin de service / Récapitulatif
+                        </button>
                       </div>
                     )}
                   </div>

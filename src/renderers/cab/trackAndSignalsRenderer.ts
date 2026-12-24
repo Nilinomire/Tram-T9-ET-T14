@@ -315,6 +315,14 @@ export function drawTerminusSwitchSignalImpl(renderer: CabViewRenderer, ctx: Can
     const boxPx = mastTop.scale * hw * 2;
     renderer.drawClippedLine(ctx, cam, pA, pB, aspectGlow, Math.max(2.6, boxPx * 0.34));
     renderer.drawClippedLine(ctx, cam, pA, pB, aspectColor, Math.max(1.2, boxPx * 0.16));
+    const atm = renderer.currentAtmosphere;
+    if (atm.bloomStrength > 0.08) {
+      const pc = cam.project(xPos, 3.35, faceS);
+      if (pc) {
+        const bKey = sw.aspect === 'RED_HORIZONTAL' ? 'red' : sw.aspect === 'GREEN_VERTICAL' ? 'green' : 'orange';
+        renderer.drawLightBloom(ctx, pc.x, pc.y, Math.max(6, boxPx * (1.25 + atm.bloomStrength * 1.15)), bKey, atm.bloomStrength * 0.62);
+      }
+    }
   }
 
 export function drawTiroirShuntSignalImpl(renderer: CabViewRenderer, ctx: CanvasRenderingContext2D, cam: Camera3D, sPos: number, shuntOpen: boolean, xPos = -1.95, faceDir: 1 | -1 = 1, branchTag = 'AIG') {
@@ -396,6 +404,13 @@ export function drawTiroirShuntSignalImpl(renderer: CabViewRenderer, ctx: Canvas
       shuntOpen ? '#F97316' : '#EF4444',
       Math.max(1.4, boxPx * 0.16)
     );
+    const atm = renderer.currentAtmosphere;
+    if (atm.bloomStrength > 0.08) {
+      const pc = cam.project(xPos, 2.35, faceS);
+      if (pc) {
+        renderer.drawLightBloom(ctx, pc.x, pc.y, Math.max(6, boxPx * (1.2 + atm.bloomStrength * 1.1)), shuntOpen ? 'orange' : 'red', atm.bloomStrength * 0.58);
+      }
+    }
 
     const tagKey = `SHUNT:${branchTag}:${shuntOpen ? 1 : 0}`;
     const tagTex = renderer.getWorldSignTexture(tagKey, 192, 56, (c, w, h) => {
@@ -510,6 +525,13 @@ export function drawTiroirEntrySignalImpl(renderer: CabViewRenderer, ctx: Canvas
       isGreen ? '#34D399' : isOrange ? '#F97316' : '#EF4444',
       Math.max(1.4, boxPx * 0.17)
     );
+    const atm = renderer.currentAtmosphere;
+    if (atm.bloomStrength > 0.08) {
+      const pc = cam.project(xPos, 2.55, faceS);
+      if (pc) {
+        renderer.drawLightBloom(ctx, pc.x, pc.y, Math.max(6, boxPx * (1.25 + atm.bloomStrength * 1.15)), isGreen ? 'green' : isOrange ? 'orange' : 'red', atm.bloomStrength * 0.62);
+      }
+    }
 
     const tagTex = renderer.getWorldSignTexture(`TENTRY:${aspect}`, 208, 56, (c, w, h) => {
       c.fillStyle = '#0F172A';
@@ -601,6 +623,12 @@ export function drawBufferStopImpl(renderer: CabViewRenderer, ctx: CanvasRenderi
       ctx.arc(lampL.x, lampL.y, r, 0, Math.PI * 2);
       ctx.arc(lampR.x, lampR.y, r, 0, Math.PI * 2);
       ctx.fill();
+      if (pulse > 0.35 && renderer.currentAtmosphere.bloomStrength > 0.08) {
+        const bAlpha = renderer.currentAtmosphere.bloomStrength * (0.45 + 0.25 * pulse);
+        const bRad = Math.max(5, r * (4.2 + renderer.currentAtmosphere.bloomStrength * 2.5));
+        renderer.drawLightBloom(ctx, lampL.x, lampL.y, bRad, 'red', bAlpha);
+        renderer.drawLightBloom(ctx, lampR.x, lampR.y, bRad, 'red', bAlpha);
+      }
     }
   }
 
@@ -681,6 +709,13 @@ export function drawOrlyDepotSignalImpl(renderer: CabViewRenderer, ctx: CanvasRe
     const boxPx = mastTop.scale * hw * 2;
     renderer.drawClippedLine(ctx, cam, pA, pB, aspectGlow, Math.max(2.6, boxPx * 0.34));
     renderer.drawClippedLine(ctx, cam, pA, pB, aspectColor, Math.max(1.4, boxPx * 0.17));
+    const atm = renderer.currentAtmosphere;
+    if (atm.bloomStrength > 0.08) {
+      const pc = cam.project(xPos, 2.85, faceS);
+      if (pc) {
+        renderer.drawLightBloom(ctx, pc.x, pc.y, Math.max(6, boxPx * (1.25 + atm.bloomStrength * 1.15)), isDepot ? 'orange' : isLine ? 'green' : 'red', atm.bloomStrength * 0.6);
+      }
+    }
 
     const tagTex = renderer.getWorldSignTexture(`DEPOT:${sig.aspect}`, 208, 56, (c, w, h) => {
       c.fillStyle = '#0F172A';
@@ -1353,18 +1388,30 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
           const roadRed = ix.phase !== 'ROAD_GREEN' && ix.phase !== 'ROAD_AMBER';
           const roadAmber = ix.phase === 'ROAD_AMBER';
           const roadGreen = ix.phase === 'ROAD_GREEN';
-          const lenses: [number, string][] = [
-            [4.08, roadRed ? '#EF4444' : '#3F1D1D'],
-            [3.6, roadAmber ? '#F59E0B' : '#3B2F13'],
-            [3.12, roadGreen ? '#10B981' : '#143326'],
+          const lenses: [number, string, boolean, 'red' | 'amber' | 'green'][] = [
+            [4.08, roadRed ? '#EF4444' : '#3F1D1D', roadRed, 'red'],
+            [3.6, roadAmber ? '#F59E0B' : '#3B2F13', roadAmber, 'amber'],
+            [3.12, roadGreen ? '#10B981' : '#143326', roadGreen, 'green'],
           ];
-          for (const [ly, col] of lenses) {
+          const atm = renderer.currentAtmosphere;
+          for (const [ly, col, active, bKey] of lenses) {
             const pl = cam.project(xPost, ly, faceS);
             if (pl) {
+              const lr = Math.max(1.0, pl.scale * 0.18);
               ctx.fillStyle = col;
               ctx.beginPath();
-              ctx.arc(pl.x, pl.y, Math.max(1.0, pl.scale * 0.18), 0, Math.PI * 2);
+              ctx.arc(pl.x, pl.y, lr, 0, Math.PI * 2);
               ctx.fill();
+              if (active && atm.bloomStrength > 0.08) {
+                renderer.drawLightBloom(
+                  ctx,
+                  pl.x,
+                  pl.y,
+                  Math.max(5.5, lr * (4.0 + atm.bloomStrength * 3.2)),
+                  bKey,
+                  atm.bloomStrength * 0.68
+                );
+              }
             }
           }
         }
@@ -1531,16 +1578,28 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
           if (!frontFacing) return;
           const faceS = sPost + faceDir * (depthHalf + 0.006);
           const pedGreen = ix.phase === 'ROAD_GREEN';
-          for (const [ly, col] of [
-            [2.96, !pedGreen ? '#EF4444' : '#3F1D1D'],
-            [2.54, pedGreen ? '#10B981' : '#143326'],
+          const atm = renderer.currentAtmosphere;
+          for (const [ly, col, active, bKey] of [
+            [2.96, !pedGreen ? '#EF4444' : '#3F1D1D', !pedGreen, 'red'],
+            [2.54, pedGreen ? '#10B981' : '#143326', pedGreen, 'green'],
           ] as const) {
             const pl = cam.project(px, ly, faceS);
             if (pl) {
+              const pr = Math.max(1.0, pl.scale * 0.135);
               ctx.fillStyle = col;
               ctx.beginPath();
-              ctx.arc(pl.x, pl.y, Math.max(1.0, pl.scale * 0.135), 0, Math.PI * 2);
+              ctx.arc(pl.x, pl.y, pr, 0, Math.PI * 2);
               ctx.fill();
+              if (active && atm.bloomStrength > 0.08) {
+                renderer.drawLightBloom(
+                  ctx,
+                  pl.x,
+                  pl.y,
+                  Math.max(4.5, pr * (3.8 + atm.bloomStrength * 2.8)),
+                  bKey,
+                  atm.bloomStrength * 0.56
+                );
+              }
             }
           }
         }
@@ -1775,6 +1834,52 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
       });
       const sacFaceS = sMast + faceDir * (sacHalfD + 0.006);
       renderer.drawTexturedQuadCross(ctx, cam, sacTex, sacFaceS, xMast - 0.28, xMast + 0.28, 2.42, 3.06, 1);
+
+      // Halos lumineux / éblouissement doux la nuit, au crépuscule, pluie ou brouillard (sprite pré-calculé sans shadowBlur)
+      const atm = renderer.currentAtmosphere;
+      if (atm.bloomStrength > 0.08) {
+        const bStr = atm.bloomStrength;
+        const pHBar = r17Aspect === 'HORIZONTAL' ? cam.project(xMast, 4.19, faceS) : null;
+        if (pHBar) {
+          const r = Math.max(7, pHBar.scale * (0.68 + bStr * 0.72));
+          renderer.drawLightBloom(ctx, pHBar.x, pHBar.y, r, 'white', bStr * 0.68, 1.45, 0.85);
+        }
+        if (r17Aspect === 'DISC' && pDisc) {
+          const r = Math.max(7, pDisc.scale * (0.65 + bStr * 0.72));
+          renderer.drawLightBloom(ctx, pDisc.x, pDisc.y, r, 'white', bStr * 0.72);
+        }
+        const pVBar = r17Aspect === 'VERTICAL' ? cam.project(xMast, 3.38, faceS) : null;
+        if (pVBar) {
+          const r = Math.max(7, pVBar.scale * (0.68 + bStr * 0.72));
+          renderer.drawLightBloom(ctx, pVBar.x, pVBar.y, r, 'white', bStr * 0.7, 0.85, 1.4);
+        }
+        if (diamondBlinkOn) {
+          const pDiam = cam.project(xMast - 0.1, 2.74, sacFaceS);
+          if (pDiam) {
+            renderer.drawLightBloom(
+              ctx,
+              pDiam.x,
+              pDiam.y,
+              Math.max(6, pDiam.scale * (0.58 + bStr * 0.55)),
+              'orange',
+              bStr * 0.62
+            );
+          }
+        }
+        if (sacExclamation) {
+          const pExc = cam.project(xMast + 0.12, 2.74, sacFaceS);
+          if (pExc) {
+            renderer.drawLightBloom(
+              ctx,
+              pExc.x,
+              pExc.y,
+              Math.max(6, pExc.scale * (0.56 + bStr * 0.5)),
+              'blue',
+              bStr * 0.56
+            );
+          }
+        }
+      }
 
       if ((ix.faultTimer ?? 0) > 0) {
         renderer.drawWorldBox(

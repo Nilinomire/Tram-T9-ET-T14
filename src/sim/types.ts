@@ -674,8 +674,10 @@ export interface AccidentRecoveryState {
   step:
     | 'ASSESS_AND_EVACUATE'
     | 'CHOOSE_REMOVAL'
+    | 'TOW_DISPATCH'
     | 'DRIVING_TO_DEPOT'
     | 'CLEARING_DEBRIS'
+    | 'DEPOT_ARRIVAL_SUMMARY'
     | 'INSPECT_OUTSIDE'
     | 'DRIVE_TO_NEXT_STATION_HLP'
     | 'ROUTE_TO_SIDING_OR_DEPOT'

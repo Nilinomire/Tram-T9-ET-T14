@@ -25,6 +25,7 @@ import {
   drawT14Structure3D,
   getT14StationSignTexture,
 } from './t14Renderer';
+import { getSavedFovDeg } from '../sim/displaySettings';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   AheadTram,
@@ -58,6 +59,7 @@ import { drawPrecipitationImpl, drawWindshieldAndWipersImpl, drawCabFrameImpl } 
 
 export class CabViewRenderer {
   public lastEngine: TramSimulationEngine | null = null;
+  public fovDeg = getSavedFovDeg();
   public glassDrops: RainDrop[] = [];
   public lastDropUpdateMs = 0;
   public stationBannerCache = new Map<string, HTMLCanvasElement>();
@@ -132,6 +134,15 @@ export class CabViewRenderer {
     }
   >();
   public roadBodyGradCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasGradient>>();
+  public glowSpriteCache = new Map<string, HTMLCanvasElement>();
+  public currentAtmosphere = {
+    nightAmount: 0,
+    twilight: 0,
+    daylight: 1,
+    rainIntensity: 0,
+    fogIntensity: 0,
+    bloomStrength: 0,
+  };
   public readonly boundClippedQuad = (
     c: CanvasRenderingContext2D,
     cm: Camera3D,
@@ -194,11 +205,70 @@ export class CabViewRenderer {
     this.stoneTile = null;
     this.patternCache = new WeakMap();
     this.roadBodyGradCache = new WeakMap();
+    this.glowSpriteCache.clear();
     this.lastDropUpdateMs = 0;
     this.saloonPisLastFrameMs = 0;
     this.projRingIdx = 0;
     this.cachedStationsRef = null;
     this.cachedPorteChoisy = undefined;
+  }
+
+  public getGlowSprite(colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'warm'): HTMLCanvasElement | null {
+    const cached = this.glowSpriteCache.get(colorKey);
+    if (cached) return cached;
+    if (typeof document === 'undefined') return null;
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const gctx = canvas.getContext('2d');
+    if (!gctx) return null;
+    const rgbMap: Record<typeof colorKey, readonly [string, string]> = {
+      white: ['255,255,255', '219,234,254'],
+      warm: ['255,250,210', '253,224,71'],
+      red: ['255,110,110', '239,68,68'],
+      amber: ['255,220,120', '245,158,11'],
+      orange: ['255,180,100', '249,115,22'],
+      green: ['134,239,172', '16,185,129'],
+      blue: ['191,219,254', '59,130,246'],
+    };
+    const [coreRgb, haloRgb] = rgbMap[colorKey];
+    const r = size * 0.5;
+    const grad = gctx.createRadialGradient(r, r, 0, r, r, r);
+    grad.addColorStop(0, `rgba(${coreRgb}, 0.92)`);
+    grad.addColorStop(0.22, `rgba(${coreRgb}, 0.55)`);
+    grad.addColorStop(0.5, `rgba(${haloRgb}, 0.22)`);
+    grad.addColorStop(0.78, `rgba(${haloRgb}, 0.06)`);
+    grad.addColorStop(1, `rgba(${haloRgb}, 0)`);
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, size, size);
+    this.glowSpriteCache.set(colorKey, canvas);
+    return canvas;
+  }
+
+  public drawLightBloom(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radiusPx: number,
+    colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'warm',
+    alpha: number,
+    stretchX = 1,
+    stretchY = 1
+  ) {
+    if (alpha <= 0.02 || radiusPx < 2) return;
+    const sprite = this.getGlowSprite(colorKey);
+    if (!sprite) return;
+    const clampedAlpha = alpha > 1 ? 1 : alpha;
+    const w = radiusPx * 2 * stretchX;
+    const h = radiusPx * 2 * stretchY;
+    const prevOp = ctx.globalCompositeOperation;
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clampedAlpha;
+    ctx.drawImage(sprite, x - w * 0.5, y - h * 0.5, w, h);
+    ctx.globalAlpha = prevAlpha;
+    ctx.globalCompositeOperation = prevOp;
   }
 
   public isSignalFrontFacing(cam: Camera3D, sPos: number, faceDir: 1 | -1): boolean {
@@ -480,6 +550,21 @@ export class CabViewRenderer {
     const lineTermStation = engine.getLineTerminusStation();
     const hourDecimal = engine.getCurrentHourDecimal();
     const tod = this.getTimeOfDayLighting(hourDecimal);
+    this.currentAtmosphere.nightAmount = tod.nightAmount;
+    this.currentAtmosphere.twilight = tod.twilight;
+    this.currentAtmosphere.daylight = tod.daylight;
+    this.currentAtmosphere.rainIntensity = weather.rainIntensity;
+    this.currentAtmosphere.fogIntensity = weather.fogIntensity;
+    this.currentAtmosphere.bloomStrength = Math.min(
+      1,
+      Math.max(
+        0,
+        tod.nightAmount * 0.92 +
+          tod.twilight * 0.45 +
+          weather.fogIntensity * 0.42 +
+          weather.rainIntensity * 0.25
+      )
+    );
 
     const isMirrorView = Boolean(camOverride?.isMirrorView);
     const isDriving = !isMirrorView && tram.controlMode === 'DRIVING';

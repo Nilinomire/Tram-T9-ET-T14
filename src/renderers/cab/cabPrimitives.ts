@@ -1,3 +1,4 @@
+import { computeFocalPxFromFov, getSavedFovDeg } from '../../sim/displaySettings';
 import { drawT9SielBoard, type CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import {
@@ -929,7 +930,8 @@ export function createCameraImpl(renderer: CabViewRenderer, width: number, heigh
         ? yawBase
         : yawBase + cabMotion.yawOffsetRad + cabLookYaw;
     const pitchBase = camOverride ? camOverride.pitch : isWalking ? walk.pitch : cabLookPitch;
-    const focal = camOverride?.focalPx ?? width * 0.72;
+    const activeFovDeg = renderer.fovDeg ?? getSavedFovDeg();
+    const focal = camOverride?.focalPx ?? computeFocalPxFromFov(width, activeFovDeg);
     const pitchOffsetRad =
       !camOverride && !isWalking && Number.isFinite(cabMotion.pitchOffsetPx)
         ? cabMotion.pitchOffsetPx / Math.max(120, focal)

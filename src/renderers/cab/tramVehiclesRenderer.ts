@@ -1034,12 +1034,16 @@ export function drawCitadisEndMask3DImpl(renderer: CabViewRenderer, ctx: CanvasR
         ctx.lineTo(fx + fW * 0.72, ly + lr * 0.6);
         ctx.stroke();
 
+        const atm = renderer.currentAtmosphere;
         if (opts.headlightsOn) {
-          ctx.fillStyle = opts.daylight < 0.7 ? 'rgba(254, 240, 138, 0.36)' : 'rgba(254, 240, 138, 0.22)';
-          ctx.beginPath();
-          ctx.arc(fx + fW * 0.2, ly, lr * 2.2, 0, Math.PI * 2);
-          ctx.arc(fx + fW * 0.8, ly, lr * 2.2, 0, Math.PI * 2);
-          ctx.fill();
+          const bAlpha = Math.min(0.9, 0.3 + atm.bloomStrength * 0.65);
+          const bRad = Math.max(4, lr * (3.2 + atm.bloomStrength * 2.8));
+          renderer.drawLightBloom(ctx, fx + fW * 0.2, ly, bRad, 'warm', bAlpha);
+          renderer.drawLightBloom(ctx, fx + fW * 0.8, ly, bRad, 'warm', bAlpha);
+          if (atm.nightAmount > 0.25 && fW > 30) {
+            renderer.drawLightBloom(ctx, fx + fW * 0.2, ly, bRad * 1.1, 'white', atm.nightAmount * 0.25, 1.9, 0.32);
+            renderer.drawLightBloom(ctx, fx + fW * 0.8, ly, bRad * 1.1, 'white', atm.nightAmount * 0.25, 1.9, 0.32);
+          }
           ctx.fillStyle = '#FEF9C3';
         } else {
           ctx.fillStyle = '#E2E8F0';
@@ -1050,12 +1054,14 @@ export function drawCitadisEndMask3DImpl(renderer: CabViewRenderer, ctx: CanvasR
         ctx.fill();
         ctx.fillRect(fx + fW * 0.44, fy + fH * 0.015, fW * 0.12, Math.max(1, fH * 0.02));
       } else {
-        if (opts.braking) {
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.34)';
-          ctx.beginPath();
-          ctx.arc(fx + fW * 0.2, ly, lr * 2.2, 0, Math.PI * 2);
-          ctx.arc(fx + fW * 0.8, ly, lr * 2.2, 0, Math.PI * 2);
-          ctx.fill();
+        const atm = renderer.currentAtmosphere;
+        if (opts.braking || atm.bloomStrength > 0.2) {
+          const tAlpha = opts.braking
+            ? Math.min(0.85, 0.32 + atm.bloomStrength * 0.55)
+            : atm.bloomStrength * 0.34;
+          const tRad = Math.max(3.5, lr * (opts.braking ? 3.4 : 2.3));
+          renderer.drawLightBloom(ctx, fx + fW * 0.2, ly, tRad, 'red', tAlpha);
+          renderer.drawLightBloom(ctx, fx + fW * 0.8, ly, tRad, 'red', tAlpha);
         }
         ctx.fillStyle = opts.braking ? '#FF3B30' : '#DC2626';
         ctx.beginPath();
@@ -1066,11 +1072,8 @@ export function drawCitadisEndMask3DImpl(renderer: CabViewRenderer, ctx: CanvasR
           ctx.fillRect(fx + fW * 0.36, fy + fH * 0.62, fW * 0.28, Math.max(1.2, fH * 0.03));
         }
         if (opts.hazardFlash) {
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.3)';
-          ctx.beginPath();
-          ctx.arc(fx + fW * 0.13, fy + fH * 0.76, lr * 1.85, 0, Math.PI * 2);
-          ctx.arc(fx + fW * 0.87, fy + fH * 0.76, lr * 1.85, 0, Math.PI * 2);
-          ctx.fill();
+          renderer.drawLightBloom(ctx, fx + fW * 0.13, fy + fH * 0.76, Math.max(3.5, lr * 2.8), 'amber', Math.min(0.75, 0.3 + atm.bloomStrength * 0.45));
+          renderer.drawLightBloom(ctx, fx + fW * 0.87, fy + fH * 0.76, Math.max(3.5, lr * 2.8), 'amber', Math.min(0.75, 0.3 + atm.bloomStrength * 0.45));
           ctx.fillStyle = '#F59E0B';
           ctx.beginPath();
           ctx.arc(fx + fW * 0.13, fy + fH * 0.76, lr * 0.85, 0, Math.PI * 2);

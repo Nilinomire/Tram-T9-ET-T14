@@ -865,9 +865,9 @@ export function getCanonicalStationDestImpl(engine: TramSimulationEngine, st: Ro
       if (engine.lineId === 'T14') {
         return engine.direction === 'SOUTHBOUND' ? 'Crécy-la-Chapelle' : 'Esbly';
       }
-      return engine.direction === 'SOUTHBOUND' ? 'Orly T4' : "Place d'Italie";
+      return engine.direction === 'SOUTHBOUND' ? "Aéroport d'Orly" : "Place d'Italie";
     }
-    if (st.id === 'aeroport-orly-t4') return 'Orly T4';
+    if (st.id === 'aeroport-orly-t4') return "Aéroport d'Orly";
     if (st.id === 'place-ditalie') return "Place d'Italie";
     if (st.id === 'porte-de-choisy') return 'Porte de Choisy';
     return st.name;

@@ -8,6 +8,7 @@ import {
   Leaf,
   Play,
   RotateCcw,
+  Settings,
   Shield,
   ShieldAlert,
   Sparkles,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CareerEvaluationSummary } from '../sim/careerScoring';
 import { SimulationSnapshot } from '../sim/types';
+import { SettingsModal } from './SettingsModal';
 
 interface MissionSummaryModalProps {
   snapshot: SimulationSnapshot;
@@ -40,6 +42,7 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
   onRestart,
   onBackToMenu,
 }) => {
+  const [showSettings, setShowSettings] = React.useState(false);
   const { telemetry } = snapshot;
 
   const mins = Math.floor(telemetry.elapsedRunSec / 60);
@@ -510,6 +513,16 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
             <RotateCcw className="h-4 w-4" />
             Recommencer
           </button>
+          {isPause && (
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-500/45 bg-sky-950/50 px-4 py-2 text-sm font-semibold text-sky-100 hover:bg-sky-900/60"
+            >
+              <Settings className="h-4 w-4 text-sky-300" />
+              Paramètres
+            </button>
+          )}
           <button
             type="button"
             onClick={onBackToMenu}
@@ -520,6 +533,12 @@ export const MissionSummaryModal: React.FC<MissionSummaryModalProps> = ({
           </button>
         </div>
       </div>
+      {showSettings && (
+        <SettingsModal
+          lineId={snapshot.lineId}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
     </div>
   );
 };

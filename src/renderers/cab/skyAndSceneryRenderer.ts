@@ -547,12 +547,14 @@ export function drawScenerySliceImpl(renderer: CabViewRenderer, ctx: CanvasRende
         ctx.stroke();
 
         const bulbR = Math.max(0.8, tipScale * 0.14);
-        if (lampsOn && lampTip.rz < 150) {
-          const haloR = Math.max(2.2, tipScale * 1.25);
-          ctx.fillStyle = `rgba(254, 240, 138, ${((1 - daylight) * 0.2).toFixed(2)})`;
-          ctx.beginPath();
-          ctx.arc(lampTip.x, lampTip.y, haloR, 0, Math.PI * 2);
-          ctx.fill();
+        if (lampsOn && lampTip.rz < 155) {
+          const atm = renderer.currentAtmosphere;
+          const haloR = Math.max(4, tipScale * (1.85 + atm.bloomStrength * 1.45));
+          const lampAlpha = Math.min(0.88, (1 - daylight) * 0.62 + atm.fogIntensity * 0.28 + rainIntensity * 0.14);
+          renderer.drawLightBloom(ctx, lampTip.x, lampTip.y, haloR, 'warm', lampAlpha);
+          if (tipScale > 5.5 && atm.nightAmount > 0.3) {
+            renderer.drawLightBloom(ctx, lampTip.x, lampTip.y, haloR * 1.15, 'warm', atm.nightAmount * 0.22, 1.8, 0.35);
+          }
 
           // Nappe lumineuse chaude fixe au sol en espace monde
           if (!isMirrorView && lampTip.rz < 105) {

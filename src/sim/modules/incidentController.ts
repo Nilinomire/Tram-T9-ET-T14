@@ -1849,36 +1849,55 @@ export function completeCollisionInspectionImpl(engine: TramSimulationEngine) {
     rec.constatTimerSec = 0;
     const sev = rec.severity ?? 'MODERATE';
     if (sev === 'SEVERE') {
-      rec.step = 'END_MISSION_RELIEF';
       rec.pccClearedToMove = false;
       rec.allowLowSpeedHlp = false;
-      engine.pushToast(
-        'Constat grave terminé : la rame est inapte à rouler. Une relève vous prend en charge — fin de service disponible sur le SAEIV.',
-        'CRITICAL'
-      );
-      engine.logPccDecision('RECOVERY', 'Rame inapte · Fin de mission', rec.summary);
+      if (engine.tram.passengerCount > 0 && !rec.passengersEvacuated) {
+        rec.step = 'ASSESS_AND_EVACUATE';
+        engine.pushToast(
+          'Constat grave terminé : la rame est immobilisée. Évacuez les voyageurs sur le SAEIV avant l’arrivée de la dépanneuse rail-route.',
+          'CRITICAL'
+        );
+      } else {
+        rec.passengersEvacuated = true;
+        rec.step = 'CHOOSE_REMOVAL';
+        engine.pushToast(
+          'Constat grave terminé : rame inapte à la traction. Demandez le remorquage par véhicule rail-route vers le dépôt SMR.',
+          'CRITICAL'
+        );
+      }
+      engine.logPccDecision('RECOVERY', 'Constat grave terminé · Attente remorquage', rec.summary);
       return;
     }
     rec.pccClearedToMove = true;
     rec.allowLowSpeedHlp = true;
-    rec.hlpMaxKmh = sev === 'MODERATE' ? 20 : 50;
-    rec.step = 'DRIVE_TO_NEXT_STATION_HLP';
+    rec.hlpMaxKmh = sev === 'MODERATE' ? 20 : 35;
     engine.tram.isEmergencyBrake = false;
     engine.tram.doorsLocked = true;
     if (engine.tram.doorState !== 'CLOSED') {
       engine.beginDoorClosing(true, true);
     }
+    if (engine.tram.passengerCount === 0) {
+      rec.passengersDisembarkedAtNextStation = true;
+      rec.step = 'CHOOSE_REMOVAL';
+      engine.pushToast(
+        'Constat terminé : rame vide. Choisissez sur le SAEIV la suite (repli tiroir, HLP dépôt ou remorquage rail-route).',
+        'INFO'
+      );
+      engine.logPccDecision('RECOVERY', 'Constat terminé · Choix évacuation rame', rec.summary);
+      return;
+    }
+    rec.step = 'DRIVE_TO_NEXT_STATION_HLP';
     const msg =
       sev === 'MODERATE'
         ? `Autorisation PCC : avancez à max 20 km/h jusqu’à ${rec.nextStationDisembarkName ?? 'la prochaine station'}, passez en Sans Voyageurs et débarquez tous les passagers.`
-        : `Autorisation PCC : avancez à vitesse normale jusqu’à ${rec.nextStationDisembarkName ?? 'la prochaine station'}, passez en Sans Voyageurs et débarquez tous les passagers.`;
+        : `Autorisation PCC : avancez à max 35 km/h jusqu’à ${rec.nextStationDisembarkName ?? 'la prochaine station'}, passez en Sans Voyageurs et débarquez tous les passagers.`;
     engine.pushToast(msg, 'INFO');
     engine.logPccDecision('RECOVERY', 'Autorisation reprise après constat', msg);
   }
 
 export function finishCollisionMissionImpl(engine: TramSimulationEngine) {
     const rec = engine.accidentRecovery;
-    if (rec?.severity === 'SEVERE') {
+    if (rec?.severity === 'SEVERE' || rec?.step === 'DEPOT_ARRIVAL_SUMMARY') {
       engine.finishMissionNow();
       return;
     }
@@ -1915,14 +1934,19 @@ export function chooseAccidentRemovalImpl(engine: TramSimulationEngine, mode: 'H
     if (!rec || !rec.active) return;
     rec.removalMode = mode;
 
-    // Retirer proprement les rames IA endommagées vers le dépôt dès qu'on lance l'opération
+    // Remorquage rail-route en 3 phases réalistes : acheminement dépanneuse -> remorquage SMR -> nettoyage rails
     if (mode === 'TOW_DEPOT') {
-      rec.step = 'DRIVING_TO_DEPOT';
-      rec.progressTotalSec = 18;
-      rec.progressTimerSec = 18;
+      rec.step = 'TOW_DISPATCH';
+      rec.progressTotalSec = 8;
+      rec.progressTimerSec = 8;
       rec.allowLowSpeedHlp = false;
-      engine.pushToast('Remorquage direct vers le dépôt engagé — dégagement des voies en cours...', 'INFO');
-      engine.logPccDecision('RECOVERY', 'Remorquage direct dépôt', rec.summary);
+      rec.targetDestinationLabel = 'Remorquage rail-route vers le dépôt SMR';
+      engine.tram.hazardsOn = true;
+      engine.pushToast(
+        'PCC : véhicule rail-route d’assistance en approche pour attelage et remorquage vers le dépôt SMR.',
+        'INFO'
+      );
+      engine.logPccDecision('RECOVERY', 'Dépêche véhicule rail-route', rec.summary);
       return;
     }
 
@@ -1930,9 +1954,15 @@ export function chooseAccidentRemovalImpl(engine: TramSimulationEngine, mode: 'H
     rec.step = 'DRIVING_TO_DEPOT';
     rec.allowLowSpeedHlp = rec.involvingPlayer;
     rec.hlpMaxKmh = mode === 'HLP_DEPOT' ? 20 : 15;
+    rec.targetDestinationLabel =
+      mode === 'HLP_DEPOT'
+        ? 'Acheminement HLP dégradé vers le dépôt SMR (max 20 km/h)'
+        : 'Repli sur voie de tiroir / garage proche (max 15 km/h)';
     if (rec.involvingPlayer) {
       engine.tram.isEmergencyBrake = false;
       engine.tram.doorsLocked = true;
+      engine.tram.hazardsOn = true;
+      engine.setPlayerServiceMode(mode === 'HLP_DEPOT' ? 'DEPOT' : 'HORS_SERVICE');
       if (engine.tram.doorState !== 'CLOSED') {
         engine.beginDoorClosing(true, true);
       }
@@ -1940,13 +1970,13 @@ export function chooseAccidentRemovalImpl(engine: TramSimulationEngine, mode: 'H
         engine.playerRoutedToOrlyDepot = true;
         engine.evacuatedEmptyRun = true;
         engine.pushToast(
-          'Mode HLP dépôt autorisé (max 20 km/h) ! Utilisez les aiguillages / changement de cabine si besoin pour rejoindre le dépôt.',
+          'Mode HLP dépôt autorisé (max 20 km/h, feux de détresse) ! Rejoignez le dépôt SMR pour établir le récapitulatif.',
           'INFO'
         );
       } else {
         engine.evacuatedEmptyRun = true;
         engine.pushToast(
-          'Repli voie de garage autorisé (max 15 km/h) ! Dégagez la zone via l’aiguillage ou reculez en Cab B.',
+          'Repli voie de garage / tiroir autorisé (max 15 km/h) ! Dégagez la ligne principale pour libérer le trafic.',
           'INFO'
         );
       }
@@ -2126,19 +2156,28 @@ export function updateAccidentRecoveryImpl(engine: TramSimulationEngine, dt: num
           engine.tram.doorState !== 'OPEN'
         ) {
           rec.passengersDisembarkedAtNextStation = true;
-          rec.step = 'ROUTE_TO_SIDING_OR_DEPOT';
-          const sev = rec.severity ?? 'MODERATE';
+          rec.step = 'CHOOSE_REMOVAL';
           const msg =
-            sev === 'MODERATE'
-              ? 'Débarquement terminé ! Dirigez la rame à max 20 km/h vers le tiroir / voie de garage le plus proche.'
-              : 'Débarquement terminé ! Retournez au dépôt SMR à vitesse normale pour contrôle technique.';
+            'Débarquement terminé ! Choisissez le retrait de la rame : repli sur tiroir / garage, HLP dépôt SMR ou remorquage rail-route.';
           engine.pushToast(msg, 'INFO');
           engine.logPccDecision('RECOVERY', 'Débarquement post-collision OK', msg);
         }
       }
     }
 
-    if (rec.step === 'DRIVING_TO_DEPOT') {
+    if (rec.step === 'TOW_DISPATCH') {
+      rec.progressTimerSec = Math.max(0, rec.progressTimerSec - dt);
+      if (rec.progressTimerSec <= 0) {
+        rec.step = 'DRIVING_TO_DEPOT';
+        rec.progressTotalSec = 14;
+        rec.progressTimerSec = 14;
+        engine.pushToast(
+          'Véhicule rail-route attelé et freins isolés — remorquage progressif vers le dépôt SMR en cours…',
+          'INFO'
+        );
+        engine.logPccDecision('RECOVERY', 'Attelage OK · Remorquage SMR', rec.summary);
+      }
+    } else if (rec.step === 'DRIVING_TO_DEPOT') {
       if (rec.removalMode === 'TOW_DEPOT') {
         rec.progressTimerSec = Math.max(0, rec.progressTimerSec - dt);
         if (rec.progressTimerSec <= 0) {
@@ -2146,7 +2185,7 @@ export function updateAccidentRecoveryImpl(engine: TramSimulationEngine, dt: num
         }
       } else if (rec.involvingPlayer && (rec.removalMode === 'HLP_DEPOT' || rec.removalMode === 'SIDING_CLEAR')) {
         const distCleared = Math.abs(engine.tram.s - rec.contactS);
-        const thresh = rec.removalMode === 'HLP_DEPOT' ? 120 : 65;
+        const thresh = rec.removalMode === 'HLP_DEPOT' ? 180 : 75;
         if (distCleared >= thresh || engine.tram.terminusPhase === 'TO_DEPOT') {
           engine.completeAccidentClearance();
         }
@@ -2154,7 +2193,26 @@ export function updateAccidentRecoveryImpl(engine: TramSimulationEngine, dt: num
     } else if (rec.step === 'CLEARING_DEBRIS') {
       rec.progressTimerSec = Math.max(0, rec.progressTimerSec - dt);
       if (rec.progressTimerSec <= 0) {
-        engine.finalizeAccidentRecovery();
+        if (rec.involvingPlayer) {
+          rec.step = 'DEPOT_ARRIVAL_SUMMARY';
+          rec.allowLowSpeedHlp = false;
+          engine.tram.speedMs = 0;
+          engine.tram.speedKmh = 0;
+          engine.tram.throttleCommand = 0;
+          engine.tram.notch = 0;
+          const destLabel =
+            rec.removalMode === 'SIDING_CLEAR'
+              ? 'Voie de tiroir / garage atteinte'
+              : 'Dépôt SMR atteint';
+          rec.targetDestinationLabel = destLabel;
+          engine.pushToast(
+            `${destLabel} et voie principale libérée ! Ouvrez le récapitulatif final sur le SAEIV.`,
+            'INFO'
+          );
+          engine.logPccDecision('RECOVERY', `${destLabel} · Prêt pour bilan`, rec.summary);
+        } else {
+          engine.finalizeAccidentRecovery();
+        }
       }
     }
   }

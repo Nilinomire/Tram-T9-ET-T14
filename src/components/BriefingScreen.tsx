@@ -6,32 +6,16 @@ import {
   CloudRain,
   CloudSnow,
   Compass,
-  Gauge,
-  Megaphone,
   Moon,
   Play,
   Settings,
   Shuffle,
-  Smartphone,
   Sun,
   TrainFront,
   User,
-  Volume2,
-  VolumeX,
   Wind,
-  X,
 } from 'lucide-react';
-import { audioEngine } from '../sim/audioEngine';
 import {
-  FPS_OPTIONS,
-  getSavedTargetFps,
-  saveTargetFps,
-  TargetFpsOption,
-} from '../sim/displaySettings';
-import {
-  HAPTIC_EVENT_NAME,
-  isHapticEnabled,
-  setHapticEnabled,
   triggerHaptic,
 } from '../sim/hapticUtility';
 import {
@@ -55,6 +39,7 @@ import {
 } from '../sim/careerData';
 import { CareerHubPanel } from './CareerHubPanel';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SettingsModal } from './SettingsModal';
 
 interface BriefingScreenProps {
   gameMode: 'CAREER' | 'SANDBOX';
@@ -80,6 +65,7 @@ interface BriefingScreenProps {
   onChangePlayerRole: (r: PlayerRole) => void;
   onChangeFastClock: (enabled: boolean) => void;
   onStart: () => void;
+  onStartRandomSandbox: () => void;
 }
 
 const WEATHER_OPTIONS: {
@@ -173,18 +159,9 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   onChangePlayerRole,
   onChangeFastClock,
   onStart,
+  onStartRandomSandbox,
 }) => {
   const [showSettings, setShowSettings] = useState(false);
-  const [ambientVol, setAmbientVol] = useState(() => audioEngine.getAmbientVolume());
-  const [voiceVol, setVoiceVol] = useState(() => audioEngine.getVoiceVolume());
-  const [targetFps, setTargetFps] = useState<TargetFpsOption>(() => getSavedTargetFps());
-  const [hapticEnabled, setHapticState] = useState<boolean>(() => isHapticEnabled());
-
-  React.useEffect(() => {
-    const syncHaptic = () => setHapticState(isHapticEnabled());
-    window.addEventListener(HAPTIC_EVENT_NAME, syncHaptic);
-    return () => window.removeEventListener(HAPTIC_EVENT_NAME, syncHaptic);
-  }, []);
 
   const isFirstMorningOrlyStart = lineId === 'T9' && startMinuteOfDay <= 300;
 
@@ -204,30 +181,6 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   const activeHeadwayMin = getHeadwayMinutesAtHourForLine(lineId, hourDecimal);
   const lightingInfo = getTimeLightingLabel(hourDecimal);
   const formattedClock = formatServiceClock(startMinuteOfDay, 0, false);
-
-  const handleAmbientChange = (val: number) => {
-    setAmbientVol(val);
-    audioEngine.setAmbientVolume(val);
-  };
-
-  const handleVoiceChange = (val: number) => {
-    setVoiceVol(val);
-    audioEngine.setVoiceVolume(val);
-  };
-
-  const handleTargetFpsChange = (fps: TargetFpsOption) => {
-    setTargetFps(fps);
-    saveTargetFps(fps);
-  };
-
-  const handleToggleHaptic = () => {
-    const next = !hapticEnabled;
-    setHapticEnabled(next);
-    setHapticState(next);
-    if (next) {
-      triggerHaptic('CONTROL');
-    }
-  };
 
   const builtRoute = buildRouteForLine(lineId, direction, startStationIdx);
   const orderedStations = builtRoute.stations;
@@ -730,16 +683,30 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
             </div>
           </div>
 
-          <div className="pt-1">
+          <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
             <button
               type="button"
               onClick={onStart}
-              className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-xl bg-[#0066CC] px-6 py-3 font-display text-base font-bold text-white shadow-lg transition hover:bg-blue-500 active:scale-[0.99]"
+              className="flex min-h-[52px] flex-1 items-center justify-center gap-2.5 rounded-xl bg-[#0066CC] px-5 py-3 font-display text-sm font-bold text-white shadow-lg transition hover:bg-blue-500 active:scale-[0.99] sm:text-base"
             >
-              <Play className="h-5 w-5 fill-current" />
-              {playerRole === 'PASSENGER'
-                ? `Explorer en voyageur (${formattedClock}${fastClockEnabled ? ' · ×6' : ''}) · ${departureStation.name}`
-                : `Prendre le service (${formattedClock}${fastClockEnabled ? ' · ×6' : ''}) · ${departureStation.name} → ${terminusStation.name}`}
+              <Play className="h-5 w-5 shrink-0 fill-current" />
+              <span className="truncate">
+                {playerRole === 'PASSENGER'
+                  ? `Explorer en voyageur (${formattedClock}${fastClockEnabled ? ' · ×6' : ''}) · ${departureStation.name}`
+                  : `Prendre le service (${formattedClock}${fastClockEnabled ? ' · ×6' : ''}) · ${departureStation.name} → ${terminusStation.name}`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('VALIDATION');
+                onStartRandomSandbox();
+              }}
+              title="Démarre immédiatement avec ligne, sens, départ/terminus, heure, météo évolutive et difficulté totalement aléatoires"
+              className="flex min-h-[52px] shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-400/55 bg-amber-950/60 px-4 py-3 font-display text-sm font-bold text-amber-100 shadow-lg transition hover:bg-amber-900/70 active:scale-[0.99]"
+            >
+              <Shuffle className="h-4 w-4 text-amber-300" />
+              <span>Aléatoire complète</span>
             </button>
           </div>
         </section>
@@ -841,212 +808,9 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
       </main>
       )}
 
-      {/* Modal Réglages Audio (Son ambiant & Voix voyageurs) */}
+      {/* Modal Réglages partagé (FOV, Audio, FPS, Vibrations) */}
       {showSettings && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          onClick={() => setShowSettings(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#111923] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Settings className="h-4 w-4 text-sky-400" />
-                <h2 className="font-display text-base font-bold text-white">
-                  Réglages
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                aria-label="Fermer les réglages"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-5">
-              {/* Son ambiant (tram, accélération, freinage, gong, portes) */}
-              <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0B1117] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {ambientVol === 0 ? (
-                      <VolumeX className="h-4 w-4 text-red-400" />
-                    ) : (
-                      <Volume2 className="h-4 w-4 text-sky-400" />
-                    )}
-                    <div>
-                      <div className="text-xs font-semibold text-white">
-                        Son ambiant du tramway
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Moteur, accélération, roulement, gong, portes
-                      </div>
-                    </div>
-                  </div>
-                  <span className="font-mono-tabular rounded bg-slate-800 px-2 py-0.5 text-xs font-bold text-sky-300">
-                    {ambientVol === 0 ? 'Muet (0%)' : `${ambientVol}%`}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3 pt-1">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={ambientVol}
-                    onChange={(e) => handleAmbientChange(Number(e.target.value))}
-                    aria-label="Volume du son ambiant"
-                    className="h-2 flex-1 cursor-pointer accent-[#0066CC]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.init();
-                      audioEngine.playGong();
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
-                  >
-                    Tester
-                  </button>
-                </div>
-              </div>
-
-              {/* Son de la voix (annonces voyageurs) */}
-              <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0B1117] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Megaphone
-                      className={`h-4 w-4 ${voiceVol === 0 ? 'text-red-400' : 'text-emerald-400'}`}
-                    />
-                    <div>
-                      <div className="text-xs font-semibold text-white">
-                        Volume de la voix
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Annonces des stations et correspondances
-                      </div>
-                    </div>
-                  </div>
-                  <span className="font-mono-tabular rounded bg-slate-800 px-2 py-0.5 text-xs font-bold text-emerald-300">
-                    {voiceVol === 0 ? 'Muet (0%)' : `${voiceVol}%`}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3 pt-1">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={voiceVol}
-                    onChange={(e) => handleVoiceChange(Number(e.target.value))}
-                    aria-label="Volume de la voix"
-                    className="h-2 flex-1 cursor-pointer accent-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.init();
-                      audioEngine.speakAnnouncement(
-                        `Ligne ${lineId}, test des annonces voyageurs.`,
-                        false,
-                        true
-                      );
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
-                  >
-                    Tester
-                  </button>
-                </div>
-              </div>
-
-              {/* Fréquence d'images (FPS / Économie de batterie) */}
-              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-[#0B1117] p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Gauge className="h-4 w-4 text-amber-400" />
-                    <div>
-                      <div className="text-xs font-semibold text-white">
-                        Images par seconde (Batterie)
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        30–45 fps économise la batterie · 90–120 fps fluidité maximale
-                      </div>
-                    </div>
-                  </div>
-                  <span className="font-mono-tabular rounded bg-slate-800 px-2 py-0.5 text-xs font-bold text-amber-300">
-                    {targetFps} fps
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-5 gap-1.5 pt-1">
-                  {FPS_OPTIONS.map((fps) => {
-                    const active = targetFps === fps;
-                    return (
-                      <button
-                        key={fps}
-                        type="button"
-                        onClick={() => handleTargetFpsChange(fps)}
-                        className={`font-mono-tabular min-h-[38px] rounded-lg border text-xs font-bold transition ${
-                          active
-                            ? 'border-sky-400 bg-[#0066CC]/35 text-white'
-                            : 'border-slate-800 bg-[#111923] text-slate-300 hover:border-slate-700'
-                        }`}
-                      >
-                        {fps} fps
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Vibrations / Retour haptique */}
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0B1117] p-3.5">
-                <div className="flex items-center gap-2.5">
-                  <Smartphone
-                    className={`h-4 w-4 ${hapticEnabled ? 'text-teal-400' : 'text-slate-500'}`}
-                  />
-                  <div>
-                    <div className="text-xs font-semibold text-white">
-                      Vibrations (Retour haptique)
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      Micro-impulsions douces sur commandes, portes et manipulateur
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={hapticEnabled}
-                  onClick={handleToggleHaptic}
-                  className={`min-h-[34px] shrink-0 rounded-lg border px-3 py-1 text-xs font-bold transition ${
-                    hapticEnabled
-                      ? 'border-teal-400 bg-teal-500/25 text-teal-200'
-                      : 'border-slate-700 bg-slate-800 text-slate-400 hover:bg-slate-700'
-                  }`}
-                >
-                  {hapticEnabled ? 'Activées' : 'Désactivées'}
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                className="flex min-h-[40px] items-center justify-center rounded-xl bg-[#0066CC] px-5 py-2 text-xs font-bold text-white transition hover:bg-blue-500"
-              >
-                Valider et fermer
-              </button>
-            </div>
-          </div>
-        </div>
+        <SettingsModal lineId={lineId} onClose={() => setShowSettings(false)} />
       )}
     </div>
   );

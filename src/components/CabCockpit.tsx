@@ -33,7 +33,9 @@ import {
 import { CabViewRenderer } from '../renderers/CabViewRenderer';
 import { audioEngine } from '../sim/audioEngine';
 import {
+  FOV_EVENT_NAME,
   FPS_EVENT_NAME,
+  getSavedFovDeg,
   getSavedTargetFps,
   TargetFpsOption,
 } from '../sim/displaySettings';
@@ -72,6 +74,7 @@ interface CabCockpitProps {
   realismLevel: RealismLevel;
   initialRole?: PlayerRole;
   fastClockEnabled?: boolean;
+  initialProvisionalTerminusId?: string | null;
   careerMission?: CareerMissionDef | null;
   careerProfile?: CareerProfile;
   onCompleteCareerEvaluation?: (updatedProfile: CareerProfile, evaluation: CareerEvaluationSummary) => void;
@@ -108,6 +111,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   realismLevel,
   initialRole = 'DRIVER',
   fastClockEnabled = false,
+  initialProvisionalTerminusId = null,
   careerMission = null,
   careerProfile,
   onCompleteCareerEvaluation,
@@ -179,18 +183,23 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     prevEmergencyRef.current = isEmerg;
   }, [snapshot.tram.isEmergencyBrake]);
 
-  // Configure le terminus provisoire et le démarrage Relève à quai (à pied) en mode Carrière
+  // Configure le terminus provisoire et le démarrage Relève à quai (à pied) en mode Carrière ou Bac à sable aléatoire
   useEffect(() => {
     const engine = engineRef.current;
-    if (!engine || !careerMission) return;
-    if (careerMission.isProvisionalTerminus) {
-      engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
+    if (!engine) return;
+    if (careerMission) {
+      if (careerMission.isProvisionalTerminus) {
+        engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
+      }
+      if (careerMission.startType === 'RELIEF') {
+        engine.standUpFromSeat();
+      }
+      requestUiSync();
+    } else if (initialProvisionalTerminusId) {
+      engine.pccManualSetTramProvisionalTerminus('PLAYER', initialProvisionalTerminusId);
+      requestUiSync();
     }
-    if (careerMission.startType === 'RELIEF') {
-      engine.standUpFromSeat();
-    }
-    requestUiSync();
-  }, [careerMission]);
+  }, [careerMission, initialProvisionalTerminusId]);
 
   const careerTracker = useCareerTracker({
     mission: careerMission ?? null,
@@ -234,7 +243,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     const handleFpsChanged = () => {
       targetFpsRef.current = getSavedTargetFps();
     };
+    const handleFovChanged = (ev: Event) => {
+      const custom = ev as CustomEvent<number>;
+      cabRendererRef.current.fovDeg = custom.detail ?? getSavedFovDeg();
+      needsStaticRedraw = true;
+    };
+    cabRendererRef.current.fovDeg = getSavedFovDeg();
     window.addEventListener(FPS_EVENT_NAME, handleFpsChanged);
+    window.addEventListener(FOV_EVENT_NAME, handleFovChanged);
 
     type CachedCanvas = {
       el: HTMLCanvasElement | null;
@@ -520,6 +536,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       sideElForCtx?.removeEventListener('contextlost', handleContextLost);
       sideElForCtx?.removeEventListener('contextrestored', handleContextRestored);
       window.removeEventListener(FPS_EVENT_NAME, handleFpsChanged);
+      window.removeEventListener(FOV_EVENT_NAME, handleFovChanged);
       window.removeEventListener('resize', updateViewportMetrics);
       resizeObs?.disconnect();
       if (lookRafRef.current !== null) {
@@ -861,6 +878,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     );
     if (careerMission?.isProvisionalTerminus) {
       engine.pccManualSetTramProvisionalTerminus('PLAYER', careerMission.targetTerminusStationId);
+    } else if (!careerMission && initialProvisionalTerminusId) {
+      engine.pccManualSetTramProvisionalTerminus('PLAYER', initialProvisionalTerminusId);
     }
     if (careerMission?.startType === 'RELIEF') {
       engine.standUpFromSeat();
