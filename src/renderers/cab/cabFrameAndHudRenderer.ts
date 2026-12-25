@@ -244,6 +244,43 @@ export function drawWindshieldAndWipersImpl(renderer: CabViewRenderer, ctx: Canv
         ctx.stroke();
       }
     }
+
+    // Effets pare-brise Tram-Train T14 : buée / désembuage, flash d'arc DJ, plein phare
+    const liveTram = renderer.lastEngine?.tram;
+    if (liveTram) {
+      const fog = liveTram.windshieldFog ?? 0;
+      if (fog > 0.04) {
+        const fogGrad = ctx.createLinearGradient(0, 0, 0, height);
+        const topAlpha = Math.min(0.62, fog * 0.65);
+        const bottomAlpha = liveTram.defoggerOn
+          ? Math.max(0, fog * 0.14)
+          : Math.min(0.54, fog * 0.52);
+        fogGrad.addColorStop(0, `rgba(218, 232, 244, ${topAlpha.toFixed(3)})`);
+        fogGrad.addColorStop(0.62, `rgba(208, 224, 240, ${(topAlpha * 0.72).toFixed(3)})`);
+        fogGrad.addColorStop(1, `rgba(198, 218, 236, ${bottomAlpha.toFixed(3)})`);
+        ctx.fillStyle = fogGrad;
+        ctx.fillRect(0, 0, width, height);
+      }
+      if (liveTram.highBeamsOn) {
+        const beamGrad = ctx.createRadialGradient(
+          width * 0.5,
+          height * 0.58,
+          width * 0.02,
+          width * 0.5,
+          height * 0.58,
+          width * 0.42
+        );
+        beamGrad.addColorStop(0, 'rgba(255, 252, 228, 0.24)');
+        beamGrad.addColorStop(1, 'rgba(255, 252, 228, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(0, 0, width, height);
+      }
+      const arc = liveTram.djArcFlashTimer ?? 0;
+      if (arc > 0.02) {
+        ctx.fillStyle = `rgba(125, 211, 252, ${Math.min(0.65, arc * 0.75).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
     ctx.restore();
   }
 
@@ -432,35 +469,84 @@ export function drawCabFrameImpl(renderer: CabViewRenderer, ctx: CanvasRendering
 
     // Discret badge cabine active en haut à gauche du pare-brise (stylisé Citadis Dualis sur T14)
     const isT14 = renderer.lastEngine?.lineId === 'T14';
-    ctx.fillStyle = damaged
-      ? 'rgba(127, 29, 29, 0.86)'
-      : powered
-        ? isT14
-          ? 'rgba(10, 26, 46, 0.88)'
-          : 'rgba(15, 23, 42, 0.65)'
-        : 'rgba(127, 29, 29, 0.78)';
+    const liveT14 = isT14 ? renderer.lastEngine : null;
+    const t14Volt = liveT14?.tram.voltageMode === '750V' ? '750V' : '25kV';
+    const t14Code = liveT14?.t14MissionCode ?? 'T14-A';
+    const djOff = Boolean(isT14 && liveT14?.tram.djTripped);
+    const kvbWarn = Boolean(isT14 && liveT14?.tram.kvbWarning);
+    const badgeW = isT14 ? 210 : 96;
+    ctx.fillStyle =
+      damaged || djOff
+        ? 'rgba(127, 29, 29, 0.9)'
+        : powered
+          ? isT14
+            ? 'rgba(10, 26, 46, 0.9)'
+            : 'rgba(15, 23, 42, 0.65)'
+          : 'rgba(127, 29, 29, 0.78)';
     ctx.beginPath();
-    ctx.roundRect(width * 0.056, 12, isT14 ? 148 : 96, 22, 8);
+    ctx.roundRect(width * 0.056, 12, badgeW, 22, 8);
     ctx.fill();
     if (isT14) {
-      ctx.strokeStyle = damaged ? '#F87171' : '#00A88F';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = damaged || djOff ? '#F87171' : kvbWarn ? '#FACC15' : '#00A88F';
+      ctx.lineWidth = 1.25;
       ctx.stroke();
     }
-    ctx.fillStyle = damaged ? '#FECACA' : powered ? (isT14 ? '#2DD4BF' : '#93C5FD') : '#FCA5A5';
+    ctx.fillStyle =
+      damaged || djOff
+        ? '#FECACA'
+        : kvbWarn
+          ? '#FEF08A'
+          : powered
+            ? isT14
+              ? '#2DD4BF'
+              : '#93C5FD'
+            : '#FCA5A5';
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const lineTag = isT14 ? 'T14 DUALIS' : 'T9';
+    const lineTag = isT14 ? `${t14Code} · ${t14Volt}` : 'T9';
     ctx.fillText(
       damaged
         ? `${lineTag} · CAB ${activeCab} · CHOC`
-        : powered
-          ? `${lineTag} · CABINE ${activeCab}`
-          : `${lineTag} · CAB ${activeCab} · OFF`,
-      width * 0.056 + (isT14 ? 74 : 48),
+        : djOff
+          ? `${lineTag} · DJ OUVERT`
+          : kvbWarn
+            ? `${lineTag} · KVB !`
+            : powered
+              ? `${lineTag} · CABINE ${activeCab}`
+              : `${lineTag} · CAB ${activeCab} · OFF`,
+      width * 0.056 + badgeW * 0.5,
       23
     );
+
+    // Repère "Épaule" côté droit (cabine T14) pour alignement d'arrêt au quai
+    if (isT14 && liveT14) {
+      const nextSt = liveT14.stations[liveT14.nextStationIndex];
+      const stopRefS = nextSt
+        ? activeCab === 'B'
+          ? nextSt.s - 42
+          : nextSt.s
+        : null;
+      const distStop = stopRefS !== null ? Math.abs(stopRefS - liveT14.tram.s) : 999;
+      if (distStop <= 60) {
+        const alignOk = distStop <= 2.5;
+        const markerY = height * 0.66;
+        const markerX = width * 0.915;
+        ctx.strokeStyle = alignOk ? '#22C55E' : '#FACC15';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(markerX - 18, markerY);
+        ctx.lineTo(markerX + 18, markerY);
+        ctx.stroke();
+        ctx.fillStyle = alignOk ? 'rgba(20, 83, 45, 0.88)' : 'rgba(15, 23, 42, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(markerX - 42, markerY - 22, 84, 18, 5);
+        ctx.fill();
+        ctx.fillStyle = alignOk ? '#86EFAC' : '#FEF08A';
+        ctx.font = '700 9px "JetBrains Mono", monospace';
+        ctx.fillText(alignOk ? 'ÉPAULE OK' : `ÉPAULE ${Math.round(distStop)}m`, markerX, markerY - 13);
+      }
+    }
 
     ctx.restore();
   }

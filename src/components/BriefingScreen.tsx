@@ -31,6 +31,7 @@ import {
   LineId,
   PlayerRole,
   RealismLevel,
+  T14MissionCode,
   WeatherMode,
 } from '../sim/types';
 import {
@@ -64,6 +65,10 @@ interface BriefingScreenProps {
   onChangeRealismLevel: (r: RealismLevel) => void;
   onChangePlayerRole: (r: PlayerRole) => void;
   onChangeFastClock: (enabled: boolean) => void;
+  t14MissionCode?: T14MissionCode;
+  t14ExpressMode?: boolean;
+  onChangeT14MissionCode?: (code: T14MissionCode) => void;
+  onChangeT14ExpressMode?: (express: boolean) => void;
   onStart: () => void;
   onStartRandomSandbox: () => void;
 }
@@ -158,6 +163,10 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
   onChangeRealismLevel,
   onChangePlayerRole,
   onChangeFastClock,
+  t14MissionCode = 'T14-A',
+  t14ExpressMode = false,
+  onChangeT14MissionCode,
+  onChangeT14ExpressMode,
   onStart,
   onStartRandomSandbox,
 }) => {
@@ -178,11 +187,17 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
 
   const lineCfg = getLineConfig(lineId);
   const hourDecimal = (startMinuteOfDay / 60) % 24;
-  const activeHeadwayMin = getHeadwayMinutesAtHourForLine(lineId, hourDecimal);
+  const activeHeadwayMin = getHeadwayMinutesAtHourForLine(lineId, hourDecimal, t14MissionCode);
   const lightingInfo = getTimeLightingLabel(hourDecimal);
   const formattedClock = formatServiceClock(startMinuteOfDay, 0, false);
 
-  const builtRoute = buildRouteForLine(lineId, direction, startStationIdx);
+  const builtRoute = buildRouteForLine(
+    lineId,
+    direction,
+    startStationIdx,
+    t14MissionCode,
+    t14ExpressMode
+  );
   const orderedStations = builtRoute.stations;
 
   const safeStartIdx = Math.max(0, Math.min(orderedStations.length - 2, startStationIdx));
@@ -523,9 +538,65 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
 
             <div className="text-[10px] text-slate-400">
               {lineId === 'T14'
-                ? 'Fréquence T14 : environ 30 min en journée, renforcée aux heures de pointe.'
+                ? 'Réseau en Y centré sur Esbly : branche Crécy-la-Chapelle (25 kV, voie unique) et branche Marne-la-Vallée – Chessy (750 V, double voie moderne).'
                 : 'Service T9 : 05h00 sortie dépôt Orly · 05h–07h (8 min) · 07h–09h (3 min) · 09h–16h (5 min) · 16h–20h (4 min) · 20h–01h (8 min · fin vers 01h30)'}
             </div>
+
+            {lineId === 'T14' && (
+              <div className="space-y-2 rounded-lg border border-teal-500/35 bg-teal-950/25 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-teal-200">
+                    Code mission T14 (réseau en Y)
+                  </span>
+                  {t14MissionCode === 'T14-A' && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeT14ExpressMode?.(!t14ExpressMode)}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-bold transition ${
+                        t14ExpressMode
+                          ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                          : 'border-slate-600 bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {t14ExpressMode ? 'DIRECT (saute Montry/Villiers)' : 'Omnibus'}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { code: 'T14-A', title: 'Esbly ↔ Crécy', sub: '25 kV · Champêtre' },
+                      { code: 'T14-B', title: 'Esbly ↔ Chessy', sub: '750 V · Urbain' },
+                      { code: 'T14-C', title: 'Crécy ↔ Chessy', sub: 'Bi-mode via Esbly' },
+                    ] as const
+                  ).map((m) => {
+                    const active = t14MissionCode === m.code;
+                    return (
+                      <button
+                        key={m.code}
+                        type="button"
+                        onClick={() => {
+                          onChangeT14MissionCode?.(m.code);
+                          if (m.code !== 'T14-A') onChangeT14ExpressMode?.(false);
+                          onChangeStartIdx(0);
+                        }}
+                        className={`flex flex-col items-start rounded-md border px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'border-teal-400 bg-teal-500/25 text-white'
+                            : 'border-slate-700 bg-[#0B1117] text-slate-300 hover:border-teal-500/50'
+                        }`}
+                      >
+                        <span className="font-mono-tabular text-[11px] font-extrabold text-teal-300">
+                          {m.code}
+                        </span>
+                        <span className="text-[10px] font-semibold leading-tight">{m.title}</span>
+                        <span className="text-[9px] text-slate-400">{m.sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800/90 bg-[#0B1117] px-3 py-2.5">
               <div className="min-w-0">

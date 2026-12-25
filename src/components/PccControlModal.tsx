@@ -785,7 +785,10 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 IA Régulation · Poste de Commandement {snapshot.lineShortCode ?? 'T9'}
               </h2>
               <p className="text-[11px] text-slate-400">
-                Supervision temps réel · {stations.length} stations · {snapshot.lineId === 'T14' ? 'Esbly ↔ Crécy-la-Chapelle (Voie unique)' : "Place d'Italie ↔ Aéroport d'Orly"}
+                Supervision temps réel · {stations.length} stations ·{' '}
+                {snapshot.lineId === 'T14'
+                  ? `Esbly · Branche Crécy 25 kV (évitement Couilly) · Branche MLV–Chessy 750 V`
+                  : "Place d'Italie ↔ Aéroport d'Orly"}
               </p>
             </div>
           </div>

@@ -110,6 +110,7 @@ import {
   InteractActionInfo,
   IntersectionState,
   LineId,
+  ManualSwitchFault,
   OppositeTram,
   OrlyDepotSignal,
   ParallelVehicle,
@@ -121,6 +122,7 @@ import {
   PlayerRole,
   PlayerServiceMode,
   PlayerWalkState,
+  PowerSectionZone,
   R17Aspect,
   RailStructureLandmark,
   RealismLevel,
@@ -134,6 +136,7 @@ import {
   StationArrivalEntry,
   StationSielInfo,
   StationTelemetrySample,
+  T14MissionCode,
   T3aCrossingTram,
   TelemetrySample,
   TelemetryStats,
@@ -144,10 +147,15 @@ import {
   TrafficInterruptionElement,
   TramState,
   VisibleIncidentScene,
+  VoltageMode,
   WeatherMode,
   WeatherState,
   WorkZoneState,
 } from './types';
+import {
+  computeShoulderStopOffsetM,
+  getHornModeForVoltage,
+} from './tramTrainSystems';
 
 
 
@@ -173,8 +181,12 @@ export class TramSimulationEngine {
     fastClockEnabled: false,
   };
   public lineId: LineId = 'T9';
+  public t14MissionCode: T14MissionCode = 'T14-A';
+  public t14ExpressMode = false;
   public isSingleTrack = false;
   public structures: RailStructureLandmark[] = [];
+  public powerSections: PowerSectionZone[] = [];
+  public manualSwitchFaults: ManualSwitchFault[] = [];
   public routeLengthM = 12840;
   public stations: RouteStation[] = [];
   public intersections: IntersectionState[] = [];
@@ -602,6 +614,22 @@ export class TramSimulationEngine {
       cabBDoorOpen: false,
       cabADoorOpening: 0,
       cabBDoorOpening: 0,
+      voltageMode: this.lineId === 'T14' ? '25kV' : '750V',
+      targetVoltageMode: this.lineId === 'T14' ? '25kV' : '750V',
+      djTripped: false,
+      djTripReason: null,
+      djArcFlashTimer: 0,
+      defoggerOn: false,
+      windshieldFog: 0,
+      pmrRampState: 'RETRACTED',
+      pmrRampProgress: 0,
+      pmrBoardingActive: false,
+      pmrBoardingProgress: 0,
+      cruiseControlKmh: null,
+      highBeamsOn: false,
+      kvbWarning: false,
+      t14MissionCode: this.t14MissionCode,
+      t14ExpressMode: this.t14ExpressMode,
     };
   }
 
@@ -689,7 +717,13 @@ export class TramSimulationEngine {
     const effDirection: Direction = isMorningOrlySolo ? 'NORTHBOUND' : direction;
     const effStartStationIdx = isMorningOrlySolo ? 0 : startStationIdx;
     this.direction = effDirection;
-    const built = buildRouteForLine(lineId, effDirection, effStartStationIdx);
+    const built = buildRouteForLine(
+      lineId,
+      effDirection,
+      effStartStationIdx,
+      this.t14MissionCode,
+      this.t14ExpressMode
+    );
     this.stations = built.stations;
     this.stationById = new Map(this.stations.map((s) => [s.id, s]));
     this.intersections = built.intersections.map((ix, idx) =>
@@ -710,6 +744,8 @@ export class TramSimulationEngine {
     this.speedZones = built.speedZones;
     this.segments = built.segments;
     this.structures = built.structures ?? [];
+    this.powerSections = built.powerSections ?? [];
+    this.manualSwitchFaults = built.manualSwitchFaults ?? [];
     this.terminusSwitch = built.terminusSwitch;
     this.originSwitch = built.originSwitch;
     this.orlyDepotSignal = built.orlyDepotSignal;
@@ -719,6 +755,11 @@ export class TramSimulationEngine {
       : Math.min(effStartStationIdx + 1, this.stations.length - 1);
 
     this.tram = this.createInitialTramState(built.startS);
+    const startVolt: VoltageMode = built.initialVoltageMode ?? (lineId === 'T14' ? '25kV' : '750V');
+    this.tram.voltageMode = startVolt;
+    this.tram.targetVoltageMode = startVolt;
+    this.tram.t14MissionCode = this.t14MissionCode;
+    this.tram.t14ExpressMode = this.t14ExpressMode;
     this.walk = this.createInitialWalkState(built.startS);
     if (isMorningOrlySolo) {
       this.tram.s = -480;
@@ -1079,10 +1120,14 @@ export class TramSimulationEngine {
       initialRole?: PlayerRole;
       lineId?: LineId;
       fastClockEnabled?: boolean;
+      t14MissionCode?: T14MissionCode;
+      t14ExpressMode?: boolean;
     }
   ) {
     const chosenLine = opts?.lineId ?? this.lineId;
     this.lineId = chosenLine;
+    if (opts?.t14MissionCode) this.t14MissionCode = opts.t14MissionCode;
+    if (opts?.t14ExpressMode !== undefined) this.t14ExpressMode = opts.t14ExpressMode;
     this.sandbox.enabled = opts?.sandboxEnabled ?? true;
     this.sandbox.unlimitedMode = true;
     this.sandbox.timeScale = 1;
@@ -2157,12 +2202,155 @@ export class TramSimulationEngine {
     audioEngine.playSwitchClick(false);
   }
 
+  public toggleHighBeams() {
+    if (!this.tram.powered) return;
+    this.resetVacma(false);
+    this.tram.highBeamsOn = !this.tram.highBeamsOn;
+    audioEngine.playSwitchClick(false);
+    this.pushToast(
+      this.tram.highBeamsOn ? 'Feux de route (plein phare) activés.' : 'Feux de croisement rétablis.',
+      'INFO'
+    );
+  }
+
+  public setT14Mission(code: T14MissionCode, expressMode = false) {
+    this.t14MissionCode = code;
+    this.t14ExpressMode = expressMode;
+  }
+
+  public toggleVoltageMode(target?: VoltageMode) {
+    if (!this.tram.powered) return;
+    this.resetVacma(false);
+    const cur: VoltageMode = this.tram.voltageMode ?? '750V';
+    const next: VoltageMode = target ?? (cur === '25kV' ? '750V' : '25kV');
+    if (this.tram.throttleCommand > 0.05) {
+      this.tram.djTripped = true;
+      this.tram.djArcFlashTimer = 0.65;
+      this.tram.djTripReason = 'Bascule 25kV/750V effectuée sous traction — mettez le manipulateur à 0 avant de changer de mode.';
+      this.tram.throttleCommand = 0;
+      this.tram.notch = 0;
+      this.pushToast('Disjoncteur déclenché ! Manipulateur sur 0 puis réarmez le DJ.', 'CRITICAL');
+      return;
+    }
+    this.tram.voltageMode = next;
+    audioEngine.playSwitchClick(true);
+    this.pushToast(
+      next === '25kV'
+        ? 'Mode ferroviaire 25 kV activé (Klaxon SNCF bi-ton · KVB actif).'
+        : 'Mode urbain 750 V CC activé (Gong tramway).',
+      'INFO'
+    );
+  }
+
+  public resetCircuitBreaker() {
+    this.resetVacma(false);
+    if (!this.tram.djTripped) {
+      this.pushToast('Disjoncteur principal déjà armé (OK).', 'INFO');
+      return;
+    }
+    if (this.tram.throttleCommand > 0.05) {
+      this.pushToast('Ramenez le manipulateur sur 0 (erre) avant de réarmer le disjoncteur.', 'WARNING');
+      return;
+    }
+    this.tram.djTripped = false;
+    this.tram.djTripReason = null;
+    if (this.tram.targetVoltageMode) {
+      this.tram.voltageMode = this.tram.targetVoltageMode;
+    }
+    audioEngine.playSwitchClick(true);
+    this.pushToast(`Disjoncteur réarmé — alimentation ${this.tram.voltageMode ?? '750V'} rétablie.`, 'INFO');
+  }
+
+  public toggleDefogger() {
+    this.resetVacma(false);
+    this.tram.defoggerOn = !this.tram.defoggerOn;
+    audioEngine.playSwitchClick(false);
+    this.pushToast(
+      this.tram.defoggerOn ? 'Désembuage pare-brise activé.' : 'Désembuage pare-brise arrêté.',
+      'INFO'
+    );
+  }
+
+  public togglePmrRamp() {
+    this.resetVacma(false);
+    const curState = this.tram.pmrRampState ?? 'RETRACTED';
+    if (curState === 'RETRACTED' || curState === 'RETRACTING') {
+      const door1Open =
+        (this.tram.doorRightOpenings[0] ?? 0) > 0.7 ||
+        (this.tram.doorLeftOpenings[0] ?? 0) > 0.7;
+      if (Math.abs(this.tram.speedKmh) > 0.5 || !door1Open) {
+        this.pushToast(
+          'Ouvrez d’abord la porte 1 à l’arrêt pour déployer la palette PMR.',
+          'WARNING'
+        );
+        return;
+      }
+      this.tram.pmrRampState = 'DEPLOYING';
+      audioEngine.playDoorChime(false, this.getPlayerTramSpatialScale(80), this.sandbox.timeScale);
+      this.pushToast('Déploiement de la palette PMR (porte 1) — sécurité anti-départ active.', 'INFO');
+    } else {
+      if (this.tram.pmrBoardingActive) {
+        this.pushToast('Attendez la fin de la montée du voyageur en fauteuil roulant !', 'WARNING');
+        return;
+      }
+      this.tram.pmrRampState = 'RETRACTING';
+      audioEngine.playDoorChime(true, this.getPlayerTramSpatialScale(80), this.sandbox.timeScale);
+      this.pushToast('Rentrage de la palette PMR (porte 1)…', 'INFO');
+    }
+  }
+
+  public setCruiseControlKmh(kmh: number | null) {
+    this.resetVacma(false);
+    this.tram.cruiseControlKmh = kmh;
+    audioEngine.playSwitchClick(false);
+    this.pushToast(
+      kmh === null ? 'Vitesse Imposée (VI) désactivée.' : `Vitesse Imposée (VI) réglée sur ${kmh} km/h.`,
+      'INFO'
+    );
+  }
+
+  public triggerManualSwitchFault(switchId?: string) {
+    const target =
+      (switchId ? this.manualSwitchFaults.find((f) => f.id === switchId) : null) ??
+      this.manualSwitchFaults.find((f) => f.s >= this.tram.s - 20 && f.state === 'NORMAL') ??
+      this.manualSwitchFaults[0];
+    if (!target) {
+      this.pushToast('Aucun aiguillage manuel sur ce tronçon.', 'INFO');
+      return;
+    }
+    target.state = 'FAULTED';
+    target.faultReason = 'Défaut de contrôle lame d’aiguille — manœuvre manuelle requise au levier.';
+    this.pushToast(
+      `Défaut d’aiguillage : ${target.name} ! Arrêtez-vous, levez-vous [L] et basculez-le manuellement.`,
+      'CRITICAL'
+    );
+  }
+
+  public throwManualSwitch(switchId?: string) {
+    const target =
+      (switchId ? this.manualSwitchFaults.find((f) => f.id === switchId) : null) ??
+      this.manualSwitchFaults.find((f) => f.state === 'FAULTED');
+    if (!target) return;
+    target.state = 'THROWN';
+    target.faultReason = undefined;
+    this.telemetry.incidentsResolved += 1;
+    audioEngine.playSwitchClick(true);
+    this.pushToast(`${target.name} basculé et verrouillé manuellement — vous pouvez repartir !`, 'INFO');
+  }
+
   public ringGong(fromAutopilot = false) {
     if (!this.tram.powered) return;
     this.resetVacma(false);
     this.lastGongAtSimSec = this.telemetry.simTimeSec;
     const gongAudio = this.getPlayerTramSpatialAudio(110);
-    if (gongAudio.gain > 0.02) audioEngine.playGong(gongAudio.gain, gongAudio.pan);
+    if (gongAudio.gain > 0.02) {
+      const hornMode = getHornModeForVoltage(this.tram.voltageMode ?? '750V');
+      if (hornMode === 'BI_TONE_SNCF') {
+        audioEngine.playHorn(gongAudio.gain, gongAudio.pan);
+      } else {
+        audioEngine.playGong(gongAudio.gain, gongAudio.pan);
+      }
+    }
     if (this.tram.blockedDoorIndex !== null) {
       if (this.tram.doorManualFixNeeded) {
         const doorNum = 6 - this.tram.blockedDoorIndex;
@@ -3631,15 +3819,55 @@ export class TramSimulationEngine {
         : this.stations.map((s) => ({ ...s }));
 
     const lineCfg = getLineConfig(this.lineId);
+    const nextPowerSec = (() => {
+      for (const ps of this.powerSections) {
+        const d = ps.startS - this.tram.s;
+        if (d >= -25 && d <= 450) {
+          return {
+            kind: ps.kind,
+            distanceM: Math.max(0, Math.round(d)),
+            toVoltage: ps.toVoltage,
+            label: ps.label,
+          };
+        }
+      }
+      return null;
+    })();
+    const activeFault = (() => {
+      for (const f of this.manualSwitchFaults) {
+        if (f.state === 'FAULTED') {
+          return {
+            id: f.id,
+            name: f.name,
+            distanceM: Math.round(f.s - this.tram.s),
+            targetBranch: f.targetBranch,
+            reason: f.faultReason,
+          };
+        }
+      }
+      return null;
+    })();
+    const atPlatformStation = this.findPlatformAtTram();
+    const nextStRef = this.stations[this.nextStationIndex];
+    const stopRefS = atPlatformStation?.s ?? (nextStRef && Math.abs(nextStRef.s - this.tram.s) < 90 ? nextStRef.s : null);
+    const shoulderStopErrorM = stopRefS !== null ? computeShoulderStopOffsetM(this.tram.s, stopRefS) : null;
+
     return {
       status: this.status,
       direction: this.direction,
       lineId: this.lineId,
-      lineShortCode: lineCfg.shortCode,
+      lineShortCode: this.lineId === 'T14' ? this.t14MissionCode : lineCfg.shortCode,
       lineColorHex: lineCfg.colorHex,
       lineAccentHex: lineCfg.accentHex,
       rollingStockName: lineCfg.rollingStockName,
       isSingleTrack: this.isSingleTrack,
+      t14MissionCode: this.t14MissionCode,
+      t14ExpressMode: this.t14ExpressMode,
+      powerSections: this.powerSections,
+      nextPowerSection: nextPowerSec,
+      manualSwitchFaults: this.manualSwitchFaults.map((f) => ({ ...f })),
+      activeManualSwitchFault: activeFault,
+      shoulderStopErrorM,
       structures: this.structures,
       routeLengthM: this.routeLengthM,
       playerRole: this.playerRole,

@@ -66,6 +66,7 @@ import type {
   DoorOpenMode,
   DoorSide,
   LineId,
+  ManualSwitchFault,
   OppositeTram,
   OrlyDepotSignal,
   ParallelVehicle,
@@ -74,6 +75,7 @@ import type {
   PlayerRole,
   PlayerServiceMode,
   PlayerWalkState,
+  PowerSectionZone,
   R17Aspect,
   RailStructureLandmark,
   RealismLevel,
@@ -83,6 +85,7 @@ import type {
   SimulationSnapshot,
   SpeedZone,
   StationSielInfo,
+  T14MissionCode,
   T3aCrossingTram,
   TerminusSwitchAspect,
   TerminusSwitchSignal,
@@ -177,6 +180,10 @@ export class SimWorkerProxy {
   public lastTrack2DepartSimSec = 0;
   public telemetry: { simTimeSec: number; clockTimeSec: number } = { simTimeSec: 0, clockTimeSec: 0 };
   public stationById = new Map<string, RouteStation>();
+  public t14MissionCode: T14MissionCode = 'T14-A';
+  public t14ExpressMode = false;
+  public powerSections: PowerSectionZone[] = [];
+  public manualSwitchFaults: ManualSwitchFault[] = [];
 
   private cachedGeometryVersion = -1;
   private cachedHourDecimal = 8;
@@ -305,6 +312,10 @@ export class SimWorkerProxy {
     for (const [stId, siel] of Object.entries(frame.sielByStationId)) {
       this.cachedSielMap[stId] = siel;
     }
+    this.t14MissionCode = frame.t14MissionCode;
+    this.t14ExpressMode = frame.t14ExpressMode;
+    this.powerSections = frame.powerSections;
+    this.manualSwitchFaults = frame.manualSwitchFaults;
   }
 
   public startRun(
@@ -1246,4 +1257,21 @@ export class SimWorkerProxy {
   public pccTramExtraAction(tramId: string, action: 'DOORS_OPEN' | 'DOORS_CLOSE' | 'EMERGENCY_BRAKE' | 'CLEAR_INCIDENT') { this.callRemote('pccTramExtraAction', tramId, action); }
   public pccManualToggleTrafficInterruption() { this.callRemote('pccManualToggleTrafficInterruption'); }
   public pccManualClearDisruptions() { this.callRemote('pccManualClearDisruptions'); }
+  public toggleHighBeams() { this.callRemote('toggleHighBeams'); }
+  public setT14Mission(code: T14MissionCode, expressMode = false) {
+    this.callRemote('setT14Mission', code, expressMode);
+  }
+  public toggleVoltageMode() { this.callRemote('toggleVoltageMode'); }
+  public resetCircuitBreaker() { this.callRemote('resetCircuitBreaker'); }
+  public toggleDefogger() { this.callRemote('toggleDefogger'); }
+  public togglePmrRamp() { this.callRemote('togglePmrRamp'); }
+  public setCruiseControlKmh(limitKmh: number | null) {
+    this.callRemote('setCruiseControlKmh', limitKmh);
+  }
+  public triggerManualSwitchFault(switchId?: string) {
+    this.callRemote('triggerManualSwitchFault', switchId);
+  }
+  public throwManualSwitch(switchId: string) {
+    this.callRemote('throwManualSwitch', switchId);
+  }
 }

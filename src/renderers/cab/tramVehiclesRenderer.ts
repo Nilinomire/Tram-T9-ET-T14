@@ -3347,7 +3347,9 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
 
     let pisTex: HTMLCanvasElement | null = null;
     if (powered && anyScreenVisible) {
-      const pisKey = `${isT14Line ? '14' : '9'}|${destName}|${nextStationName}|${stopDisplayName}|${isAtStop ? 1 : 0}|${orientedDoorSide ?? ''}|${clockStr}|${pisInfo?.departureCountdownLabel ?? ''}|${pisInfo?.serviceModeLabel ?? ''}`;
+      const t14MissionCode = isT14Line ? (renderer.lastEngine?.t14MissionCode ?? 'T14-A') : '';
+      const t14Express = Boolean(isT14Line && renderer.lastEngine?.t14ExpressMode);
+      const pisKey = `${isT14Line ? '14' : '9'}|${t14MissionCode}|${t14Express ? 1 : 0}|${destName}|${nextStationName}|${stopDisplayName}|${isAtStop ? 1 : 0}|${orientedDoorSide ?? ''}|${clockStr}|${pisInfo?.departureCountdownLabel ?? ''}|${pisInfo?.serviceModeLabel ?? ''}`;
       const shouldRedrawPis =
         !renderer.saloonPisCachedTex ||
         renderer.saloonPisCacheKey !== pisKey ||
@@ -3370,6 +3372,8 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
                 distToNextM: pisInfo?.distToNextM,
                 progressFrac: pisInfo?.progressFrac,
                 departureCountdownLabel: pisInfo?.departureCountdownLabel,
+                missionCode: t14MissionCode,
+                isExpress: t14Express,
               }
             )
           : renderer.renderSaloonPisTexture(

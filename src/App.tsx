@@ -11,7 +11,7 @@ import {
   saveCareerProfile,
 } from './sim/careerData';
 import { buildRouteForLine } from './sim/lineRegistry';
-import { Direction, LineId, PlayerRole, RealismLevel, WeatherMode } from './sim/types';
+import { Direction, LineId, PlayerRole, RealismLevel, T14MissionCode, WeatherMode } from './sim/types';
 
 export default function App() {
   const [inService, setInService] = useState(false);
@@ -28,6 +28,8 @@ export default function App() {
   const [playerRole, setPlayerRole] = useState<PlayerRole>('DRIVER');
   const [fastClockEnabled, setFastClockEnabled] = useState(false);
   const [initialProvisionalTerminusId, setInitialProvisionalTerminusId] = useState<string | null>(null);
+  const [t14MissionCode, setT14MissionCode] = useState<T14MissionCode>('T14-A');
+  const [t14ExpressMode, setT14ExpressMode] = useState(false);
 
   const handleStartSandbox = () => {
     audioEngine.init();
@@ -42,7 +44,10 @@ export default function App() {
     const lines: LineId[] = ['T9', 'T14'];
     const pickedLine = lines[Math.floor(Math.random() * lines.length)];
     const pickedDir: Direction = Math.random() < 0.5 ? 'SOUTHBOUND' : 'NORTHBOUND';
-    const routeStations = buildRouteForLine(pickedLine, pickedDir).stations;
+    const t14Missions: T14MissionCode[] = ['T14-A', 'T14-B', 'T14-C'];
+    const pickedT14Mission = t14Missions[Math.floor(Math.random() * t14Missions.length)];
+    const pickedT14Express = pickedLine === 'T14' && pickedT14Mission === 'T14-A' && Math.random() < 0.4;
+    const routeStations = buildRouteForLine(pickedLine, pickedDir, 0, pickedT14Mission, pickedT14Express).stations;
     const maxStart = Math.max(0, routeStations.length - 3);
     const pickedStartIdx = Math.floor(Math.random() * (maxStart + 1));
     // 55% de chance d'avoir un terminus provisoire aléatoire avant le bout de ligne
@@ -60,6 +65,8 @@ export default function App() {
 
     setLineId(pickedLine);
     setDirection(pickedDir);
+    setT14MissionCode(pickedT14Mission);
+    setT14ExpressMode(pickedT14Express);
     setStartStationIdx(pickedStartIdx);
     setInitialProvisionalTerminusId(pickedEndId);
     setStartMinuteOfDay(pickedHourMin);
@@ -118,6 +125,8 @@ export default function App() {
           initialRole={playerRole}
           fastClockEnabled={fastClockEnabled}
           initialProvisionalTerminusId={initialProvisionalTerminusId}
+          initialT14MissionCode={t14MissionCode}
+          initialT14ExpressMode={t14ExpressMode}
           careerMission={activeCareerMission}
           careerProfile={careerProfile}
           onCompleteCareerEvaluation={handleCompleteCareerEvaluation}
@@ -151,6 +160,10 @@ export default function App() {
           onChangeRealismLevel={setRealismLevel}
           onChangePlayerRole={setPlayerRole}
           onChangeFastClock={setFastClockEnabled}
+          t14MissionCode={t14MissionCode}
+          t14ExpressMode={t14ExpressMode}
+          onChangeT14MissionCode={setT14MissionCode}
+          onChangeT14ExpressMode={setT14ExpressMode}
           onStart={handleStartSandbox}
           onStartRandomSandbox={handleStartRandomSandbox}
         />

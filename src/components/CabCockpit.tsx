@@ -75,6 +75,8 @@ interface CabCockpitProps {
   initialRole?: PlayerRole;
   fastClockEnabled?: boolean;
   initialProvisionalTerminusId?: string | null;
+  initialT14MissionCode?: import('../sim/types').T14MissionCode;
+  initialT14ExpressMode?: boolean;
   careerMission?: CareerMissionDef | null;
   careerProfile?: CareerProfile;
   onCompleteCareerEvaluation?: (updatedProfile: CareerProfile, evaluation: CareerEvaluationSummary) => void;
@@ -112,6 +114,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   initialRole = 'DRIVER',
   fastClockEnabled = false,
   initialProvisionalTerminusId = null,
+  initialT14MissionCode = 'T14-A',
+  initialT14ExpressMode = false,
   careerMission = null,
   careerProfile,
   onCompleteCareerEvaluation,
@@ -127,7 +131,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       startStationIdx,
       initialStartMinuteOfDay,
       realismLevel,
-      { sandboxEnabled: true, initialRole, lineId: initialLineId, fastClockEnabled }
+      {
+        sandboxEnabled: true,
+        initialRole,
+        lineId: initialLineId,
+        fastClockEnabled,
+        t14MissionCode: initialT14MissionCode,
+        t14ExpressMode: initialT14ExpressMode,
+      }
     );
     workerProxyRef.current = proxy;
     engineRef.current = proxy as unknown as TramSimulationEngine;
@@ -2415,6 +2426,136 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               <span>Phares</span>
             </button>
 
+            {isT14 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('CONTROL');
+                    engine.toggleVoltageMode();
+                    requestUiSync();
+                  }}
+                  className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-0.5 rounded-lg border px-2 text-[10px] font-bold transition active:scale-95 ${
+                    tram.voltageMode === '750V'
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                      : 'border-teal-400 bg-teal-500/20 text-teal-200'
+                  }`}
+                  title="Basculer l'alimentation Bi-mode 25 kV / 750 V"
+                >
+                  <span className="font-mono-tabular text-[11px]">
+                    {tram.voltageMode === '750V' ? '750 V' : '25 kV'}
+                  </span>
+                  <span className="text-[9px] opacity-80">Tension</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('CONTROL');
+                    engine.resetCircuitBreaker();
+                    requestUiSync();
+                  }}
+                  className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-0.5 rounded-lg border px-2 text-[10px] font-bold transition active:scale-95 ${
+                    tram.djTripped
+                      ? 'animate-pulse border-red-400 bg-red-600/35 text-red-100'
+                      : 'border-slate-700 bg-slate-800/75 text-emerald-300 hover:bg-slate-700'
+                  }`}
+                  title="Réarmer le disjoncteur principal (DJ)"
+                >
+                  <span className="font-mono-tabular text-[11px]">
+                    {tram.djTripped ? 'DJ OFF' : 'DJ OK'}
+                  </span>
+                  <span className="text-[9px] opacity-80">Réarmer</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('CONTROL');
+                    engine.togglePmrRamp();
+                    requestUiSync();
+                  }}
+                  className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-0.5 rounded-lg border px-2 text-[10px] font-bold transition active:scale-95 ${
+                    (tram.pmrRampState ?? 'RETRACTED') !== 'RETRACTED'
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                      : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
+                  }`}
+                  title="Déployer ou rentrer la palette PMR (porte 1)"
+                >
+                  <span className="font-mono-tabular text-[10px]">
+                    {(tram.pmrRampState ?? 'RETRACTED') === 'DEPLOYED'
+                      ? 'PMR OUT'
+                      : (tram.pmrRampState ?? 'RETRACTED') === 'RETRACTED'
+                        ? 'PMR IN'
+                        : 'PMR…'}
+                  </span>
+                  <span className="text-[9px] opacity-80">Palette</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('CONTROL');
+                    engine.toggleDefogger();
+                    requestUiSync();
+                  }}
+                  className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-0.5 rounded-lg border px-2 text-[10px] font-bold transition active:scale-95 ${
+                    tram.defoggerOn
+                      ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                      : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
+                  }`}
+                  title="Activer / couper le désembuage du pare-brise"
+                >
+                  <span className="font-mono-tabular text-[10px]">
+                    {Math.round((tram.windshieldFog ?? 0) * 100)}%
+                  </span>
+                  <span className="text-[9px] opacity-80">Désemb.</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('CONTROL');
+                    const cur = tram.cruiseControlKmh ?? null;
+                    const next = cur === null ? 40 : cur === 40 ? 70 : cur === 70 ? 100 : null;
+                    engine.setCruiseControlKmh(next);
+                    requestUiSync();
+                  }}
+                  className={`flex min-h-[54px] min-w-[62px] flex-col items-center justify-center gap-0.5 rounded-lg border px-2 text-[10px] font-bold transition active:scale-95 ${
+                    tram.cruiseControlKmh
+                      ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                      : 'border-slate-700 bg-slate-800/75 text-slate-300 hover:bg-slate-700'
+                  }`}
+                  title="Vitesse Imposée (VI) : Off / 40 / 70 / 100 km/h"
+                >
+                  <span className="font-mono-tabular text-[11px]">
+                    {tram.cruiseControlKmh ? `${tram.cruiseControlKmh}` : 'OFF'}
+                  </span>
+                  <span className="text-[9px] opacity-80">VI km/h</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('CONTROL');
+                    engine.toggleHighBeams();
+                    requestUiSync();
+                  }}
+                  className={`flex min-h-[54px] min-w-[62px] flex-col items-center justify-center gap-0.5 rounded-lg border px-2 text-[10px] font-bold transition active:scale-95 ${
+                    tram.highBeamsOn
+                      ? 'border-yellow-300 bg-yellow-400/25 text-yellow-100'
+                      : 'border-slate-700 bg-slate-800/75 text-slate-300 hover:bg-slate-700'
+                  }`}
+                  title="Feux de route (Plein phare)"
+                >
+                  <span className="text-[10px] font-bold">
+                    {tram.highBeamsOn ? 'ROUTE' : 'CROIS.'}
+                  </span>
+                  <span className="text-[9px] opacity-80">Faisceau</span>
+                </button>
+              </>
+            )}
+
             {/* VACMA Dead-Man Vigilance / Signal d'alarme voyageurs */}
             <button
               type="button"
@@ -2538,6 +2679,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         <SandboxModal
           snapshot={snapshot}
           onClose={() => setShowSandboxModal(false)}
+          onTriggerSwitchFault={() => {
+            engine.triggerManualSwitchFault();
+            requestUiSync();
+          }}
           onSetTimeScale={(scale) => {
             engine.setSandboxTimeScale(scale);
             requestUiSync();

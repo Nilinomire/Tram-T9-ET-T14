@@ -365,6 +365,11 @@ export function interactWalkImpl(engine: TramSimulationEngine) {
       return;
     }
 
+    if (action.kind === 'THROW_MANUAL_SWITCH' && action.switchId) {
+      engine.throwManualSwitch(action.switchId);
+      return;
+    }
+
     if (action.kind === 'UNBLOCK_DOOR') {
       const doorTarget = engine.getFaultyDoorWorldPos();
       const doorNum = doorTarget?.doorNumber ?? 4;
@@ -812,6 +817,25 @@ export function computeInteractActionImpl(engine: TramSimulationEngine) : Intera
           kind: 'MANUAL_CLOSE_DOOR',
           distanceM: Math.round(distDoor * 10) / 10,
         };
+      }
+    }
+
+    if (
+      !engine.walk.insideTram &&
+      engine.lineId === 'T14' &&
+      engine.manualSwitchFaults.length > 0
+    ) {
+      for (const sw of engine.manualSwitchFaults) {
+        if (sw.state !== 'FAULTED') continue;
+        const distSw = Math.hypot(engine.walk.s - sw.s, engine.walk.x - sw.lateralX);
+        if (distSw <= 4.5) {
+          return {
+            label: `Basculer aiguillage (${sw.name})`,
+            kind: 'THROW_MANUAL_SWITCH',
+            distanceM: Math.round(distSw * 10) / 10,
+            switchId: sw.id,
+          };
+        }
       }
     }
 

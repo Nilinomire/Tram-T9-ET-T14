@@ -172,6 +172,30 @@ export function reconcileSnapshot(
       prev.pccDecisionLog[0]?.id === next.pccDecisionLog[0]?.id)
       ? prev.pccDecisionLog
       : next.pccDecisionLog;
+  const powerSections =
+    prev.powerSections === next.powerSections
+      ? prev.powerSections
+      : prev.powerSections &&
+          next.powerSections &&
+          shallowEqualObjectArray(prev.powerSections, next.powerSections)
+        ? prev.powerSections
+        : next.powerSections;
+  const manualSwitchFaults =
+    prev.manualSwitchFaults === next.manualSwitchFaults
+      ? prev.manualSwitchFaults
+      : prev.manualSwitchFaults &&
+          next.manualSwitchFaults &&
+          shallowEqualObjectArray(prev.manualSwitchFaults, next.manualSwitchFaults)
+        ? prev.manualSwitchFaults
+        : next.manualSwitchFaults;
+  const nextPowerSection = reconcileNullableObject(
+    prev.nextPowerSection ?? null,
+    next.nextPowerSection ?? null
+  );
+  const activeManualSwitchFault = reconcileNullableObject(
+    prev.activeManualSwitchFault ?? null,
+    next.activeManualSwitchFault ?? null
+  );
 
   const candidate: SimulationSnapshot = {
     ...next,
@@ -205,6 +229,10 @@ export function reconcileSnapshot(
     telemetryHistory,
     stationMetrics,
     pccDecisionLog,
+    powerSections,
+    manualSwitchFaults,
+    nextPowerSection,
+    activeManualSwitchFault,
     pccRegulation:
       prev.pccRegulation.mode === next.pccRegulation.mode &&
       prev.pccRegulation.reason === next.pccRegulation.reason &&

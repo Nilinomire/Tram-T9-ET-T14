@@ -12,12 +12,14 @@ import type {
   CrossoverSignalInfo,
   Direction,
   LineId,
+  ManualSwitchFault,
   OppositeTram,
   OrlyDepotSignal,
   ParallelVehicle,
   PccRegulationState,
   PlayerRole,
   PlayerWalkState,
+  PowerSectionZone,
   R17Aspect,
   RailStructureLandmark,
   RealismLevel,
@@ -26,6 +28,7 @@ import type {
   SimulationSnapshot,
   SpeedZone,
   StationSielInfo,
+  T14MissionCode,
   T3aCrossingTram,
   TerminusSwitchAspect,
   TerminusSwitchSignal,
@@ -43,6 +46,8 @@ export interface StartRunOptionsPayload {
   initialRole?: PlayerRole;
   lineId?: LineId;
   fastClockEnabled?: boolean;
+  t14MissionCode?: T14MissionCode;
+  t14ExpressMode?: boolean;
 }
 
 export interface WorkerGeometryBundle {
@@ -116,6 +121,10 @@ export interface WorkerRenderFrame {
   lastTrack1DepartSimSec: number;
   lastTrack2DepartSimSec: number;
   effectiveHeadwayPhysicalSec: number;
+  t14MissionCode: T14MissionCode;
+  t14ExpressMode: boolean;
+  powerSections: PowerSectionZone[];
+  manualSwitchFaults: ManualSwitchFault[];
 }
 
 export type WorkerInboundMessage =

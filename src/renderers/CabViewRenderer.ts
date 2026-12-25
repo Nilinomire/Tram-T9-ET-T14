@@ -2228,6 +2228,43 @@ export class CabViewRenderer {
       pushIfVisible(safeSignS, sx, () => this.drawTrackSign(ctx, cam, adjustedSign));
     }
 
+    // Boîtiers de levier d'aiguillage manuel (défaut aiguillage T14)
+    if (isT14Line && engine.manualSwitchFaults?.length > 0) {
+      for (const sw of engine.manualSwitchFaults) {
+        if (sw.s < cullMinS || sw.s > cullMaxS) continue;
+        const isFaulted = sw.state === 'FAULTED';
+        const blink = Math.floor(timeMs / 400) % 2 === 0;
+        pushIfVisible(sw.s, sw.lateralX, () => {
+          this.drawWorldBox(
+            ctx,
+            cam,
+            sw.lateralX - 0.28,
+            sw.lateralX + 0.28,
+            0.02,
+            0.95,
+            sw.s - 0.28,
+            sw.s + 0.28,
+            isFaulted ? (blink ? '#F59E0B' : '#78350F') : '#1E293B',
+            '#334155',
+            '#475569'
+          );
+          const p = cam.project(sw.lateralX, 1.55, sw.s);
+          if (p && p.scale > 0.7 && isFaulted) {
+            ctx.save();
+            ctx.fillStyle = blink ? '#F59E0B' : '#EF4444';
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, Math.max(4, p.scale * 0.28), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#0F172A';
+            ctx.font = `800 ${Math.max(9, Math.round(p.scale * 0.42))}px "JetBrains Mono", monospace`;
+            ctx.textAlign = 'center';
+            ctx.fillText('AIG MANUEL', p.x, p.y - Math.max(12, p.scale * 0.65));
+            ctx.restore();
+          }
+        });
+      }
+    }
+
     // Quais & Scénographie des stations
     const tramLenM = engine.getTramLengthM();
     for (const st of stations) {

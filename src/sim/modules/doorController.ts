@@ -530,6 +530,13 @@ export function armStationExitSignalForPlatformImpl(engine: TramSimulationEngine
   }
 
 export function beginSideClosingImpl(engine: TramSimulationEngine, side: DoorSide | 'BOTH', lockOnClose: boolean, forced = false) {
+    if (!forced && (engine.tram.pmrRampState ?? 'RETRACTED') !== 'RETRACTED') {
+      engine.pushToast(
+        'Palette PMR déployée — rentrez la palette avant de fermer les portes.',
+        'WARNING'
+      );
+      return;
+    }
     const platform = engine.findPlatformAtTram();
     if (side === 'BOTH') {
       engine.tram.authorizedSide = null;

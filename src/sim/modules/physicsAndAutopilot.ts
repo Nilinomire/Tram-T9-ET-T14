@@ -59,6 +59,15 @@ import {
   rollSignalOpenDurationSec,
 } from '../signalStateMachine';
 import {
+  applyCruiseControlLimit,
+  applyTouristLuggageRiskBoost,
+  evaluatePowerSectionEntry,
+  isSwitchFaultBlockingAhead,
+  shouldTriggerKvbOverspeedWarning,
+  stepPmrRampSystem,
+  stepWindshieldFogLevel,
+} from '../tramTrainSystems';
+import {
   getPccNominalReply,
   getPccPassengerAlarmReply,
   getPccInterruptionReply,
@@ -583,7 +592,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
               : engine.tram.activeCab === 'B'
                 ? (atStation.oppositePlatformPassengers ?? 0)
                 : atStation.platformPassengers;
-          const blockProb = computeDoorBlockProbability({
+          const baseBlockProb = computeDoorBlockProbability({
             passengerCount: engine.tram.passengerCount,
             maxPassengers: engine.tram.maxPassengers,
             platformPassengers: paxOnPlat,
@@ -592,6 +601,10 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
             reopenCountAtStop: engine.doorReopenCountAtStop,
             crowdLevel: atStation.crowdLevel,
           });
+          const blockProb = applyTouristLuggageRiskBoost(
+            baseBlockProb,
+            Boolean(atStation.hasTourists)
+          );
 
           if (Math.random() < blockProb) {
             const blockedSide: DoorSide =
@@ -939,8 +952,20 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
         engine.accidentRecovery.severity === 'SEVERE'
     );
     const damagedLocked = severeImmobilized || (engine.tram.damaged && !hlpActive);
-    if ((!engine.tram.powered || damagedLocked) && cmd > 0) {
+    const pmrInterlockLocked = (engine.tram.pmrRampState ?? 'RETRACTED') !== 'RETRACTED';
+    const djTripped = Boolean(engine.tram.djTripped);
+    const switchFaultAhead =
+      engine.lineId === 'T14' &&
+      isSwitchFaultBlockingAhead(engine.manualSwitchFaults, engine.tram.s, 18) !== null;
+    if ((!engine.tram.powered || damagedLocked || djTripped || pmrInterlockLocked || switchFaultAhead) && cmd > 0) {
       cmd = 0;
+      if (switchFaultAhead && engine.tram.speedMs < 0.25 && engine.obstacleWarnCooldownSec <= 0) {
+        engine.obstacleWarnCooldownSec = 6.0;
+        engine.pushToast(
+          'Aiguillage bloqué devant : descendez sur la voie [L] et manœuvrez le levier [E].',
+          'WARNING'
+        );
+      }
     }
     if (engine.tram.doorState !== 'CLOSED' && cmd > 0) {
       cmd = 0;
@@ -948,9 +973,15 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     if (!engine.tram.doorsLocked && cmd > 0) {
       cmd = 0;
     }
+    // Limitation Vitesse Imposée (VI)
+    cmd = applyCruiseControlLimit({
+      cruiseKmh: engine.tram.cruiseControlKmh ?? null,
+      currentSpeedKmh: engine.tram.speedMs * 3.6,
+      requestedThrottle: cmd,
+    });
     engine.obstacleWarnCooldownSec = Math.max(0, engine.obstacleWarnCooldownSec - dt);
 
-    const canElectrical = engine.tram.powered;
+    const canElectrical = engine.tram.powered && !djTripped;
     const speedKmhCur = v * 3.6;
 
     let targetForce = 0;
@@ -1080,6 +1111,91 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     engine.tram.accelMs2 = nextAccel;
     engine.tram.speedMs = nextSpeed;
     engine.tram.speedKmh = nextSpeed * 3.6;
+
+    // Systèmes avancés Tram-Train T14 : désembuage, palette PMR, arc DJ, sectionnements / changement tension & KVB
+    if ((engine.tram.djArcFlashTimer ?? 0) > 0) {
+      engine.tram.djArcFlashTimer = Math.max(0, (engine.tram.djArcFlashTimer ?? 0) - dt);
+    }
+    engine.tram.windshieldFog = stepWindshieldFogLevel({
+      currentFog: engine.tram.windshieldFog ?? 0,
+      dt,
+      weather: engine.weather.active,
+      hourDecimal: engine.getCurrentHourDecimal(),
+      defoggerOn: Boolean(engine.tram.defoggerOn),
+    });
+    const pmrDoorsOpen =
+      engine.tram.doorState === 'OPEN' || engine.tram.doorState === 'OPENING';
+    const pmrRes = stepPmrRampSystem({
+      rampState: engine.tram.pmrRampState ?? 'RETRACTED',
+      rampProgress: engine.tram.pmrRampProgress ?? 0,
+      boardingActive: Boolean(engine.tram.pmrBoardingActive),
+      boardingProgress: engine.tram.pmrBoardingProgress ?? 0,
+      pmrWaiting: Boolean(atStation?.pmrWaiting && !atStation?.pmrBoardedThisStop && pmrDoorsOpen),
+      door1Open: pmrDoorsOpen,
+      dt,
+    });
+    engine.tram.pmrRampState = pmrRes.rampState;
+    engine.tram.pmrRampProgress = pmrRes.rampProgress;
+    engine.tram.pmrBoardingActive = pmrRes.boardingActive;
+    engine.tram.pmrBoardingProgress = pmrRes.boardingProgress;
+    if (pmrRes.boardingJustCompleted && atStation) {
+      atStation.pmrWaiting = false;
+      atStation.pmrBoardedThisStop = true;
+      engine.tram.passengerCount = Math.min(
+        engine.tram.maxPassengers,
+        engine.tram.passengerCount + 1
+      );
+      engine.pushToast('Passager PMR embarqué — vous pouvez rentrer la palette.', 'INFO');
+    }
+
+    if (engine.lineId === 'T14') {
+      const limitNowKmh = getSpeedLimitAt(engine.speedZones, engine.tram.s);
+      engine.tram.kvbWarning = shouldTriggerKvbOverspeedWarning({
+        voltageMode: engine.tram.voltageMode ?? '25kV',
+        speedKmh: engine.tram.speedKmh,
+        limitKmh: limitNowKmh,
+      });
+      // Détection des zones SPT / changement 25kV ↔ 750V
+      for (const z of engine.powerSections) {
+        const inside = engine.tram.s >= z.startS && engine.tram.s <= z.endS;
+        if (!inside) {
+          z.triggeredThisPass = false;
+          continue;
+        }
+        if (z.triggeredThisPass) continue;
+        z.triggeredThisPass = true;
+        const evalRes = evaluatePowerSectionEntry({
+          zone: z,
+          throttleCommand: engine.tram.throttleCommand,
+          currentVoltageMode: engine.tram.voltageMode ?? '25kV',
+          speedKmh: engine.tram.speedKmh,
+        });
+        if (z.kind === 'CHANGEOVER_25KV_750V') {
+          engine.tram.targetVoltageMode = evalRes.newTargetVoltageMode;
+          if (!evalRes.tripped) {
+            engine.pushToast(
+              `Zone de changement de tension franchie (${evalRes.newVoltageMode === '25kV' ? '25 kV' : '750 V'}).`,
+              'INFO'
+            );
+          }
+        }
+        if (evalRes.tripped) {
+          engine.tram.djTripped = true;
+          engine.tram.djTripReason = evalRes.reason;
+          engine.tram.djArcFlashTimer = evalRes.arcTriggered ? 0.85 : 0;
+          if (evalRes.arcTriggered) {
+            const arcAudio = engine.getPlayerTramSpatialAudio(90);
+            if (arcAudio.gain > 0.02) audioEngine.playWheelSlipChirp(arcAudio.gain, arcAudio.pan);
+          }
+          engine.pushToast(
+            `DISJONCTEUR DÉCLENCHÉ : ${evalRes.reason ?? 'coupure traction'}. Mettez à 0 et réarmez le DJ.`,
+            'CRITICAL'
+          );
+        }
+      }
+    } else {
+      engine.tram.kvbWarning = false;
+    }
 
     engine.prevTramS = engine.tram.s;
     const termS = engine.getActiveTerminusS();
@@ -1646,7 +1762,8 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     if (engine.tram.activeCab === 'A') {
       while (
         engine.nextStationIndex < engine.stations.length - 1 &&
-        engine.tram.s > engine.stations[engine.nextStationIndex].s + 28
+        (engine.tram.s > engine.stations[engine.nextStationIndex].s + 28 ||
+          (engine.t14ExpressMode && engine.stations[engine.nextStationIndex].isSkippedExpress))
       ) {
         engine.nextStationIndex += 1;
       }
@@ -1723,7 +1840,8 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       const tramLenB = engine.getTramLengthM();
       while (
         engine.nextStationIndex > 0 &&
-        engine.tram.s < engine.stations[engine.nextStationIndex].s - tramLenB - 28
+        (engine.tram.s < engine.stations[engine.nextStationIndex].s - tramLenB - 28 ||
+          (engine.t14ExpressMode && engine.stations[engine.nextStationIndex].isSkippedExpress))
       ) {
         engine.nextStationIndex -= 1;
       }
@@ -2093,6 +2211,50 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
     }
     if (engine.tram.passengerAlarmActive && engine.tram.speedKmh < 1.0) {
       engine.tram.passengerAlarmActive = false;
+    }
+    // Conduite autonome T14 : gestion DJ, tension 25kV/750V, désembuage, palette PMR & défaut aiguillage
+    if (engine.lineId === 'T14') {
+      if ((engine.tram.windshieldFog ?? 0) > 0.35 && !engine.tram.defoggerOn) {
+        engine.tram.defoggerOn = true;
+      }
+      if (engine.tram.djTripped) {
+        engine.tram.throttleCommand = 0;
+        engine.tram.notch = 0;
+        engine.resetCircuitBreaker();
+      }
+      const dirSignAi = engine.tram.activeCab === 'A' ? 1 : -1;
+      for (const z of engine.powerSections) {
+        const distAhead = dirSignAi > 0 ? z.startS - engine.tram.s : engine.tram.s - z.endS;
+        if (distAhead >= -4 && distAhead <= 38) {
+          if (z.kind === 'CHANGEOVER_25KV_750V' && engine.tram.voltageMode !== z.toVoltage) {
+            engine.tram.voltageMode = z.toVoltage;
+            engine.tram.targetVoltageMode = z.toVoltage;
+          }
+          if (engine.tram.throttleCommand > 0 && engine.tram.speedKmh > 12) {
+            engine.tram.throttleCommand = 0;
+            engine.tram.notch = 0;
+          }
+        }
+      }
+      for (const sw of engine.manualSwitchFaults) {
+        if (sw.state === 'FAULTED') {
+          const distSw = dirSignAi > 0 ? sw.s - engine.tram.s : engine.tram.s - sw.s;
+          if (distSw >= 0 && distSw <= 16 && engine.tram.speedKmh < 1.2) {
+            engine.throwManualSwitch(sw.id);
+          }
+        }
+      }
+      const stAtAi = engine.findPlatformAtTram();
+      if (stAtAi && stAtAi.pmrWaiting && !stAtAi.pmrBoardedThisStop && engine.tram.doorState === 'OPEN') {
+        if ((engine.tram.pmrRampState ?? 'RETRACTED') === 'RETRACTED') {
+          engine.togglePmrRamp();
+        }
+      } else if (
+        (engine.tram.pmrRampState ?? 'RETRACTED') === 'DEPLOYED' &&
+        !engine.tram.pmrBoardingActive
+      ) {
+        engine.togglePmrRamp();
+      }
     }
     engine.resetVacma(false);
 

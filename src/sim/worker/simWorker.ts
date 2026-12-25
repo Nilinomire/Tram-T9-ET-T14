@@ -47,6 +47,9 @@ const FULL_SIEL_METHODS = new Set([
   'teleportWalkToStation',
   'setSandboxStartMinute',
   'recalculateAllSignals',
+  'setT14Mission',
+  'triggerManualSwitchFault',
+  'throwManualSwitch',
 ]);
 
 function checkGeometryChanged(): boolean {

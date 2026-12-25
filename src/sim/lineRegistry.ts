@@ -16,22 +16,27 @@ import {
   buildT14RouteData,
   getT14HeadwayMinutesAtHour,
   getT14OppositeTrackOffsetAt,
+  T14_MISSION_META,
   T14_STATIONS,
   T14_TOTAL_LINE_LENGTH_M,
 } from './t14LineData';
 import {
   Direction,
   LineId,
+  ManualSwitchFault,
   OrlyDepotSignal,
+  PowerSectionZone,
   RailStructureLandmark,
   RouteStation,
   SceneryTheme,
   SpeedZone,
   StationDef,
+  T14MissionCode,
   TerminusSwitchSignal,
   TrackSegment,
   TrackSign,
   IntersectionState,
+  VoltageMode,
 } from './types';
 
 export interface LineConfig {
@@ -85,20 +90,20 @@ export const LINE_REGISTRY: Record<LineId, LineConfig> = {
   T14: {
     id: 'T14',
     shortCode: 'T14',
-    fullName: 'Tram-train T14 · Esbly – Crécy-la-Chapelle',
-    routeLabel: 'Esbly ↔ Crécy-la-Chapelle',
+    fullName: 'Tram-train T14 · Esbly – Crécy / Chessy',
+    routeLabel: 'Crécy ↔ Esbly ↔ MLV – Chessy',
     colorHex: '#00A88F',
     accentHex: '#2DD4BF',
-    rollingStockName: 'Alstom Citadis Dualis U 53600 (42 m · 4 caisses)',
-    rollingStockShort: 'Citadis Dualis · 42 m',
+    rollingStockName: 'Alstom Citadis Dualis U 53600 (42 m · 4 caisses bi-mode)',
+    rollingStockShort: 'Citadis Dualis · 25kV/750V',
     tramLengthM: 42,
     moduleCount: 4,
     isSingleTrack: true,
     hasDepotAndTiroirs: false,
     totalLengthM: T14_TOTAL_LINE_LENGTH_M,
-    lengthLabel: '9,9 km · 5 gares',
-    topologyLabel: 'Voie unique intégrale · 7 Passages à niveau (PN)',
-    defaultHeadwayMin: 30,
+    lengthLabel: '18,9 km · 10 gares (en Y)',
+    topologyLabel: '25 kV Ferroviaire (évitement Couilly) & 750 V Urbain (Chessy)',
+    defaultHeadwayMin: 15,
     stations: T14_STATIONS,
     southboundLabel: 'Vers Crécy-la-Chapelle',
     northboundLabel: 'Vers Esbly (Ligne P)',
@@ -117,6 +122,9 @@ export interface GenericBuiltRoute {
   speedZones: SpeedZone[];
   segments: TrackSegment[];
   structures: RailStructureLandmark[];
+  powerSections?: PowerSectionZone[];
+  manualSwitchFaults?: ManualSwitchFault[];
+  initialVoltageMode?: VoltageMode;
   routeLengthM: number;
   startS: number;
 }
@@ -128,15 +136,20 @@ export function getLineConfig(lineId: LineId): LineConfig {
 export function buildRouteForLine(
   lineId: LineId,
   direction: Direction,
-  startStationOrder = 0
+  startStationOrder = 0,
+  t14MissionCode: T14MissionCode = 'T14-A',
+  t14ExpressMode = false
 ): GenericBuiltRoute {
   if (lineId === 'T14') {
-    return buildT14RouteData(direction, startStationOrder);
+    return buildT14RouteData(direction, startStationOrder, t14MissionCode, t14ExpressMode);
   }
   const t9 = buildT9RouteData(direction, startStationOrder);
   return {
     ...t9,
     structures: [],
+    powerSections: [],
+    manualSwitchFaults: [],
+    initialVoltageMode: '750V',
   };
 }
 
@@ -153,10 +166,11 @@ export function getOppositeTrackCenterOffsetForLine(
 
 export function getHeadwayMinutesAtHourForLine(
   lineId: LineId,
-  hour24: number
+  hour24: number,
+  t14MissionCode: T14MissionCode = 'T14-A'
 ): number {
   if (lineId === 'T14') {
-    return getT14HeadwayMinutesAtHour(hour24);
+    return getT14HeadwayMinutesAtHour(hour24, t14MissionCode);
   }
   return getT9HeadwayMinutesAtHour(hour24);
 }
@@ -174,15 +188,23 @@ export function getSceneryLabelForTheme(theme: SceneryTheme): string {
     case 'AIRPORT_CORRIDOR':
       return "Corridor Aéroport d'Orly";
     case 'ESBLY_GARE_P':
-      return 'Gare d’Esbly · Correspondance Ligne P';
+      return 'Gare d’Esbly · Bifurcation & Ligne P';
     case 'CANAL_CHALIFERT':
-      return 'Canal de Meaux à Chalifert · Pont métallique';
+      return 'Canal de Meaux à Chalifert · Passerelle';
     case 'VALLEE_GRAND_MORIN':
-      return 'Vallée du Grand Morin · Voie unique';
+      return 'Vallée du Grand Morin · 25 kV';
     case 'BRIE_VILLAGE':
       return 'Bourg briard · Montry / Couilly';
+    case 'FOREST_BRIE':
+      return 'Forêt briarde · Section 25 kV';
     case 'CRECY_HISTORIQUE':
-      return 'Crécy-la-Chapelle · Terminus historique';
+      return 'Crécy-la-Chapelle · Terminus Nord-Est';
+    case 'SUBURBAN_AVENUE':
+      return 'Avenue périurbaine · Site propre 750 V';
+    case 'VAL_DEUROPE_MALL':
+      return "Val d'Europe – Serris · Pôle commercial & RER A";
+    case 'CHESSY_PARVIS':
+      return 'Marne-la-Vallée – Chessy · Parvis RER A / TGV / Ouigo';
   }
 }
 
@@ -194,4 +216,5 @@ export {
   getScheduledTimeAtPosition,
   getSmoothCurvatureAt,
   getSpeedLimitAt,
+  T14_MISSION_META,
 };

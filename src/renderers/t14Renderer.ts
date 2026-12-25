@@ -366,6 +366,8 @@ export function drawT14SaloonPisTexture(
     distToNextM?: number;
     progressFrac?: number;
     departureCountdownLabel?: string | null;
+    missionCode?: string | null;
+    isExpress?: boolean;
   }
 ): HTMLCanvasElement {
   let canvas = t14TextureCache.get('t14_pis_canvas');
@@ -410,29 +412,39 @@ export function drawT14SaloonPisTexture(
   c.fillStyle = '#5EEAD4';
   c.fillRect(0, 40, w, 2);
 
-  // Badge T14
+  // Badge T14 / Mission (T14-A, T14-B, T14-C)
+  const missionLabel = extras?.missionCode || 'T14';
+  const badgeW = missionLabel.length > 3 ? 78 : 56;
   c.fillStyle = '#FFFFFF';
   c.beginPath();
-  c.roundRect(12, 7, 56, 28, 6);
+  c.roundRect(12, 7, badgeW, 28, 6);
   c.fill();
-  c.fillStyle = T14_COLORS.lineTurquoise;
-  c.font = '900 20px "Outfit", sans-serif';
+  c.fillStyle = extras?.isExpress ? '#D97706' : T14_COLORS.lineTurquoise;
+  c.font = missionLabel.length > 3 ? '900 17px "Outfit", sans-serif' : '900 20px "Outfit", sans-serif';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText('T14', 40, 22);
+  c.fillText(missionLabel, 12 + badgeW * 0.5, 22);
 
   // Direction label
   c.fillStyle = '#CCFBF1';
   c.font = '700 12px "Outfit", sans-serif';
   c.textAlign = 'left';
-  c.fillText(extras?.serviceModeLabel ? 'INFORMATION' : 'DIRECTION', 80, 14);
+  c.fillText(
+    extras?.serviceModeLabel
+      ? 'INFORMATION'
+      : extras?.isExpress
+        ? 'DIRECTION · DIRECT'
+        : 'DIRECTION',
+    badgeW + 24,
+    14
+  );
   c.fillStyle = '#FFFFFF';
   c.font = '800 18px "Outfit", sans-serif';
   c.fillText(
     extras?.serviceModeLabel ? 'RAME NON ACCESSIBLE' : destName.toUpperCase(),
-    80,
+    badgeW + 24,
     29,
-    w - 230
+    w - 250
   );
 
   // Clock
@@ -624,9 +636,133 @@ export function drawT14ScenerySlice(
   const sNext = sPos + 24;
   const isVillage =
     theme === 'ESBLY_GARE_P' || theme === 'BRIE_VILLAGE' || theme === 'CRECY_HISTORIQUE';
+  const isUrbanChessy =
+    theme === 'SUBURBAN_AVENUE' || theme === 'VAL_DEUROPE_MALL' || theme === 'CHESSY_PARVIS';
+  const isForestBrie = theme === 'FOREST_BRIE';
 
   const shade = (r: number, g: number, b: number) =>
     `rgb(${Math.round(r * dayFactor)}, ${Math.round(g * dayFactor)}, ${Math.round(b * dayFactor)})`;
+
+  // 0. Branche moderne 750 V (Esbly ↔ MLV-Chessy) : avenue urbaine, galeries Val d'Europe, parvis Chessy
+  if (isUrbanChessy) {
+    const roadX0 = side * 6.5;
+    const roadX1 = side * 14.5;
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(Math.min(roadX0, roadX1), 0.015, sNext),
+        cam.projectRaw(Math.max(roadX0, roadX1), 0.015, sNext),
+        cam.projectRaw(Math.max(roadX0, roadX1), 0.015, sPos),
+        cam.projectRaw(Math.min(roadX0, roadX1), 0.015, sPos),
+      ],
+      theme === 'CHESSY_PARVIS' ? shade(192, 186, 178) : shade(64, 70, 82)
+    );
+    const bX = side * 15.5;
+    const bD = 9.0;
+    const bH =
+      theme === 'VAL_DEUROPE_MALL'
+        ? 11.5
+        : theme === 'CHESSY_PARVIS'
+          ? 13.5
+          : 7.5 + hash * 4.5;
+    const facadeCol =
+      theme === 'VAL_DEUROPE_MALL'
+        ? shade(226, 220, 210)
+        : theme === 'CHESSY_PARVIS'
+          ? shade(205, 218, 232)
+          : shade(196, 200, 206);
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(bX, 0, sPos + 20),
+        cam.projectRaw(bX, bH, sPos + 20),
+        cam.projectRaw(bX, bH, sPos + 2),
+        cam.projectRaw(bX, 0, sPos + 2),
+      ],
+      facadeCol
+    );
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(Math.min(bX, bX + side * bD), bH, sPos + 20),
+        cam.projectRaw(Math.max(bX, bX + side * bD), bH, sPos + 20),
+        cam.projectRaw(Math.max(bX, bX + side * bD), bH, sPos + 2),
+        cam.projectRaw(Math.min(bX, bX + side * bD), bH, sPos + 2),
+      ],
+      shade(108, 122, 138)
+    );
+    // Bandeau vitré moderne
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(bX - side * 0.05, 2.2, sPos + 19),
+        cam.projectRaw(bX - side * 0.05, bH * 0.65, sPos + 19),
+        cam.projectRaw(bX - side * 0.05, bH * 0.65, sPos + 3),
+        cam.projectRaw(bX - side * 0.05, 2.2, sPos + 3),
+      ],
+      daylight < 0.6 ? 'rgba(253,230,138,0.48)' : 'rgba(56,189,248,0.34)'
+    );
+    // Lampadaire urbain moderne
+    if (hash > 0.35) {
+      drawClippedLine(
+        ctx,
+        cam,
+        cam.projectRaw(side * 6.0, 0, sPos + 12),
+        cam.projectRaw(side * 6.0, 6.2, sPos + 12),
+        shade(100, 116, 139),
+        2.0
+      );
+    }
+    return;
+  }
+
+  // 0b. Forêt dense de la Brie sur la branche 25 kV
+  if (isForestBrie) {
+    const fX0 = side * 6.0;
+    const fX1 = side * 34.0;
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(Math.min(fX0, fX1), 0.01, sNext),
+        cam.projectRaw(Math.max(fX0, fX1), 0.01, sNext),
+        cam.projectRaw(Math.max(fX0, fX1), 0.01, sPos),
+        cam.projectRaw(Math.min(fX0, fX1), 0.01, sPos),
+      ],
+      shade(38, 72, 34)
+    );
+    for (let k = 0; k < 2; k++) {
+      const tx = side * (7.2 + k * 5.2 + hash * 2.1);
+      const ts = sPos + 5 + k * 11;
+      const tBase = cam.project(tx, 0.05, ts);
+      const tTop = cam.project(tx, 10.5 + hash2 * 5.0, ts);
+      if (tBase && tTop && tBase.scale > 0.35) {
+        ctx.strokeStyle = shade(56, 38, 24);
+        ctx.lineWidth = Math.max(1.2, tBase.scale * 0.25);
+        ctx.beginPath();
+        ctx.moveTo(tBase.x, tBase.y);
+        ctx.lineTo(tTop.x, tTop.y + Math.abs(tBase.y - tTop.y) * 0.35);
+        ctx.stroke();
+        ctx.fillStyle = k === 0 ? shade(28, 76, 38) : shade(38, 92, 46);
+        ctx.beginPath();
+        ctx.ellipse(
+          tTop.x,
+          tTop.y + Math.abs(tBase.y - tTop.y) * 0.3,
+          tBase.scale * 3.4,
+          Math.abs(tBase.y - tTop.y) * 0.45,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+    }
+    return;
+  }
 
   // 1. Parcelles agricoles / prairies de la Brie & haies bocagères à l'arrière-plan (x = ±24..±46m)
   if (!isVillage && hash2 > 0.35) {
@@ -1414,6 +1550,70 @@ export function drawT14Structure3D(
         ],
         '#94A3B8'
       );
+    }
+  } else if (kind === 'VAL_DEUROPE_COMPLEX' || kind === 'CHESSY_PLAZA') {
+    const isChessy = kind === 'CHESSY_PLAZA';
+    const canopyY = isChessy ? 8.2 : 6.8;
+    // Grande verrière / auvent moderne côté pôle RER A / TGV / Centre commercial
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(-14, canopyY, endS),
+        cam.projectRaw(14, canopyY, endS),
+        cam.projectRaw(14, canopyY, startS),
+        cam.projectRaw(-14, canopyY, startS),
+      ],
+      isChessy ? 'rgba(56, 189, 248, 0.38)' : 'rgba(251, 191, 36, 0.28)'
+    );
+    // Arche d'entrée frontale
+    drawClippedLine(
+      ctx,
+      cam,
+      cam.projectRaw(-14, 0, startS),
+      cam.projectRaw(-14, canopyY, startS),
+      '#CBD5E1',
+      4.5
+    );
+    drawClippedLine(
+      ctx,
+      cam,
+      cam.projectRaw(14, 0, startS),
+      cam.projectRaw(14, canopyY, startS),
+      '#CBD5E1',
+      4.5
+    );
+    drawClippedLine(
+      ctx,
+      cam,
+      cam.projectRaw(-14, canopyY, startS),
+      cam.projectRaw(14, canopyY, startS),
+      isChessy ? '#38BDF8' : '#F59E0B',
+      4.5
+    );
+    // Panneau totem RER A / TGV / Val d'Europe
+    const signP = cam.project(0, canopyY + 1.4, (startS + endS) * 0.5);
+    if (signP && signP.scale > 0.6) {
+      ctx.save();
+      ctx.fillStyle = isChessy ? '#0F172A' : '#1E293B';
+      const sw = Math.max(88, signP.scale * 9);
+      const sh = Math.max(22, signP.scale * 2.2);
+      ctx.beginPath();
+      ctx.roundRect(signP.x - sw * 0.5, signP.y - sh * 0.5, sw, sh, 6);
+      ctx.fill();
+      ctx.strokeStyle = isChessy ? '#38BDF8' : '#F59E0B';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `800 ${Math.max(10, Math.round(sh * 0.54))}px "Outfit", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        isChessy ? 'MLV–CHESSY · RER A · TGV' : "VAL D'EUROPE · RER A",
+        signP.x,
+        signP.y
+      );
+      ctx.restore();
     }
   }
 }

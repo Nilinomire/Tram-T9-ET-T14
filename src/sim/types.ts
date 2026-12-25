@@ -15,6 +15,33 @@ export type RealismLevel = 'CALM' | 'REALISTIC' | 'INTENSE';
 export type WeatherMode = 'DRY' | 'LIGHT_RAIN' | 'STORM' | 'FOG' | 'ICE' | 'DYNAMIC';
 export type ActiveWeather = 'DRY' | 'LIGHT_RAIN' | 'STORM' | 'FOG' | 'ICE';
 
+export type T14MissionCode = 'T14-A' | 'T14-B' | 'T14-C';
+export type VoltageMode = '25kV' | '750V';
+export type PmrRampState = 'RETRACTED' | 'DEPLOYING' | 'DEPLOYED' | 'RETRACTING';
+
+export interface PowerSectionZone {
+  id: string;
+  kind: 'CHANGEOVER_25KV_750V' | 'SECTIONING_SPT';
+  startS: number;
+  endS: number;
+  signS: number;
+  fromVoltage: VoltageMode;
+  toVoltage: VoltageMode;
+  label: string;
+  triggeredThisPass?: boolean;
+}
+
+export interface ManualSwitchFault {
+  id: string;
+  name: string;
+  s: number;
+  lateralX: number;
+  stationId: string;
+  targetBranch: 'CRECY' | 'CHESSY' | 'MAIN';
+  state: 'NORMAL' | 'FAULTED' | 'THROWN';
+  faultReason?: string;
+}
+
 export type SceneryTheme =
   | 'PARIS_HAUSSMANN'
   | 'PARIS_13E_DALLE'
@@ -25,7 +52,11 @@ export type SceneryTheme =
   | 'CANAL_CHALIFERT'
   | 'VALLEE_GRAND_MORIN'
   | 'BRIE_VILLAGE'
-  | 'CRECY_HISTORIQUE';
+  | 'FOREST_BRIE'
+  | 'CRECY_HISTORIQUE'
+  | 'SUBURBAN_AVENUE'
+  | 'VAL_DEUROPE_MALL'
+  | 'CHESSY_PARVIS';
 
 export interface RailStructureLandmark {
   id: string;
@@ -34,7 +65,9 @@ export interface RailStructureLandmark {
     | 'CANAL_BRIDGE'
     | 'D5D_VIADUCT'
     | 'A4_VIADUCT'
-    | 'MORIN_RIVER_BRIDGE';
+    | 'MORIN_RIVER_BRIDGE'
+    | 'CHESSY_PLAZA'
+    | 'VAL_DEUROPE_COMPLEX';
   label: string;
   startS: number;
   endS: number;
@@ -128,7 +161,16 @@ export type IntersectionPhase =
 export interface TrackSign {
   id: string;
   s: number;
-  kind: 'GONG' | 'STOP_45M' | 'SWITCH_AHEAD' | 'TIROIR_STOP';
+  kind:
+    | 'GONG'
+    | 'STOP_45M'
+    | 'SWITCH_AHEAD'
+    | 'TIROIR_STOP'
+    | 'VOLTAGE_CHANGE'
+    | 'SPT_CUT'
+    | 'SNCF_CARRE'
+    | 'SNCF_AVERT'
+    | 'TIV_LIMIT';
   label: string;
   lateralX?: number;
   faceDir?: 1 | -1;
@@ -149,6 +191,10 @@ export interface StationDef {
   platformPassengers: number;
   paxPer30Sec: number;
   announcementNote?: string;
+  branchId?: 'HUB' | 'CRECY' | 'CHESSY';
+  voltageZone?: VoltageMode;
+  hasTourists?: boolean;
+  hasPassingLoop?: boolean;
 }
 
 export interface RouteStation {
@@ -176,6 +222,13 @@ export interface RouteStation {
   paxAccumOppTimerSec?: number;
   lastServedSimSec: number;
   lastServedOppSimSec?: number;
+  branchId?: 'HUB' | 'CRECY' | 'CHESSY';
+  voltageZone?: VoltageMode;
+  hasTourists?: boolean;
+  hasPassingLoop?: boolean;
+  pmrWaiting?: boolean;
+  pmrBoardedThisStop?: boolean;
+  isSkippedExpress?: boolean;
 }
 
 export interface SpeedZone {
@@ -570,6 +623,28 @@ export interface TramState {
   cabBDoorOpen?: boolean;
   cabADoorOpening?: number; // 0 (closed) .. 1 (open)
   cabBDoorOpening?: number; // 0 (closed) .. 1 (open)
+  /** T14 Dual-Voltage & Tram-Train Systems */
+  voltageMode?: VoltageMode;
+  targetVoltageMode?: VoltageMode;
+  djTripped?: boolean;
+  djTripReason?: string | null;
+  djArcFlashTimer?: number;
+  /** Windshield Defogging */
+  defoggerOn?: boolean;
+  windshieldFog?: number; // 0..1
+  /** PMR Wheelchair Ramp (Door 1) */
+  pmrRampState?: PmrRampState;
+  pmrRampProgress?: number; // 0..1
+  pmrBoardingActive?: boolean;
+  pmrBoardingProgress?: number; // 0..1
+  /** Bonus realism: Cruise Limiter (VI) & High Beams */
+  cruiseControlKmh?: number | null;
+  highBeamsOn?: boolean;
+  /** KVB / Overspeed rail warning in 25kV mode */
+  kvbWarning?: boolean;
+  /** Active T14 Mission metadata */
+  t14MissionCode?: T14MissionCode;
+  t14ExpressMode?: boolean;
 }
 
 export interface CabMotionState {
@@ -805,10 +880,12 @@ export interface InteractActionInfo {
     | 'MANUAL_CLOSE_DOOR'
     | 'PRESS_DOOR_BUTTON'
     | 'SIT_DOWN'
-    | 'STAND_UP';
+    | 'STAND_UP'
+    | 'THROW_MANUAL_SWITCH';
   distanceM: number;
   doorSide?: DoorSide;
   doorIndex?: number;
+  switchId?: string;
 }
 
 export interface SimulationSnapshot {
@@ -818,6 +895,24 @@ export interface SimulationSnapshot {
   lineAccentHex: string;
   rollingStockName: string;
   isSingleTrack: boolean;
+  t14MissionCode?: T14MissionCode;
+  t14ExpressMode?: boolean;
+  powerSections?: PowerSectionZone[];
+  nextPowerSection?: {
+    kind: PowerSectionZone['kind'];
+    distanceM: number;
+    toVoltage: VoltageMode;
+    label: string;
+  } | null;
+  manualSwitchFaults?: ManualSwitchFault[];
+  activeManualSwitchFault?: {
+    id: string;
+    name: string;
+    distanceM: number;
+    targetBranch: ManualSwitchFault['targetBranch'];
+    reason?: string;
+  } | null;
+  shoulderStopErrorM?: number | null;
   structures: RailStructureLandmark[];
   status: 'BRIEFING' | 'RUNNING' | 'PAUSED' | 'FINISHED';
   direction: Direction;

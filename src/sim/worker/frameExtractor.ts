@@ -144,6 +144,10 @@ export function extractWorkerRenderFrame(
     lastTrack1DepartSimSec: engine.lastTrack1DepartSimSec,
     lastTrack2DepartSimSec: engine.lastTrack2DepartSimSec,
     effectiveHeadwayPhysicalSec: engine.getEffectiveHeadwayPhysicalSec(),
+    t14MissionCode: engine.t14MissionCode,
+    t14ExpressMode: engine.t14ExpressMode,
+    powerSections: engine.powerSections,
+    manualSwitchFaults: engine.manualSwitchFaults,
   };
 
   return {

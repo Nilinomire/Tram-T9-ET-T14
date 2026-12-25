@@ -1561,22 +1561,102 @@ export function drawTrackSignImpl(renderer: CabViewRenderer, ctx: CanvasRenderin
                 c.textBaseline = 'middle';
                 c.fillText('TIROIR', w * 0.5, h * 0.52);
               })
-            : renderer.getWorldSignTexture('SIGN:AIG', 128, 128, (c, w, h) => {
-                c.clearRect(0, 0, w, h);
-                c.translate(w * 0.5, h * 0.5);
-                c.rotate(Math.PI / 4);
-                c.fillStyle = '#0F172A';
-                c.fillRect(-42, -42, 84, 84);
-                c.strokeStyle = '#F59E0B';
-                c.lineWidth = 7;
-                c.strokeRect(-42, -42, 84, 84);
-                c.rotate(-Math.PI / 4);
-                c.fillStyle = '#F59E0B';
-                c.font = '800 34px "JetBrains Mono", monospace';
-                c.textAlign = 'center';
-                c.textBaseline = 'middle';
-                c.fillText('AIG', 0, 2);
-              });
+            : sign.kind === 'VOLTAGE_CHANGE'
+              ? (() => {
+                  const lbl = sign.label ?? '25kV';
+                  return renderer.getWorldSignTexture(`SIGN:VOLT:${lbl}`, 192, 120, (c, w, h) => {
+                    c.fillStyle = '#0B172A';
+                    c.fillRect(0, 0, w, h);
+                    c.strokeStyle = '#2DD4BF';
+                    c.lineWidth = 10;
+                    c.strokeRect(5, 5, w - 10, h - 10);
+                    c.fillStyle = '#FACC15';
+                    c.font = '900 32px "JetBrains Mono", monospace';
+                    c.textAlign = 'center';
+                    c.textBaseline = 'middle';
+                    c.fillText('CHG TENSION', w * 0.5, h * 0.3);
+                    c.fillStyle = '#5EEAD4';
+                    c.font = '900 42px "JetBrains Mono", monospace';
+                    c.fillText(lbl, w * 0.5, h * 0.68);
+                  });
+                })()
+              : sign.kind === 'SPT_CUT'
+                ? renderer.getWorldSignTexture('SIGN:SPT_CUT', 160, 128, (c, w, h) => {
+                    c.fillStyle = '#0369A1';
+                    c.fillRect(0, 0, w, h);
+                    c.strokeStyle = '#F8FAFC';
+                    c.lineWidth = 10;
+                    c.strokeRect(5, 5, w - 10, h - 10);
+                    c.fillStyle = '#FFFFFF';
+                    c.font = '900 36px "JetBrains Mono", monospace';
+                    c.textAlign = 'center';
+                    c.textBaseline = 'middle';
+                    c.fillText('COUPER', w * 0.5, h * 0.36);
+                    c.font = '900 30px "JetBrains Mono", monospace';
+                    c.fillStyle = '#BAE6FD';
+                    c.fillText('COURANT', w * 0.5, h * 0.7);
+                  })
+                : sign.kind === 'TIV_LIMIT'
+                  ? (() => {
+                      const lbl = sign.label ?? '70';
+                      return renderer.getWorldSignTexture(`SIGN:TIV:${lbl}`, 144, 144, (c, w, h) => {
+                        c.clearRect(0, 0, w, h);
+                        c.translate(w * 0.5, h * 0.5);
+                        c.rotate(Math.PI / 4);
+                        c.fillStyle = '#FACC15';
+                        c.fillRect(-48, -48, 96, 96);
+                        c.strokeStyle = '#0F172A';
+                        c.lineWidth = 8;
+                        c.strokeRect(-48, -48, 96, 96);
+                        c.rotate(-Math.PI / 4);
+                        c.fillStyle = '#0F172A';
+                        c.font = '900 44px "JetBrains Mono", monospace';
+                        c.textAlign = 'center';
+                        c.textBaseline = 'middle';
+                        c.fillText(lbl, 0, 2);
+                      });
+                    })()
+                  : sign.kind === 'SNCF_AVERT'
+                    ? renderer.getWorldSignTexture('SIGN:SNCF_AVERT', 128, 128, (c, w, h) => {
+                        c.fillStyle = '#0F172A';
+                        c.fillRect(0, 0, w, h);
+                        c.strokeStyle = '#CBD5E1';
+                        c.lineWidth = 6;
+                        c.strokeRect(4, 4, w - 8, h - 8);
+                        c.fillStyle = '#F59E0B';
+                        c.beginPath();
+                        c.arc(w * 0.5, h * 0.5, 36, 0, Math.PI * 2);
+                        c.fill();
+                      })
+                    : sign.kind === 'SNCF_CARRE'
+                      ? renderer.getWorldSignTexture('SIGN:SNCF_CARRE', 128, 128, (c, w, h) => {
+                          c.fillStyle = '#0F172A';
+                          c.fillRect(0, 0, w, h);
+                          c.strokeStyle = '#F8FAFC';
+                          c.lineWidth = 8;
+                          c.strokeRect(4, 4, w - 8, h - 8);
+                          c.fillStyle = '#EF4444';
+                          c.beginPath();
+                          c.arc(w * 0.34, h * 0.34, 18, 0, Math.PI * 2);
+                          c.arc(w * 0.66, h * 0.66, 18, 0, Math.PI * 2);
+                          c.fill();
+                        })
+                      : renderer.getWorldSignTexture('SIGN:AIG', 128, 128, (c, w, h) => {
+                          c.clearRect(0, 0, w, h);
+                          c.translate(w * 0.5, h * 0.5);
+                          c.rotate(Math.PI / 4);
+                          c.fillStyle = '#0F172A';
+                          c.fillRect(-42, -42, 84, 84);
+                          c.strokeStyle = '#F59E0B';
+                          c.lineWidth = 7;
+                          c.strokeRect(-42, -42, 84, 84);
+                          c.rotate(-Math.PI / 4);
+                          c.fillStyle = '#F59E0B';
+                          c.font = '800 34px "JetBrains Mono", monospace';
+                          c.textAlign = 'center';
+                          c.textBaseline = 'middle';
+                          c.fillText('AIG', 0, 2);
+                        });
 
     const faceS = sign.s + faceDir * (depthHalf + 0.005);
     renderer.drawTexturedQuadCross(

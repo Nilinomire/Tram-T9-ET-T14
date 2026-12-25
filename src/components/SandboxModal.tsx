@@ -52,6 +52,7 @@ interface SandboxModalProps {
   onSpawnAiTram: (kind: 'BEHIND' | 'OPPOSITE') => void;
   onSpawnIncident: (kind: BackgroundIncidentKind) => void;
   onClearAllIncidents: () => void;
+  onTriggerSwitchFault?: () => void;
 }
 
 const TIME_PRESETS: { label: string; tag: string; minute: number }[] = [
@@ -92,6 +93,7 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
   onSpawnAiTram,
   onSpawnIncident,
   onClearAllIncidents,
+  onTriggerSwitchFault,
 }) => {
   const [selectedStationIdx, setSelectedStationIdx] = useState(() =>
     Math.max(0, Math.min(snapshot.stations.length - 1, snapshot.nextStationIndex))
@@ -586,6 +588,18 @@ export const SandboxModal: React.FC<SandboxModalProps> = ({
                   {inc.label}
                 </button>
               ))}
+              {snapshot.lineId === 'T14' && onTriggerSwitchFault && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTriggerSwitchFault();
+                    onClose();
+                  }}
+                  className="rounded-lg border border-teal-400/50 bg-teal-950/50 px-3 py-1.5 text-[11px] font-semibold text-teal-200 transition hover:bg-teal-900/60"
+                >
+                  Défaut aiguillage manuel
+                </button>
+              )}
             </div>
           </section>
         </div>
