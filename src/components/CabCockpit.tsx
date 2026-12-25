@@ -458,7 +458,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           : Math.abs(engine.tram.speedKmh) > 8 && engine.tram.doorState === 'CLOSED'
             ? 180
             : 110;
-        const renderMirrorThisFrame = isFrozenStatus || now - lastMirrorRenderMs >= mirrorIntervalMs;
+        const renderMirrorThisFrame =
+          engine.tram.controlMode === 'DRIVING' &&
+          (isFrozenStatus || now - lastMirrorRenderMs >= mirrorIntervalMs);
         if (sideCamCanvasRef.current && renderMirrorThisFrame) {
           lastMirrorRenderMs = now;
           const sideCamSurface = ensureCanvasSurface(
@@ -513,8 +515,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       }
 
       uiSyncAccum += dt;
-      // Limite stricte des mises à jour d'état React (HUD / pupitre / SAEIV) à 10 Hz maximum
-      const uiInterval = isFastScale ? 0.1 : 0.2;
+      // Limite stricte des mises à jour d'état React (HUD / pupitre / SAEIV) pour limiter les saccades
+      const uiInterval = isFastScale ? 0.12 : 0.25;
       if (uiSyncRequestedRef.current || (!isFrozenStatus && uiSyncAccum >= uiInterval)) {
         uiSyncAccum = 0;
         uiSyncRequestedRef.current = false;

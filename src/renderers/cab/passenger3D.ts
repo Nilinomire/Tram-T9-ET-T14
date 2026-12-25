@@ -17,12 +17,20 @@ const SKIN_PALETTE = ['#FDBA74', '#E0AC69', '#8D5524', '#F1C27D', '#C68642'];
 const HAIR_PALETTE = ['#1C1917', '#44403C', '#78350F', '#92400E', '#D97706', '#292524'];
 const UMBRELLA_PALETTE = ['#0EA5E9', '#E11D48', '#1E293B', '#10B981', '#F59E0B'];
 
+const shadeCache = new Map<string, string>();
 function shadeColor(hex: string, factor: number): string {
+  const q = Math.round(factor * 20);
+  const key = `${hex}|${q}`;
+  const hit = shadeCache.get(key);
+  if (hit) return hit;
+  const f = q * 0.05;
   const num = parseInt(hex.slice(1), 16);
-  const r = Math.min(255, Math.max(0, Math.round(((num >> 16) & 255) * factor)));
-  const g = Math.min(255, Math.max(0, Math.round(((num >> 8) & 255) * factor)));
-  const b = Math.min(255, Math.max(0, Math.round((num & 255) * factor)));
-  return `rgb(${r},${g},${b})`;
+  const r = Math.min(255, Math.max(0, Math.round(((num >> 16) & 255) * f)));
+  const g = Math.min(255, Math.max(0, Math.round(((num >> 8) & 255) * f)));
+  const b = Math.min(255, Math.max(0, Math.round((num & 255) * f)));
+  const val = `rgb(${r},${g},${b})`;
+  if (shadeCache.size < 512) shadeCache.set(key, val);
+  return val;
 }
 
 /**
@@ -49,6 +57,7 @@ export function drawStandingPassenger3D(
   const hScale = opts.heightScale ?? (0.94 + ((seed * 7) % 11) * 0.012);
   const pHead = cam.project(worldX, groundY + 1.72 * hScale, worldS);
   if (!pFoot || !pHead) return;
+  if (pFoot.x < -80 || pFoot.x > ctx.canvas.width + 80) return;
   const hPx = pFoot.y - pHead.y;
   if (hPx < 4) return;
 
@@ -74,17 +83,24 @@ export function drawStandingPassenger3D(
   ctx.ellipse(pFoot.x, pFoot.y, Math.max(2, hPx * 0.17), Math.max(1, hPx * 0.045), 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Simplified crisp silhouette when very far away (< 13px)
-  if (hPx < 13) {
+  // Simplified crisp silhouette when far away (< 36px) to avoid heavy 3D box churn
+  if (hPx < 36) {
     ctx.fillStyle = pants;
-    ctx.fillRect(pFoot.x - hPx * 0.10, pHead.y + hPx * 0.56, hPx * 0.085, hPx * 0.44);
-    ctx.fillRect(pFoot.x + hPx * 0.015, pHead.y + hPx * 0.56, hPx * 0.085, hPx * 0.44);
+    ctx.fillRect(pFoot.x - hPx * 0.11, pHead.y + hPx * 0.54, hPx * 0.095, hPx * 0.46);
+    ctx.fillRect(pFoot.x + hPx * 0.015, pHead.y + hPx * 0.54, hPx * 0.095, hPx * 0.46);
     ctx.fillStyle = coat;
-    ctx.fillRect(pFoot.x - hPx * 0.14, pHead.y + hPx * 0.20, hPx * 0.28, hPx * 0.38);
+    ctx.fillRect(pFoot.x - hPx * 0.16, pHead.y + hPx * 0.19, hPx * 0.32, hPx * 0.38);
     ctx.fillStyle = skin;
     ctx.beginPath();
     ctx.arc(pFoot.x, pHead.y + hPx * 0.10, Math.max(1.5, hPx * 0.095), 0, Math.PI * 2);
     ctx.fill();
+    if (hPx >= 18) {
+      ctx.fillStyle = hair;
+      ctx.beginPath();
+      ctx.arc(pFoot.x, pHead.y + hPx * 0.085, Math.max(1.5, hPx * 0.098), Math.PI * 0.92, Math.PI * 2.08);
+      ctx.closePath();
+      ctx.fill();
+    }
     return;
   }
 
@@ -262,6 +278,7 @@ export function drawSeatedPassenger3D(
   const sKnee = seatS + facingSign * 0.27;
   const pRef = cam.project(px, 1.05, sHip);
   if (!pRef) return;
+  if (pRef.x < -80 || pRef.x > ctx.canvas.width + 80) return;
   const sc = pRef.scale;
   if (sc < 6) return;
 
@@ -276,6 +293,32 @@ export function drawSeatedPassenger3D(
   const pantsDark = shadeColor(pantsHex, df * 0.70);
   const skin = shadeColor(skinHex, df);
   const hair = shadeColor(hairHex, df);
+
+  // Far/Mid LOD inside saloon: skip 11 drawWorldBox calls per seated passenger when small on screen
+  if (sc < 34) {
+    const pHeadMid = cam.project(px, 1.44, seatS - facingSign * 0.08);
+    const pFloorMid = cam.project(px, 0.42, sKnee);
+    if (pHeadMid && pFloorMid) {
+      const r = Math.max(2, sc * 0.105);
+      // Lower legs block
+      ctx.fillStyle = pantsDark;
+      ctx.fillRect(pRef.x - sc * 0.15, pRef.y + sc * 0.12, sc * 0.30, Math.max(2, pFloorMid.y - (pRef.y + sc * 0.12)));
+      // Torso jacket block
+      ctx.fillStyle = coat;
+      ctx.fillRect(pRef.x - sc * 0.19, pHeadMid.y + r * 0.85, sc * 0.38, Math.max(4, pRef.y + sc * 0.22 - (pHeadMid.y + r * 0.85)));
+      // Head + hair
+      ctx.fillStyle = skin;
+      ctx.beginPath();
+      ctx.arc(pHeadMid.x, pHeadMid.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = hair;
+      ctx.beginPath();
+      ctx.arc(pHeadMid.x, pHeadMid.y - r * 0.14, r * 1.04, Math.PI * 0.90, Math.PI * 2.10);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return;
+  }
 
   // Legs resting on cushion (thighs) + dropping down to tram floor (calves + shoes)
   for (const legSide of [-1, 1] as const) {

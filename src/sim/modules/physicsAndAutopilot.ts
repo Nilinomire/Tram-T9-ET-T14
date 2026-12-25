@@ -566,7 +566,6 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
         const canTriggerBlock =
           engine.pendingLockOnClose &&
           engine.sandbox.autoIncidentsEnabled &&
-          !engine.sandbox.aiPlayerTramAutopilot &&
           prevTimer > 2.75 &&
           engine.tram.doorTimer <= 2.75 &&
           atStation &&
@@ -2117,10 +2116,15 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
 
     // Dégagement autonome porte bloquée si pas d'intervention manuelle obligatoire
     if (engine.tram.blockedDoorIndex !== null && !engine.tram.doorManualFixNeeded) {
-      engine.aiDriverDwellTimer -= dt;
       if (engine.aiDriverDwellTimer <= 0) {
-        engine.ringGong();
-        engine.aiDriverDwellTimer = 3.5;
+        engine.aiDriverDwellTimer = 4.2;
+      } else {
+        engine.aiDriverDwellTimer -= dt;
+        if (engine.aiDriverDwellTimer <= 0) {
+          engine.ringGong();
+          engine.forceCloseDoors(true);
+          engine.aiDriverDwellTimer = 3.5;
+        }
       }
     }
 
@@ -2497,9 +2501,12 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
           return;
         }
 
+        const depDemandActive =
+          engine.getDoorDemandActive(depPlat) && engine.doorOpenDurationAtStopSec < 55;
         if (
           engine.tram.doorState === 'OPEN' &&
           engine.activeStopAlightLeft <= 0 &&
+          !depDemandActive &&
           engine.aiDriverDwellTimer <= 0 &&
           (remDepSec <= 3.0 || engine.tram.departureAuthorized || remDepSec <= 0.5)
         ) {
@@ -2553,10 +2560,13 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
       if (isTermPlat) {
         engine.activeStopAlightLeft = Math.max(engine.activeStopAlightLeft, engine.tram.passengerCount);
       }
+      const stillBoardingHere =
+        engine.getDoorDemandActive(atPlat) && engine.doorOpenDurationAtStopSec < 55;
       if (
         (engine.tram.doorState === 'OPEN' || engine.tram.doorState === 'OPENING') &&
         engine.aiDriverDwellTimer <= 0 &&
-        !isTermPlat
+        !isTermPlat &&
+        !stillBoardingHere
       ) {
         engine.toggleDoors(engine.getPlatformSideForActiveCab(atPlat), true);
       } else if (engine.tram.doorState === 'CLOSING') {

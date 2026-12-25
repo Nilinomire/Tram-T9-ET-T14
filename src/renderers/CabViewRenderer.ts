@@ -83,6 +83,9 @@ export class CabViewRenderer {
   public saloonPisClockSec = 0;
   public saloonPisLastFrameMs = 0;
   public saloonPisStopBlend = 0;
+  public saloonPisCachedTex: HTMLCanvasElement | null = null;
+  public saloonPisLastDrawMs = 0;
+  public saloonPisCacheKey = '';
   public curveFwdBuf = new Float64Array(200);
   public curveBwdBuf = new Float64Array(200);
   public gradeFwdBuf = new Float64Array(200);
@@ -209,6 +212,9 @@ export class CabViewRenderer {
     this.glowSpriteCache.clear();
     this.lastDropUpdateMs = 0;
     this.saloonPisLastFrameMs = 0;
+    this.saloonPisCachedTex = null;
+    this.saloonPisLastDrawMs = 0;
+    this.saloonPisCacheKey = '';
     this.projRingIdx = 0;
     this.cachedStationsRef = null;
     this.cachedPorteChoisy = undefined;

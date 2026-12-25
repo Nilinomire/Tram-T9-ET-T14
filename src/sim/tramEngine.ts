@@ -475,6 +475,9 @@ export class TramSimulationEngine {
   public aiLastFeatureS = new Map<string, number>();
   public aiVoiceApproachMap = new Map<string, string>();
   public aiVoiceDepartMap = new Map<string, string>();
+  public aiDoorOpenElapsedMap = new Map<string, number>();
+  public aiDoorReopenCountMap = new Map<string, number>();
+  public aiBoardingAccumMap = new Map<string, number>();
   public stationVoiceSpokenThresholds = new Map<string, number>();
   public lastStationVoiceDisruptKey = '';
   public collisionCooldownSec = 0;
@@ -794,6 +797,9 @@ export class TramSimulationEngine {
     this.doorBlockedTriggeredForStop.clear();
     this.aiVoiceApproachMap.clear();
     this.aiVoiceDepartMap.clear();
+    this.aiDoorOpenElapsedMap.clear();
+    this.aiDoorReopenCountMap.clear();
+    this.aiBoardingAccumMap.clear();
     this.faultedSignalIds.clear();
     this.faultCheckRolledIds.clear();
     this.strandedCheckRolledIds.clear();

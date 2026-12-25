@@ -1139,7 +1139,7 @@ export function forceCloseDoorsImpl(engine: TramSimulationEngine, fromAutopilot 
       const closingWarnActive =
         engine.telemetry.simTimeSec - engine.doorClosingWarningSimSec <= CLOSING_WARNING_WINDOW_SEC;
       const jamProb =
-        fromAutopilot || engine.sandbox.aiPlayerTramAutopilot
+        fromAutopilot
           ? 0
           : computeForcedCloseJamProbability({
               passengerCount: engine.tram.passengerCount,

@@ -5,7 +5,11 @@
  * Ne doit pas : Dessiner sur un canvas, manipuler le DOM/React ou modifier directement la physique de la rame du joueur.
  */
 import type { TramSimulationEngine } from '../tramEngine';
-import { computeDoorBlockProbability } from '../doorBlockingModel';
+import {
+  computeAiContinuousBoardStep,
+  computeAiFullBoardDwellSec,
+  evaluateAiDoorCloseBlock,
+} from '../aiBoardingModel';
 import {
   audioEngine,
   AudioListenerSpec,
@@ -172,6 +176,93 @@ function emitAiTramVoiceAnnouncement(
     worldX: centerX,
     maxDistM: 28,
   });
+}
+
+function stepAiOpenBoarding(
+  engine: TramSimulationEngine,
+  tramId: string,
+  isOpp: boolean,
+  currentPax: number,
+  maxPax: number,
+  station: RouteStation | null | undefined,
+  dt: number
+): number {
+  if (!station || dt <= 0 || currentPax >= maxPax) return currentPax;
+  const avail = isOpp ? (station.oppositePlatformPassengers ?? 0) : station.platformPassengers;
+  if (avail <= 0) return currentPax;
+  const acc = (engine.aiBoardingAccumMap.get(tramId) ?? 0) + dt;
+  if (acc < 0.08) {
+    engine.aiBoardingAccumMap.set(tramId, acc);
+    return currentPax;
+  }
+  const step = computeAiContinuousBoardStep({
+    currentPassengers: currentPax,
+    maxPassengers: maxPax,
+    availablePlatformPassengers: avail,
+    dt: acc,
+    ratePerSec: 11.5,
+  });
+  engine.aiBoardingAccumMap.set(tramId, 0);
+  if (step.boarded > 0) {
+    if (isOpp) {
+      station.oppositePlatformPassengers = step.nextPlatformPassengers;
+    } else {
+      station.platformPassengers = step.nextPlatformPassengers;
+      engine.refreshStationDynamicMeta(station);
+    }
+  }
+  return step.nextPassengerCount;
+}
+
+function tryAiDoorCloseBlock(
+  engine: TramSimulationEngine,
+  tramId: string,
+  tramLabel: string,
+  frontS: number,
+  rearS: number,
+  centerX: number,
+  currentPax: number,
+  maxPax: number,
+  station: RouteStation | null | undefined,
+  isOpp: boolean
+): { blocked: boolean; reopenDelaySec: number; reason: string | null } {
+  const platAvail = station
+    ? isOpp
+      ? (station.oppositePlatformPassengers ?? 0)
+      : station.platformPassengers
+    : 0;
+  const openSec = engine.aiDoorOpenElapsedMap.get(tramId) ?? 12;
+  const reopenCount = engine.aiDoorReopenCountMap.get(tramId) ?? 0;
+  const outcome = evaluateAiDoorCloseBlock({
+    passengerCount: currentPax,
+    maxPassengers: maxPax,
+    platformPassengers: platAvail,
+    doorOpenDurationSec: openSec,
+    reopenCountAtStop: reopenCount,
+    crowdLevel: station?.crowdLevel ?? (platAvail >= 25 ? 'HIGH' : platAvail >= 12 ? 'MEDIUM' : 'LOW'),
+    autoIncidentsEnabled: engine.sandbox.autoIncidentsEnabled,
+    incidentFrequency: engine.sandbox.incidentFrequency ?? 'NORMAL',
+    closingWarningAnnounced: true,
+  });
+  if (!outcome.shouldBlock) {
+    return { blocked: false, reopenDelaySec: 0, reason: null };
+  }
+  engine.aiDoorReopenCountMap.set(tramId, reopenCount + 1);
+  if (engine.sandbox.timeScale <= 20) {
+    const sa = engine.getTramSpatialAudio(frontS, rearS, centerX, 75);
+    if (sa.gain > 0.04) audioEngine.playDoorBlockedBeep(sa.gain, engine.sandbox.timeScale, sa.pan);
+  }
+  const reason =
+    outcome.blockedDoorsCount > 1
+      ? `Portes bloquées (${outcome.blockedDoorsCount}, ${Math.round(outcome.probability * 100)}%)`
+      : `Porte bloquée (${Math.round(outcome.probability * 100)}%) : réouverture`;
+  engine.notifyBotIncidentDecision(
+    tramLabel,
+    isOpp ? rearS : frontS,
+    'Blocage porte IA',
+    reason
+  );
+  return { blocked: true, reopenDelaySec: outcome.reopenDelaySec, reason };
 }
 
 export function updateAntiBugWatchdogImpl(engine: TramSimulationEngine, dt: number) {
@@ -544,46 +635,10 @@ export function rollBotStationIncidentImpl(engine: TramSimulationEngine, tramLab
         : engine.sandbox.incidentFrequency === 'LOW'
           ? 0.42
           : 1.0;
-    const maxPax = engine.isSingleTrack ? 260 : 300;
-    const baseOpenDurationSec = boarded > 45 ? 9.5 : paxCount >= maxPax * 0.8 ? 11.0 : 15.0;
-    const rawBlockProb = computeDoorBlockProbability({
-      passengerCount: paxCount,
-      maxPassengers: maxPax,
-      platformPassengers: platformPax,
-      doorOpenDurationSec: baseOpenDurationSec,
-      closingWarningAnnounced: true,
-      reopenCountAtStop: 0,
-      crowdLevel: isHub ? 'HIGH' : platformPax >= 25 ? 'MEDIUM' : 'LOW',
-    });
-    // Atténuation modérée pour la flotte IA afin d'éviter la paralysie globale tout en reflétant l'affluence réelle
-    const doorChance = Math.min(0.45, rawBlockProb * 0.32 * incScale);
+    // Les blocages de portes IA sont désormais évalués au moment exact de la fermeture
+    // via evaluateAiDoorCloseBlock (avec durée réelle, foule restante et ÷2 après réouverture).
+    const doorChance = 0;
     const roll = Math.random();
-
-    if (roll < doorChance) {
-      const blockedDoorsCount =
-        rawBlockProb >= 0.45 ? 2 : 1;
-      const useIsolate = paxCount >= maxPax * 0.82 && Math.random() < 0.38;
-      const choiceLabel = useIsolate
-        ? 'Isolation vantail au carré (P4)'
-        : blockedDoorsCount > 1
-          ? `Réouverture ${blockedDoorsCount} portes bloquées`
-          : 'Réouverture porte bloquée voyageur';
-      const delayTimer = useIsolate
-        ? 10 + Math.random() * 5
-        : (blockedDoorsCount > 1 ? 7.5 : 5.0) + Math.random() * 3.5;
-      const delayedReason = useIsolate
-        ? `Rame bondée à ${stationName} : ${choiceLabel}`
-        : `Porte(s) bloquée(s) à ${stationName} (${Math.round(rawBlockProb * 100)}%) : ${choiceLabel}`;
-      engine.notifyBotIncidentDecision(tramLabel, sPos, 'Blocage porte IA', choiceLabel);
-      return {
-        delayTimer,
-        delayedReason,
-        aiIncidentChoice: choiceLabel,
-        aiCautionSpeedKmh: null,
-        aiCautionTimer: 0,
-      };
-    }
-
     const rareChance = (isHub && paxCount > 45 ? 0.004 : paxCount > 45 ? 0.0015 : 0) * incScale;
     if (roll < doorChance + rareChance) {
       if (Math.random() < 0.55) {
@@ -993,26 +1048,70 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
             continue;
           }
           if (opp.doorState === 'OPEN') {
+            engine.aiDoorOpenElapsedMap.set(
+              opp.id,
+              (engine.aiDoorOpenElapsedMap.get(opp.id) ?? 0) + dt
+            );
+            const oppMaxPaxDep = opp.maxPassengers ?? 300;
             if (opp.alightBeforeBoardPending) {
               if ((opp.turnaroundTimer ?? 0) > 4.6) {
                 opp.passengerCount = Math.max(0, Math.round((opp.passengerCount ?? 0) - 95 * dt));
                 continue;
               }
               opp.alightBeforeBoardPending = false;
-              const freeCap = opp.maxPassengers ?? 300;
               const oppPlatCount = boardTermSt.oppositePlatformPassengers ?? 0;
-              const fromPlat = Math.min(freeCap, oppPlatCount);
+              const fromPlat = Math.min(oppMaxPaxDep, oppPlatCount);
               boardTermSt.oppositePlatformPassengers = Math.max(0, oppPlatCount - fromPlat);
               opp.passengerCount = Math.max(
                 fromPlat,
-                Math.min(freeCap, 28 + Math.floor(Math.random() * 42))
+                Math.min(oppMaxPaxDep, 28 + Math.floor(Math.random() * 42))
+              );
+            } else if (!engine.isAiTramNoPassengers(opp)) {
+              opp.passengerCount = stepAiOpenBoarding(
+                engine,
+                opp.id,
+                true,
+                opp.passengerCount ?? 0,
+                oppMaxPaxDep,
+                boardTermSt,
+                dt
               );
             }
-            if (engine.isTrafficInterruptedAt(opp.s) || (opp.turnaroundTimer ?? 0) > 0 || remainingRegSec > 6.0) {
+            const oppDepOpenSec = engine.aiDoorOpenElapsedMap.get(opp.id) ?? 0;
+            const oppStillBoardingDep =
+              !engine.isAiTramNoPassengers(opp) &&
+              (opp.passengerCount ?? 0) < oppMaxPaxDep &&
+              (boardTermSt.oppositePlatformPassengers ?? 0) > 0 &&
+              oppDepOpenSec < 55;
+            if (
+              engine.isTrafficInterruptedAt(opp.s) ||
+              (opp.turnaroundTimer ?? 0) > 0 ||
+              remainingRegSec > 6.0 ||
+              oppStillBoardingDep
+            ) {
               if (remainingRegSec > 12) {
                 opp.delayedReason = 'Régulation SAEIV : attente horaire départ';
               }
               continue;
+            }
+            if (!engine.isAiTramNoPassengers(opp)) {
+              const blk = tryAiDoorCloseBlock(
+                engine,
+                opp.id,
+                `IA V2 #${opp.id.replace('opp-', '')}`,
+                opp.s + TRAM_LENGTH_M,
+                opp.s,
+                opp.lateralX ?? -3.6,
+                opp.passengerCount ?? 0,
+                oppMaxPaxDep,
+                boardTermSt,
+                true
+              );
+              if (blk.blocked) {
+                opp.turnaroundTimer = blk.reopenDelaySec;
+                opp.delayedReason = blk.reason;
+                continue;
+              }
             }
             opp.delayedReason = null;
             opp.doorState = 'CLOSING';
@@ -1039,6 +1138,9 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
             if (opp.dwellTimer <= 0) {
               opp.dwellTimer = 0;
               opp.doorState = 'CLOSED';
+              engine.aiDoorOpenElapsedMap.delete(opp.id);
+              engine.aiDoorReopenCountMap.delete(opp.id);
+              engine.aiBoardingAccumMap.delete(opp.id);
             }
             continue;
           }
@@ -1445,25 +1547,59 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
         }
         const prevOppDwell = opp.dwellTimer;
         opp.dwellTimer -= dt;
+        const oppServedSt = opp.lastServedStationId
+          ? (engine.stationById.get(opp.lastServedStationId) ?? null)
+          : null;
+        const oppMaxPaxStop = opp.maxPassengers ?? 300;
+        if (opp.doorState === 'OPEN') {
+          engine.aiDoorOpenElapsedMap.set(
+            opp.id,
+            (engine.aiDoorOpenElapsedMap.get(opp.id) ?? 0) + dt
+          );
+          if (!engine.isAiTramNoPassengers(opp)) {
+            opp.passengerCount = stepAiOpenBoarding(
+              engine,
+              opp.id,
+              true,
+              opp.passengerCount ?? 0,
+              oppMaxPaxStop,
+              oppServedSt,
+              dt
+            );
+          }
+        }
+        const oppOpenElapsed = engine.aiDoorOpenElapsedMap.get(opp.id) ?? 0;
+        const oppStillHasDemand =
+          !engine.isAiTramNoPassengers(opp) &&
+          oppServedSt !== null &&
+          (opp.passengerCount ?? 0) < oppMaxPaxStop &&
+          (oppServedSt.oppositePlatformPassengers ?? 0) > 0 &&
+          oppOpenElapsed < 55;
         if (opp.doorState === 'OPENING' && opp.dwellTimer <= 4.6) {
           opp.doorState = 'OPEN';
         } else if (opp.doorState === 'OPEN' && opp.dwellTimer <= 0) {
-          const oppLoadRatio = (opp.passengerCount ?? 95) / Math.max(1, opp.maxPassengers ?? 300);
-          if (
-            engine.sandbox.autoIncidentsEnabled &&
-            (engine.sandbox.incidentFrequency ?? 'NORMAL') !== 'OFF' &&
-            !opp.delayedReason &&
-            prevOppDwell > 0 &&
-            oppLoadRatio >= 0.72 &&
-            Math.random() < (oppLoadRatio >= 0.9 ? 0.38 : 0.20)
-          ) {
-            opp.dwellTimer = 4.5 + Math.random() * 4.0;
-            opp.delayedReason = 'Forte affluence : blocage porte';
-            if (engine.sandbox.timeScale <= 20) {
-              const sa = engine.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
-              if (sa.gain > 0.04) audioEngine.playDoorBlockedBeep(sa.gain, engine.sandbox.timeScale, sa.pan);
-            }
+          if (oppStillHasDemand) {
+            opp.dwellTimer = 0.8;
             continue;
+          }
+          if (prevOppDwell > 0 && !engine.isAiTramNoPassengers(opp)) {
+            const blk = tryAiDoorCloseBlock(
+              engine,
+              opp.id,
+              `IA V2 #${opp.id.replace('opp-', '')}`,
+              opp.s + TRAM_LENGTH_M,
+              opp.s,
+              opp.lateralX ?? -3.6,
+              opp.passengerCount ?? 95,
+              oppMaxPaxStop,
+              oppServedSt,
+              true
+            );
+            if (blk.blocked) {
+              opp.dwellTimer = blk.reopenDelaySec;
+              opp.delayedReason = blk.reason;
+              continue;
+            }
           }
           opp.doorState = 'CLOSING';
           opp.dwellTimer = 6.0;
@@ -1485,7 +1621,15 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
           opp.dwellTimer = 0;
           opp.doorState = 'CLOSED';
           opp.plannedHoldSec = 0;
-          if (opp.delayedReason?.startsWith('Régulation SAEIV') || opp.delayedReason === 'Forte affluence : blocage porte') {
+          engine.aiDoorOpenElapsedMap.delete(opp.id);
+          engine.aiDoorReopenCountMap.delete(opp.id);
+          engine.aiBoardingAccumMap.delete(opp.id);
+          if (
+            opp.delayedReason?.startsWith('Régulation SAEIV') ||
+            opp.delayedReason?.includes('blocage porte') ||
+            opp.delayedReason?.includes('Porte bloquée') ||
+            opp.delayedReason?.includes('Portes bloquées')
+          ) {
             opp.delayedReason = null;
           }
         }
@@ -2165,15 +2309,21 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
             );
             const oppAfterAlight = oppCurPax - oppAlight;
             const oppPlatAvail = targetStationObj!.oppositePlatformPassengers ?? 0;
-            const oppBoard = Math.min(Math.max(0, oppMaxPax - oppAfterAlight), oppPlatAvail);
-            opp.passengerCount = oppAfterAlight + oppBoard;
-            targetStationObj!.oppositePlatformPassengers = Math.max(0, oppPlatAvail - oppBoard);
-            const basePaxDwell =
-              oppPaceCmd === 'CATCHUP'
-                ? Math.min(11.0, 6.8 + targetStationObj!.paxPer30Sec * 0.30)
-                : oppSchedDelaySec > 22 || oppCrowdCatchup
-                  ? Math.min(16.0, 8.5 + targetStationObj!.paxPer30Sec * 0.45)
-                  : Math.min(26.0, 11.5 + targetStationObj!.paxPer30Sec * 0.85);
+            const oppEstBoard = Math.min(Math.max(0, oppMaxPax - oppAfterAlight), oppPlatAvail);
+            const oppRemAfter = Math.max(0, oppPlatAvail - oppEstBoard);
+            // Dépose immédiate ; l'embarquement s'effectue en continu pendant l'ouverture jusqu'à plein
+            opp.passengerCount = oppAfterAlight;
+            engine.aiDoorOpenElapsedMap.set(opp.id, 0);
+            engine.aiDoorReopenCountMap.set(opp.id, 0);
+            engine.aiBoardingAccumMap.set(opp.id, 0);
+            const basePaxDwell = computeAiFullBoardDwellSec({
+              alighting: oppAlight,
+              boarding: oppEstBoard,
+              remainingPlatformPassengers: oppRemAfter,
+              isCatchup: oppPaceCmd === 'CATCHUP' || oppSchedDelaySec > 22 || oppCrowdCatchup,
+              isDisrupted: isLineDisrupted && oppSchedDelaySec <= 15,
+            });
+            const oppBoard = oppEstBoard;
             if ((opp.recoveryHoldStopsLeft ?? 0) > 0) {
               opp.recoveryHoldStopsLeft = Math.max(0, (opp.recoveryHoldStopsLeft ?? 0) - 1);
             }
@@ -2630,6 +2780,10 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
             continue;
           }
           if (ahead.doorState === 'OPEN') {
+            engine.aiDoorOpenElapsedMap.set(
+              ahead.id,
+              (engine.aiDoorOpenElapsedMap.get(ahead.id) ?? 0) + dt
+            );
             if (ahead.alightBeforeBoardPending) {
               if ((ahead.turnaroundTimer ?? 0) > 4.6) {
                 ahead.passengerCount = Math.max(0, Math.round(ahead.passengerCount - 95 * dt));
@@ -2648,12 +2802,52 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
                   ahead.passengerCount + 22 + Math.floor(Math.random() * 24)
                 );
               }
+            } else if (!engine.isAiTramNoPassengers(ahead)) {
+              ahead.passengerCount = stepAiOpenBoarding(
+                engine,
+                ahead.id,
+                false,
+                ahead.passengerCount,
+                ahead.maxPassengers,
+                origSt,
+                dt
+              );
             }
-            if (engine.isTrafficInterruptedAt(ahead.s) || (ahead.turnaroundTimer ?? 0) > 0 || remainingRegSec > 6.0) {
+            const aheadDepOpenSec = engine.aiDoorOpenElapsedMap.get(ahead.id) ?? 0;
+            const aheadStillBoardingDep =
+              !engine.isAiTramNoPassengers(ahead) &&
+              ahead.passengerCount < ahead.maxPassengers &&
+              origSt.platformPassengers > 0 &&
+              aheadDepOpenSec < 55;
+            if (
+              engine.isTrafficInterruptedAt(ahead.s) ||
+              (ahead.turnaroundTimer ?? 0) > 0 ||
+              remainingRegSec > 6.0 ||
+              aheadStillBoardingDep
+            ) {
               if (remainingRegSec > 12) {
                 ahead.delayedReason = 'Régulation SAEIV : attente horaire départ';
               }
               continue;
+            }
+            if (!engine.isAiTramNoPassengers(ahead)) {
+              const blk = tryAiDoorCloseBlock(
+                engine,
+                ahead.id,
+                `IA V1 #${ahead.id.replace('ahead-', '')}`,
+                ahead.s,
+                ahead.s - TRAM_LENGTH_M,
+                ahead.lateralX ?? 0,
+                ahead.passengerCount,
+                ahead.maxPassengers,
+                origSt,
+                false
+              );
+              if (blk.blocked) {
+                ahead.turnaroundTimer = blk.reopenDelaySec;
+                ahead.delayedReason = blk.reason;
+                continue;
+              }
             }
             ahead.delayedReason = null;
             ahead.doorState = 'CLOSING';
@@ -2680,6 +2874,9 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
             if (ahead.dwellTimer <= 0) {
               ahead.dwellTimer = 0;
               ahead.doorState = 'CLOSED';
+              engine.aiDoorOpenElapsedMap.delete(ahead.id);
+              engine.aiDoorReopenCountMap.delete(ahead.id);
+              engine.aiBoardingAccumMap.delete(ahead.id);
             }
             continue;
           }
@@ -3110,25 +3307,58 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
 
         const prevAheadDwell = ahead.dwellTimer;
         ahead.dwellTimer -= dt;
+        const aheadServedSt = ahead.lastServedStationId
+          ? (engine.stationById.get(ahead.lastServedStationId) ?? null)
+          : null;
+        if (ahead.doorState === 'OPEN') {
+          engine.aiDoorOpenElapsedMap.set(
+            ahead.id,
+            (engine.aiDoorOpenElapsedMap.get(ahead.id) ?? 0) + dt
+          );
+          if (!engine.isAiTramNoPassengers(ahead)) {
+            ahead.passengerCount = stepAiOpenBoarding(
+              engine,
+              ahead.id,
+              false,
+              ahead.passengerCount,
+              ahead.maxPassengers,
+              aheadServedSt,
+              dt
+            );
+          }
+        }
+        const aheadOpenElapsed = engine.aiDoorOpenElapsedMap.get(ahead.id) ?? 0;
+        const aheadStillHasDemand =
+          !engine.isAiTramNoPassengers(ahead) &&
+          aheadServedSt !== null &&
+          ahead.passengerCount < ahead.maxPassengers &&
+          aheadServedSt.platformPassengers > 0 &&
+          aheadOpenElapsed < 55;
         if (ahead.doorState === 'OPENING' && ahead.dwellTimer <= 4.8) {
           ahead.doorState = 'OPEN';
         } else if (ahead.doorState === 'OPEN' && ahead.dwellTimer <= 0) {
-          const aheadLoadRatio = (ahead.passengerCount ?? 95) / Math.max(1, ahead.maxPassengers ?? 300);
-          if (
-            engine.sandbox.autoIncidentsEnabled &&
-            (engine.sandbox.incidentFrequency ?? 'NORMAL') !== 'OFF' &&
-            !ahead.delayedReason &&
-            prevAheadDwell > 0 &&
-            aheadLoadRatio >= 0.72 &&
-            Math.random() < (aheadLoadRatio >= 0.9 ? 0.38 : 0.20)
-          ) {
-            ahead.dwellTimer = 4.5 + Math.random() * 4.0;
-            ahead.delayedReason = 'Forte affluence : blocage porte';
-            if (engine.sandbox.timeScale <= 20) {
-              const sa = engine.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
-              if (sa.gain > 0.04) audioEngine.playDoorBlockedBeep(sa.gain, engine.sandbox.timeScale, sa.pan);
-            }
+          if (aheadStillHasDemand) {
+            ahead.dwellTimer = 0.8;
             continue;
+          }
+          if (prevAheadDwell > 0 && !engine.isAiTramNoPassengers(ahead)) {
+            const blk = tryAiDoorCloseBlock(
+              engine,
+              ahead.id,
+              `IA V1 #${ahead.id.replace('ahead-', '')}`,
+              ahead.s,
+              ahead.s - TRAM_LENGTH_M,
+              ahead.lateralX ?? 0,
+              ahead.passengerCount,
+              ahead.maxPassengers,
+              aheadServedSt,
+              false
+            );
+            if (blk.blocked) {
+              ahead.dwellTimer = blk.reopenDelaySec;
+              ahead.delayedReason = blk.reason;
+              continue;
+            }
           }
           ahead.doorState = 'CLOSING';
           ahead.dwellTimer = 6.0;
@@ -3150,7 +3380,15 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
           ahead.dwellTimer = 0;
           ahead.doorState = 'CLOSED';
           ahead.plannedHoldSec = 0;
-          if (ahead.delayedReason?.startsWith('Régulation SAEIV') || ahead.delayedReason === 'Forte affluence : blocage porte') {
+          engine.aiDoorOpenElapsedMap.delete(ahead.id);
+          engine.aiDoorReopenCountMap.delete(ahead.id);
+          engine.aiBoardingAccumMap.delete(ahead.id);
+          if (
+            ahead.delayedReason?.startsWith('Régulation SAEIV') ||
+            ahead.delayedReason?.includes('blocage porte') ||
+            ahead.delayedReason?.includes('Porte bloquée') ||
+            ahead.delayedReason?.includes('Portes bloquées')
+          ) {
             ahead.delayedReason = null;
           }
         }
@@ -3765,17 +4003,20 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
             ahead.passengerCount -= alighting;
             const freeCap = Math.max(0, ahead.maxPassengers - ahead.passengerCount);
             const boarded = Math.min(freeCap, targetStation!.platformPassengers);
-            ahead.passengerCount += boarded;
-            targetStation!.platformPassengers -= boarded;
+            const remPlatAfter = Math.max(0, targetStation!.platformPassengers - boarded);
             targetStation!.lastServedSimSec = engine.telemetry.simTimeSec;
             engine.refreshStationDynamicMeta(targetStation!);
+            engine.aiDoorOpenElapsedMap.set(ahead.id, 0);
+            engine.aiDoorReopenCountMap.set(ahead.id, 0);
+            engine.aiBoardingAccumMap.set(ahead.id, 0);
 
-            const totalMoved = alighting + boarded;
             const isFastAhead = aheadPaceCmd === 'CATCHUP' || engine.pccFastTramIds.has(ahead.id);
-            const baseDwell =
-              isFastAhead || aheadSchedDelaySec > 22 || aheadCrowdCatchup
-                ? Math.max(8.5, Math.min(18.0, 7.5 + totalMoved * 0.14))
-                : Math.max(12.5, Math.min(32.0, 10.5 + totalMoved * 0.24));
+            const baseDwell = computeAiFullBoardDwellSec({
+              alighting,
+              boarding: boarded,
+              remainingPlatformPassengers: remPlatAfter,
+              isCatchup: isFastAhead || aheadSchedDelaySec > 22 || aheadCrowdCatchup,
+            });
             if ((ahead.recoveryHoldStopsLeft ?? 0) > 0) {
               ahead.recoveryHoldStopsLeft = Math.max(0, (ahead.recoveryHoldStopsLeft ?? 0) - 1);
             }
