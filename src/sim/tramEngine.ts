@@ -51,6 +51,10 @@ import {
   rollSignalOpenDurationSec,
 } from './signalStateMachine';
 import { isClosingWarningAnnouncement } from './doorBlockingModel';
+import {
+  isApproachingOrangeSwitchForStation,
+  resolveExpectedPlatformSide,
+} from './doorSideAndPis';
 import { stepCabDoorOpening } from './cabBulkhead';
 import {
   getPccNominalReply,
@@ -469,6 +473,8 @@ export class TramSimulationEngine {
   public aiTramWasMoving = new Map<string, boolean>();
   public aiFeatureCooldownMap = new Map<string, number>();
   public aiLastFeatureS = new Map<string, number>();
+  public aiVoiceApproachMap = new Map<string, string>();
+  public aiVoiceDepartMap = new Map<string, string>();
   public stationVoiceSpokenThresholds = new Map<string, number>();
   public lastStationVoiceDisruptKey = '';
   public collisionCooldownSec = 0;
@@ -786,6 +792,8 @@ export class TramSimulationEngine {
     this.announcedArrivalSet.clear();
     this.departedAnnouncedSet.clear();
     this.doorBlockedTriggeredForStop.clear();
+    this.aiVoiceApproachMap.clear();
+    this.aiVoiceDepartMap.clear();
     this.faultedSignalIds.clear();
     this.faultCheckRolledIds.clear();
     this.strandedCheckRolledIds.clear();
@@ -1233,7 +1241,23 @@ export class TramSimulationEngine {
     }
 
     const refSt = this.findPlatformAtTram() ?? next ?? this.stations[this.nextStationIndex];
-    const side = refSt ? this.getPlatformSideForActiveCab(refSt) : 'RIGHT';
+    const willCrossDiag =
+      refSt !== undefined &&
+      isApproachingOrangeSwitchForStation({
+        activeCab: this.tram.activeCab,
+        tramS: this.tram.s,
+        tramOnDepartureTrack: this.tram.onDepartureTrack,
+        stationS: refSt.s,
+        switchSignal: this.tram.activeCab === 'A' ? this.terminusSwitch : this.originSwitch,
+      });
+    const side = refSt
+      ? resolveExpectedPlatformSide({
+          activeCab: this.tram.activeCab,
+          currentLateralX: this.tram.lateralX,
+          stationPlatformSide: refSt.platformSide,
+          willCrossDiagonalToDeparture: willCrossDiag,
+        })
+      : 'RIGHT';
     const provTarget =
       this.pccRegulation.provisionalTerminusName ??
       (this.playerShortTurnStationId

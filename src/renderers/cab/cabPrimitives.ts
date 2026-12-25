@@ -322,6 +322,8 @@ export interface SaloonPisInfo {
   serviceModeLabel?: string | null;
   timeMs?: number;
   upcomingStopsConnections?: string[][];
+  departureCountdownLabel?: string | null;
+  travelDir?: 1 | -1;
 }
 
 function getConnectionBadgeColor(code: string): { bg: string; fg: string } {
@@ -758,15 +760,41 @@ export function renderSaloonPisTextureImpl(
       c.fillText('PRÉPAREZ-VOUS À DESCENDRE', iw * 0.5, 160);
     }
 
-    c.fillStyle = '#FEF08A';
-    c.font = '800 16px "Outfit", sans-serif';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText('ARRÊT', iw * 0.5, 68);
+    const depLabel = extras?.departureCountdownLabel ?? null;
+    if (depLabel) {
+      const isImminent = depLabel.toLowerCase().includes('imminent');
+      const badgeBg = isImminent ? 'rgba(245, 158, 11, 0.96)' : 'rgba(14, 165, 233, 0.95)';
+      const badgeFg = isImminent ? '#0F172A' : '#FFFFFF';
+      const badgeBorder = isImminent ? '#FEF08A' : '#BAE6FD';
+      c.save();
+      c.font = '800 15px "Outfit", sans-serif';
+      const badgeW = Math.min(iw - 190, Math.max(195, c.measureText(depLabel.toUpperCase()).width + 32));
+      const badgeX = iw * 0.5 - badgeW * 0.5;
+      c.fillStyle = badgeBg;
+      c.strokeStyle = badgeBorder;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.roundRect(badgeX, 50, badgeW, 24, 12);
+      c.fill();
+      c.stroke();
+      c.fillStyle = badgeFg;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(depLabel.toUpperCase(), iw * 0.5, 62.5);
+      c.restore();
+    } else {
+      c.fillStyle = '#FEF08A';
+      c.font = '800 16px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('ARRÊT', iw * 0.5, 68);
+    }
 
     c.fillStyle = '#FFFFFF';
     c.font = '900 38px "Outfit", sans-serif';
-    c.fillText(stopDisplayName, iw * 0.5, 108, iw - 190);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(stopDisplayName, iw * 0.5, 110, iw - 190);
 
     c.restore();
   }

@@ -24,6 +24,11 @@ import {
   easeCabDoorSlide,
 } from '../../sim/cabBulkhead';
 import {
+  formatSaloonPisDepartureLabel,
+  isApproachingOrangeSwitchForStation,
+  resolveExpectedPlatformSide,
+} from '../../sim/doorSideAndPis';
+import {
   ROUNDABOUT_CENTER_X,
   RoundaboutRampSample,
   evaluateDiagonalTurnoutX,
@@ -176,14 +181,33 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
           (distToNextM <= 135 &&
             tram.terminusPhase !== 'IN_TIROIR' &&
             tram.terminusPhase !== 'TO_DEPOT'));
+      const refStObj = atPlat ?? nextStObj;
+      const willCrossDiag =
+        refStObj !== undefined &&
+        isApproachingOrangeSwitchForStation({
+          activeCab: tram.activeCab,
+          tramS: tram.s,
+          tramOnDepartureTrack: tram.onDepartureTrack,
+          stationS: refStObj.s,
+          switchSignal: tram.activeCab === 'A' ? engine.terminusSwitch : engine.originSwitch,
+        });
       const activeDoorSide: 'LEFT' | 'RIGHT' | null =
         tram.openSide === 'LEFT' || tram.openSide === 'RIGHT'
           ? tram.openSide
-          : atPlat
-            ? engine.getPlatformSideForActiveCab(atPlat)
-            : nextStObj
-              ? engine.getPlatformSideForActiveCab(nextStObj)
-              : null;
+          : refStObj
+            ? resolveExpectedPlatformSide({
+                activeCab: tram.activeCab,
+                currentLateralX: tram.lateralX,
+                stationPlatformSide: refStObj.platformSide,
+                willCrossDiagonalToDeparture: willCrossDiag,
+              })
+            : null;
+      const departureCountdownLabel = formatSaloonPisDepartureLabel({
+        isAtDeparturePlatform: tram.terminusPhase === 'AT_DEPARTURE_PLATFORM',
+        returnDepartureSimSec: tram.returnDepartureSimSec,
+        departureCountdownSec: tram.departureCountdownSec,
+        simTimeSec: engine.telemetry.simTimeSec,
+      });
       renderer.drawCitadisSaloonInterior(
         ctx,
         cam,
@@ -211,6 +235,8 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
           speedKmh: tram.speedKmh,
           serviceModeLabel: playerNoPaxDisp ?? null,
           timeMs,
+          departureCountdownLabel,
+          travelDir: tram.activeCab === 'B' ? -1 : 1,
         }
       );
       return;
@@ -3276,10 +3302,11 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
 
     const isAtStop = renderer.saloonPisStopBlend > 0.4;
     const isT14Line = renderer.lastEngine?.lineId === 'T14';
-    const activeCabForPis = renderer.lastEngine?.tram.activeCab ?? 'A';
+    const travelDirForPis: 1 | -1 =
+      pisInfo?.travelDir ?? (renderer.lastEngine?.tram.activeCab === 'B' ? -1 : 1);
     const firstVisScr = screenPositions.find((p) => p.rz > 0.1);
     const viewingAlongCab = firstVisScr
-      ? activeCabForPis === 'A'
+      ? travelDirForPis === 1
         ? cam.camS < firstVisScr.sScr
         : cam.camS > firstVisScr.sScr
       : true;
@@ -3311,6 +3338,7 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
                 timeMs,
                 distToNextM: pisInfo?.distToNextM,
                 progressFrac: pisInfo?.progressFrac,
+                departureCountdownLabel: pisInfo?.departureCountdownLabel,
               }
             )
           : renderer.renderSaloonPisTexture(

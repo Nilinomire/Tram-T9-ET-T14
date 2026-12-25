@@ -52,6 +52,7 @@ import {
   hasOriginArrivalBlockageImpl,
   isT14SingleTrackSectionOccupiedImpl,
 } from '../modules/trackTopology';
+import { getPlatformSideForActiveCabImpl } from '../modules/doorController';
 import { reconcileSnapshot } from '../snapshotUtils';
 import { getSceneryAt } from '../t9LineData';
 import { TramSimulationEngine } from '../tramEngine';
@@ -1000,6 +1001,9 @@ export class SimWorkerProxy {
   }
   public getCabWorldPositions() {
     return getCabWorldPositionsImpl(this.asEngine());
+  }
+  public getPlatformSideForActiveCab(station: RouteStation): DoorSide {
+    return getPlatformSideForActiveCabImpl(this.asEngine(), station);
   }
   public getTramCenterXAtWorldS(worldS: number): number {
     return getTramCenterXAtWorldSImpl(this.asEngine(), worldS);

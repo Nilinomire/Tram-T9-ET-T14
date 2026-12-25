@@ -365,6 +365,7 @@ export function drawT14SaloonPisTexture(
     timeMs?: number;
     distToNextM?: number;
     progressFrac?: number;
+    departureCountdownLabel?: string | null;
   }
 ): HTMLCanvasElement {
   let canvas = t14TextureCache.get('t14_pis_canvas');
@@ -456,14 +457,36 @@ export function drawT14SaloonPisTexture(
   }
 
   if (isAtStop) {
-    c.fillStyle = '#5EEAD4';
-    c.font = '800 16px "Outfit", sans-serif';
-    c.textAlign = 'center';
-    c.fillText('ARRÊT EN GARE', w * 0.5, 70);
+    const depLabel = extras?.departureCountdownLabel ?? null;
+    if (depLabel) {
+      const isImminent = depLabel.toLowerCase().includes('imminent');
+      c.save();
+      c.font = '800 15px "Outfit", sans-serif';
+      const badgeW = Math.min(w - 190, Math.max(195, c.measureText(depLabel.toUpperCase()).width + 32));
+      const badgeX = w * 0.5 - badgeW * 0.5;
+      c.fillStyle = isImminent ? 'rgba(245, 158, 11, 0.96)' : 'rgba(20, 184, 166, 0.96)';
+      c.strokeStyle = isImminent ? '#FEF08A' : '#CCFBF1';
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.roundRect(badgeX, 50, badgeW, 24, 12);
+      c.fill();
+      c.stroke();
+      c.fillStyle = isImminent ? '#0F172A' : '#042227';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(depLabel.toUpperCase(), w * 0.5, 62.5);
+      c.restore();
+    } else {
+      c.fillStyle = '#5EEAD4';
+      c.font = '800 16px "Outfit", sans-serif';
+      c.textAlign = 'center';
+      c.fillText('ARRÊT EN GARE', w * 0.5, 70);
+    }
 
     c.fillStyle = '#FFFFFF';
     c.font = '900 36px "Outfit", sans-serif';
-    c.fillText(stopDisplayName.toUpperCase(), w * 0.5, 108, w - 190);
+    c.textAlign = 'center';
+    c.fillText(stopDisplayName.toUpperCase(), w * 0.5, 110, w - 190);
 
     if (extras?.doorSide === 'LEFT' || extras?.doorSide === 'RIGHT') {
       const isLeft = extras.doorSide === 'LEFT';

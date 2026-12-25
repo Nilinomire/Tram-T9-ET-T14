@@ -141,6 +141,39 @@ import {
   WorkZoneState,
 } from '../types';
 
+function formatAiConnSpeech(connections?: string[]): string {
+  if (!connections || connections.length === 0) return '';
+  return ` Correspondance : ${connections.join(', ')}.`;
+}
+
+function emitAiTramVoiceAnnouncement(
+  engine: TramSimulationEngine,
+  tramId: string,
+  frontS: number,
+  rearS: number,
+  centerX: number,
+  doorsOpen: boolean,
+  text: string,
+  forceRepeat = false
+) {
+  if (engine.sandbox.timeScale > 4) return;
+  const insideThisTram = engine.walk.insideTram && engine.walk.ridingTramId === tramId;
+  if (!insideThisTram) {
+    if (engine.tram.controlMode !== 'WALKING' || engine.walk.insideTram || !doorsOpen) return;
+    const minS = Math.min(frontS, rearS);
+    const maxS = Math.max(frontS, rearS);
+    const clampedS = Math.max(minS, Math.min(maxS, engine.walk.s));
+    if (Math.hypot(clampedS - engine.walk.s, centerX - engine.walk.x) > 28) return;
+  }
+  audioEngine.speakAnnouncement(text, true, forceRepeat, 1.0, {
+    kind: 'SALOON_PIS',
+    tramId,
+    worldS: (frontS + rearS) * 0.5,
+    worldX: centerX,
+    maxDistM: 28,
+  });
+}
+
 export function updateAntiBugWatchdogImpl(engine: TramSimulationEngine, dt: number) {
     engine.antiBugCheckAccumSec += dt;
     if (engine.antiBugCheckAccumSec < 1.0) return;
@@ -988,6 +1021,16 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
               const sa = engine.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
               if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, engine.sandbox.timeScale, sa.pan);
             }
+            emitAiTramVoiceAnnouncement(
+              engine,
+              opp.id,
+              opp.s + TRAM_LENGTH_M,
+              opp.s,
+              opp.lateralX ?? -3.6,
+              true,
+              'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
+              true
+            );
             continue;
           }
           if (opp.doorState === 'CLOSING') {
@@ -1052,6 +1095,16 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
                 const sa = engine.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
                 if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, engine.sandbox.timeScale, sa.pan);
               }
+              emitAiTramVoiceAnnouncement(
+                engine,
+                opp.id,
+                opp.s + TRAM_LENGTH_M,
+                opp.s,
+                opp.lateralX ?? -3.6,
+                true,
+                'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
+                true
+              );
             } else if (opp.doorState === 'CLOSING' && opp.dwellTimer <= 0) {
               opp.dwellTimer = 0;
               opp.doorState = 'CLOSED';
@@ -1418,6 +1471,16 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
             const sa = engine.getTramSpatialAudio(opp.s + TRAM_LENGTH_M, opp.s, opp.lateralX ?? -3.6, 75);
             if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, engine.sandbox.timeScale, sa.pan);
           }
+          emitAiTramVoiceAnnouncement(
+            engine,
+            opp.id,
+            opp.s + TRAM_LENGTH_M,
+            opp.s,
+            opp.lateralX ?? -3.6,
+            true,
+            'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
+            true
+          );
         } else if (opp.doorState === 'CLOSING' && opp.dwellTimer <= 0) {
           opp.dwellTimer = 0;
           opp.doorState = 'CLOSED';
@@ -1581,6 +1644,55 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
             targetStationId = st.id;
             targetStationObj = st;
             break;
+          }
+        }
+      }
+
+      if (!engine.isAiTramNoPassengers(opp) && opp.speedMs > 0.5) {
+        if (targetStationObj && targetStopS !== null) {
+          const distToStop = opp.s - targetStopS;
+          if (
+            distToStop >= 35 &&
+            distToStop <= 135 &&
+            engine.aiVoiceApproachMap.get(opp.id) !== targetStationObj.id
+          ) {
+            engine.aiVoiceApproachMap.set(opp.id, targetStationObj.id);
+            const isTermHere =
+              targetStationObj.id === origStation.id ||
+              (opp.provisionalShortTurnS != null &&
+                Math.abs(targetStationObj.s - opp.provisionalShortTurnS) < 12);
+            emitAiTramVoiceAnnouncement(
+              engine,
+              opp.id,
+              opp.s + TRAM_LENGTH_M,
+              opp.s,
+              opp.lateralX ?? -3.6,
+              false,
+              `Arrivée prochaine à ${targetStationObj.name}.${isTermHere ? ' Terminus du tramway.' : formatAiConnSpeech(targetStationObj.connections)}`
+            );
+          }
+        }
+        if (opp.lastServedStationId && engine.aiVoiceDepartMap.get(opp.id) !== opp.lastServedStationId) {
+          const servedSt = engine.stationById.get(opp.lastServedStationId);
+          if (servedSt) {
+            const servedStopNoseS = servedSt.s - TRAM_LENGTH_M;
+            const distPast = servedStopNoseS - opp.s;
+            if (distPast >= 50 && distPast <= 160) {
+              const servedIdx = engine.stations.findIndex((s) => s.id === servedSt.id);
+              const nextSt = servedIdx > 0 ? engine.stations[servedIdx - 1] : null;
+              if (nextSt) {
+                engine.aiVoiceDepartMap.set(opp.id, opp.lastServedStationId);
+                emitAiTramVoiceAnnouncement(
+                  engine,
+                  opp.id,
+                  opp.s + TRAM_LENGTH_M,
+                  opp.s,
+                  opp.lateralX ?? -3.6,
+                  false,
+                  `Direction ${opp.destinationLabel}. Prochain arrêt : ${nextSt.name}.${formatAiConnSpeech(nextSt.connections)}`
+                );
+              }
+            }
           }
         }
       }
@@ -1945,6 +2057,20 @@ export function updateOppositeTramsImpl(engine: TramSimulationEngine, dt: number
           const isOppTpHere =
             opp.provisionalShortTurnS != null &&
             Math.abs(targetStationObj!.s - opp.provisionalShortTurnS) < 12;
+          const isOppFinalTerm = targetStationObj!.id === origStation.id;
+          emitAiTramVoiceAnnouncement(
+            engine,
+            opp.id,
+            opp.s + TRAM_LENGTH_M,
+            opp.s,
+            opp.lateralX ?? -3.6,
+            true,
+            isOppFinalTerm
+              ? `Terminus ${targetStationObj!.name}. Tous les voyageurs sont invités à descendre. Merci d'avoir voyagé sur le réseau.`
+              : isOppTpHere
+                ? `Terminus provisoire ${targetStationObj!.name}. Tous les voyageurs sont invités à descendre.`
+                : `${targetStationObj!.name}.${formatAiConnSpeech(targetStationObj!.connections)}`
+          );
           if (targetStationObj!.id === origStation.id || isOppTpHere) {
             const totalRunSec =
               engine.stations.length > 0
@@ -2536,6 +2662,16 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
               const sa = engine.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
               if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, engine.sandbox.timeScale, sa.pan);
             }
+            emitAiTramVoiceAnnouncement(
+              engine,
+              ahead.id,
+              ahead.s,
+              ahead.s - TRAM_LENGTH_M,
+              ahead.lateralX ?? 0,
+              true,
+              'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
+              true
+            );
             continue;
           }
           if (ahead.doorState === 'CLOSING') {
@@ -2600,6 +2736,16 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
                 const sa = engine.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
                 if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, engine.sandbox.timeScale, sa.pan);
               }
+              emitAiTramVoiceAnnouncement(
+                engine,
+                ahead.id,
+                ahead.s,
+                ahead.s - TRAM_LENGTH_M,
+                ahead.lateralX ?? 0,
+                true,
+                'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
+                true
+              );
             } else if (ahead.doorState === 'CLOSING' && ahead.dwellTimer <= 0) {
               ahead.dwellTimer = 0;
               ahead.doorState = 'CLOSED';
@@ -2990,6 +3136,16 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
             const sa = engine.getTramSpatialAudio(ahead.s, ahead.s - TRAM_LENGTH_M, ahead.lateralX ?? 0, 75);
             if (sa.gain > 0.04) audioEngine.playDoorChime(true, sa.gain, engine.sandbox.timeScale, sa.pan);
           }
+          emitAiTramVoiceAnnouncement(
+            engine,
+            ahead.id,
+            ahead.s,
+            ahead.s - TRAM_LENGTH_M,
+            ahead.lateralX ?? 0,
+            true,
+            'Attention à la fermeture automatique des portes, veuillez vous éloigner du seuil.',
+            true
+          );
         } else if (ahead.doorState === 'CLOSING' && ahead.dwellTimer <= 0) {
           ahead.dwellTimer = 0;
           ahead.doorState = 'CLOSED';
@@ -3120,6 +3276,58 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
             targetStopS = st.s;
             targetStation = st;
             break;
+          }
+        }
+      }
+
+      if (!engine.isAiTramNoPassengers(ahead) && ahead.speedMs > 0.5) {
+        if (targetStation && targetStopS !== null) {
+          const distToStop = targetStopS - ahead.s;
+          if (
+            distToStop >= 35 &&
+            distToStop <= 135 &&
+            engine.aiVoiceApproachMap.get(ahead.id) !== targetStation.id
+          ) {
+            engine.aiVoiceApproachMap.set(ahead.id, targetStation.id);
+            const isTermHere =
+              targetStation.order === engine.stations.length ||
+              targetStation.id === provTermId ||
+              (ahead.provisionalShortTurnS != null &&
+                Math.abs(targetStation.s - ahead.provisionalShortTurnS) < 12);
+            emitAiTramVoiceAnnouncement(
+              engine,
+              ahead.id,
+              ahead.s,
+              ahead.s - TRAM_LENGTH_M,
+              ahead.lateralX ?? 0,
+              false,
+              `Arrivée prochaine à ${targetStation.name}.${isTermHere ? ' Terminus du tramway.' : formatAiConnSpeech(targetStation.connections)}`
+            );
+          }
+        }
+        if (ahead.lastServedStationId && engine.aiVoiceDepartMap.get(ahead.id) !== ahead.lastServedStationId) {
+          const servedSt = engine.stationById.get(ahead.lastServedStationId);
+          if (servedSt) {
+            const distPast = ahead.s - servedSt.s;
+            if (distPast >= 50 && distPast <= 160) {
+              const servedIdx = engine.stations.findIndex((s) => s.id === servedSt.id);
+              const nextSt =
+                servedIdx >= 0 && servedIdx < engine.stations.length - 1
+                  ? engine.stations[servedIdx + 1]
+                  : null;
+              if (nextSt) {
+                engine.aiVoiceDepartMap.set(ahead.id, ahead.lastServedStationId);
+                emitAiTramVoiceAnnouncement(
+                  engine,
+                  ahead.id,
+                  ahead.s,
+                  ahead.s - TRAM_LENGTH_M,
+                  ahead.lateralX ?? 0,
+                  false,
+                  `Direction ${ahead.destinationLabel}. Prochain arrêt : ${nextSt.name}.${formatAiConnSpeech(nextSt.connections)}`
+                );
+              }
+            }
           }
         }
       }
@@ -3446,11 +3654,25 @@ export function updateAheadTramsImpl(engine: TramSimulationEngine, dt: number) {
             }
           }
 
-          const isFinal =
-            targetStation!.order === engine.stations.length ||
+          const isAheadProvHere =
             targetStation!.id === provTermId ||
             (ahead.provisionalShortTurnS != null &&
               Math.abs(targetStation!.s - ahead.provisionalShortTurnS) < 12);
+          const isAheadFinalTerm = targetStation!.order === engine.stations.length;
+          const isFinal = isAheadFinalTerm || isAheadProvHere;
+          emitAiTramVoiceAnnouncement(
+            engine,
+            ahead.id,
+            ahead.s,
+            ahead.s - TRAM_LENGTH_M,
+            ahead.lateralX ?? 0,
+            true,
+            isAheadFinalTerm
+              ? `Terminus ${targetStation!.name}. Tous les voyageurs sont invités à descendre. Merci d'avoir voyagé sur le réseau.`
+              : isAheadProvHere
+                ? `Terminus provisoire ${targetStation!.name}. Tous les voyageurs sont invités à descendre.`
+                : `${targetStation!.name}.${formatAiConnSpeech(targetStation!.connections)}`
+          );
           if (isFinal) {
             const diagReturnAtPlat = Boolean(
               !(ahead.retiringToOrlyDepot && engine.direction === 'SOUTHBOUND') &&

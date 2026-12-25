@@ -1124,7 +1124,8 @@ export function forceCloseDoorsImpl(engine: TramSimulationEngine, fromAutopilot 
         atStation !== null &&
         !engine.tram.onDepartureTrack &&
         ((atStation.id === activeTermSt.id && engine.tram.activeCab === 'A') ||
-          (atStation.order === 1 && engine.tram.activeCab === 'B'));
+          ((atStation.order === 1 || atStation.id === engine.playerShortTurnStationId) &&
+            engine.tram.activeCab === 'B'));
       const noPaxModeNow =
         engine.tram.serviceMode === 'SANS_VOYAGEURS' ||
         engine.tram.serviceMode === 'HORS_SERVICE' ||

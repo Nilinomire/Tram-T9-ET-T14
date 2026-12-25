@@ -26,6 +26,7 @@ import {
   getT14StationSignTexture,
 } from './t14Renderer';
 import { getSavedFovDeg } from '../sim/displaySettings';
+import { formatSaloonPisDepartureLabel } from '../sim/doorSideAndPis';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   AheadTram,
@@ -2733,6 +2734,11 @@ export class CabViewRenderer {
           !noPaxDisp &&
           (boardedAhead.doorState !== 'CLOSED' ||
             (nextStObj !== undefined && Math.abs(nextStObj.s - boardedAhead.s) <= 135));
+        const depLabelAhead = formatSaloonPisDepartureLabel({
+          isAtDeparturePlatform: boardedAhead.turnaroundPhase === 'AT_DEPARTURE_PLATFORM',
+          returnDepartureSimSec: boardedAhead.returnDepartureSimSec,
+          simTimeSec: engine.telemetry.simTimeSec,
+        });
         items.push({
           dist: 0.4,
           draw: () =>
@@ -2754,6 +2760,9 @@ export class CabViewRenderer {
                 upcomingStops: noPaxDisp ? [noPaxDisp] : upcomingStops,
                 isStoppingOrAtStop,
                 stopDisplayName: noPaxDisp ?? nearSt?.name ?? nextSt,
+                doorSide: platSide,
+                travelDir: 1,
+                departureCountdownLabel: depLabelAhead,
               }
             ),
         });
@@ -2786,6 +2795,11 @@ export class CabViewRenderer {
           !noPaxDisp &&
           (boardedOpp.doorState !== 'CLOSED' ||
             (nextOppObj !== undefined && Math.abs(nextOppObj.s - aiLen - boardedOpp.s) <= 135));
+        const depLabelOpp = formatSaloonPisDepartureLabel({
+          isAtDeparturePlatform: boardedOpp.turnaroundPhase === 'AT_DEPARTURE_PLATFORM',
+          returnDepartureSimSec: boardedOpp.returnDepartureSimSec,
+          simTimeSec: engine.telemetry.simTimeSec,
+        });
         items.push({
           dist: 0.4,
           draw: () =>
@@ -2807,6 +2821,9 @@ export class CabViewRenderer {
                 upcomingStops: noPaxDisp ? [noPaxDisp] : upcomingStops,
                 isStoppingOrAtStop,
                 stopDisplayName: noPaxDisp ?? nextOppObj?.name ?? nextOppSt,
+                doorSide: onTrack1Side ? 'LEFT' : 'RIGHT',
+                travelDir: -1,
+                departureCountdownLabel: depLabelOpp,
               }
             ),
         });
