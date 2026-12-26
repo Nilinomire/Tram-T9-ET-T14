@@ -16,6 +16,7 @@ import {
 } from '../sim/t9LineData';
 import {
   T14_COLORS,
+  drawEsblyHub3D,
   drawT14CatenaryMast,
   drawT14DualisEndMask3D,
   drawT14InfogareBoard,
@@ -220,7 +221,7 @@ export class CabViewRenderer {
     this.cachedPorteChoisy = undefined;
   }
 
-  public getGlowSprite(colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'warm'): HTMLCanvasElement | null {
+  public getGlowSprite(colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'cyan' | 'yellow' | 'warm'): HTMLCanvasElement | null {
     const cached = this.glowSpriteCache.get(colorKey);
     if (cached) return cached;
     if (typeof document === 'undefined') return null;
@@ -230,22 +231,24 @@ export class CabViewRenderer {
     canvas.height = size;
     const gctx = canvas.getContext('2d');
     if (!gctx) return null;
-    const rgbMap: Record<typeof colorKey, readonly [string, string]> = {
-      white: ['255,255,255', '219,234,254'],
-      warm: ['255,250,210', '253,224,71'],
-      red: ['255,110,110', '239,68,68'],
-      amber: ['255,220,120', '245,158,11'],
-      orange: ['255,180,100', '249,115,22'],
-      green: ['134,239,172', '16,185,129'],
-      blue: ['191,219,254', '59,130,246'],
+    const rgbMap: Record<typeof colorKey, readonly [string, string, string]> = {
+      white: ['255,255,255', '226,232,240', '203,213,225'],
+      warm: ['254,240,138', '250,204,21', '217,119,6'],
+      yellow: ['254,240,138', '250,204,21', '202,138,4'],
+      red: ['248,64,64', '220,38,38', '153,27,27'],
+      amber: ['251,191,36', '245,158,11', '180,83,9'],
+      orange: ['251,146,60', '249,115,22', '194,65,12'],
+      green: ['74,222,128', '22,163,74', '5,150,105'],
+      cyan: ['34,211,238', '6,182,212', '8,145,178'],
+      blue: ['96,165,250', '37,99,235', '29,78,216'],
     };
-    const [coreRgb, haloRgb] = rgbMap[colorKey];
+    const [coreRgb, midRgb, haloRgb] = rgbMap[colorKey];
     const r = size * 0.5;
     const grad = gctx.createRadialGradient(r, r, 0, r, r, r);
-    grad.addColorStop(0, `rgba(${coreRgb}, 0.92)`);
-    grad.addColorStop(0.22, `rgba(${coreRgb}, 0.55)`);
-    grad.addColorStop(0.5, `rgba(${haloRgb}, 0.22)`);
-    grad.addColorStop(0.78, `rgba(${haloRgb}, 0.06)`);
+    grad.addColorStop(0, `rgba(${coreRgb}, 0.94)`);
+    grad.addColorStop(0.18, `rgba(${midRgb}, 0.72)`);
+    grad.addColorStop(0.45, `rgba(${haloRgb}, 0.34)`);
+    grad.addColorStop(0.76, `rgba(${haloRgb}, 0.11)`);
     grad.addColorStop(1, `rgba(${haloRgb}, 0)`);
     gctx.fillStyle = grad;
     gctx.fillRect(0, 0, size, size);
@@ -258,7 +261,7 @@ export class CabViewRenderer {
     x: number,
     y: number,
     radiusPx: number,
-    colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'warm',
+    colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'cyan' | 'yellow' | 'warm',
     alpha: number,
     stretchX = 1,
     stretchY = 1
@@ -271,9 +274,19 @@ export class CabViewRenderer {
     const h = radiusPx * 2 * stretchY;
     const prevOp = ctx.globalCompositeOperation;
     const prevAlpha = ctx.globalAlpha;
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = clampedAlpha;
-    ctx.drawImage(sprite, x - w * 0.5, y - h * 0.5, w, h);
+    if (colorKey === 'white') {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = clampedAlpha * 0.78;
+      ctx.drawImage(sprite, x - w * 0.5, y - h * 0.5, w, h);
+    } else {
+      // Halo chromatique fidèle en 'source-over' + léger cœur 'screen' pour éviter la saturation blanche
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = clampedAlpha * 0.58;
+      ctx.drawImage(sprite, x - w * 0.58, y - h * 0.58, w * 1.16, h * 1.16);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = clampedAlpha * 0.85;
+      ctx.drawImage(sprite, x - w * 0.42, y - h * 0.42, w * 0.84, h * 0.84);
+    }
     ctx.globalAlpha = prevAlpha;
     ctx.globalCompositeOperation = prevOp;
   }
@@ -2228,43 +2241,6 @@ export class CabViewRenderer {
       pushIfVisible(safeSignS, sx, () => this.drawTrackSign(ctx, cam, adjustedSign));
     }
 
-    // Boîtiers de levier d'aiguillage manuel (défaut aiguillage T14)
-    if (isT14Line && engine.manualSwitchFaults?.length > 0) {
-      for (const sw of engine.manualSwitchFaults) {
-        if (sw.s < cullMinS || sw.s > cullMaxS) continue;
-        const isFaulted = sw.state === 'FAULTED';
-        const blink = Math.floor(timeMs / 400) % 2 === 0;
-        pushIfVisible(sw.s, sw.lateralX, () => {
-          this.drawWorldBox(
-            ctx,
-            cam,
-            sw.lateralX - 0.28,
-            sw.lateralX + 0.28,
-            0.02,
-            0.95,
-            sw.s - 0.28,
-            sw.s + 0.28,
-            isFaulted ? (blink ? '#F59E0B' : '#78350F') : '#1E293B',
-            '#334155',
-            '#475569'
-          );
-          const p = cam.project(sw.lateralX, 1.55, sw.s);
-          if (p && p.scale > 0.7 && isFaulted) {
-            ctx.save();
-            ctx.fillStyle = blink ? '#F59E0B' : '#EF4444';
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, Math.max(4, p.scale * 0.28), 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#0F172A';
-            ctx.font = `800 ${Math.max(9, Math.round(p.scale * 0.42))}px "JetBrains Mono", monospace`;
-            ctx.textAlign = 'center';
-            ctx.fillText('AIG MANUEL', p.x, p.y - Math.max(12, p.scale * 0.65));
-            ctx.restore();
-          }
-        });
-      }
-    }
-
     // Quais & Scénographie des stations
     const tramLenM = engine.getTramLengthM();
     for (const st of stations) {
@@ -2335,6 +2311,24 @@ export class CabViewRenderer {
           this.isSielBoardInViewport(cam, width, height, -5.82, leftSielS, 135) ||
           this.isSielBoardInViewport(cam, width, height, 2.22, rightSielS, 135));
       const stSiel = sielVisible ? engine.getStationSielInfo(st.id) : undefined;
+
+      // Pôle majeur Esbly : 3 voies parallèles, 2 quais centraux et aiguillages en X
+      if (isT14Line && st.id === 'esbly') {
+        const esblyS = st.s;
+        const hubSnapshot = engine.esblyHub;
+        const dayLvl = tod.daylight;
+        pushIfVisible(esblyS, 0, () => {
+          drawEsblyHub3D(
+            ctx,
+            cam,
+            esblyS,
+            dayLvl,
+            (c, cm, q, fill) => this.drawClippedQuad(c, cm, q, fill),
+            (c, cm, p0, p1, stroke, w) => this.drawClippedLine(c, cm, p0, p1, stroke, w),
+            hubSnapshot
+          );
+        });
+      }
 
       // Chaque élément des quais est trié individuellement en 3D
       if (!isT14Line) {

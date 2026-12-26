@@ -13,6 +13,12 @@ import {
   getOppositeTrackCenterOffsetForLine,
 } from './lineRegistry';
 import {
+  createInitialT14BranchFleet,
+  stepT14BranchFleet,
+  type EsblyHubSnapshot,
+  type T14BranchTramState,
+} from './t14HubLogic';
+import {
   PROVISIONAL_CROSSOVER_STATION_IDS,
   ROUNDABOUT_CENTER_X,
   ROUNDABOUT_JOIN_ALPHA,
@@ -187,6 +193,9 @@ export class TramSimulationEngine {
   public structures: RailStructureLandmark[] = [];
   public powerSections: PowerSectionZone[] = [];
   public manualSwitchFaults: ManualSwitchFault[] = [];
+  public t14BranchTrams: T14BranchTramState[] = [];
+  public t14NextMlvTrack: 1 | 3 = 3;
+  public esblyHub: EsblyHubSnapshot | null = null;
   public routeLengthM = 12840;
   public stations: RouteStation[] = [];
   public intersections: IntersectionState[] = [];
@@ -746,6 +755,17 @@ export class TramSimulationEngine {
     this.structures = built.structures ?? [];
     this.powerSections = built.powerSections ?? [];
     this.manualSwitchFaults = built.manualSwitchFaults ?? [];
+    if (lineId === 'T14') {
+      const initFleet = createInitialT14BranchFleet();
+      this.t14BranchTrams = initFleet.trams;
+      this.t14NextMlvTrack = initFleet.nextMlvTrack;
+      const stepped = stepT14BranchFleet(this.t14BranchTrams, this.t14NextMlvTrack, 0);
+      this.t14BranchTrams = stepped.trams;
+      this.esblyHub = stepped.hub;
+    } else {
+      this.t14BranchTrams = [];
+      this.esblyHub = null;
+    }
     this.terminusSwitch = built.terminusSwitch;
     this.originSwitch = built.originSwitch;
     this.orlyDepotSignal = built.orlyDepotSignal;
@@ -2942,6 +2962,12 @@ export class TramSimulationEngine {
     this.telemetry.simTimeSec += dt;
     this.telemetry.clockTimeSec += clockDt;
     this.telemetry.elapsedRunSec += dt;
+    if (this.lineId === 'T14' && this.t14BranchTrams.length > 0) {
+      const stepped = stepT14BranchFleet(this.t14BranchTrams, this.t14NextMlvTrack, tramAiDt);
+      this.t14BranchTrams = stepped.trams;
+      this.t14NextMlvTrack = stepped.hub.nextMlvTrack;
+      this.esblyHub = stepped.hub;
+    }
     this.collisionCooldownSec = Math.max(0, this.collisionCooldownSec - dt);
     this.aiIncidentCooldownSec = Math.max(0, this.aiIncidentCooldownSec - dt);
     this.aiAutopilotHornCooldownSec = Math.max(0, this.aiAutopilotHornCooldownSec - dt);
@@ -3868,6 +3894,8 @@ export class TramSimulationEngine {
       manualSwitchFaults: this.manualSwitchFaults.map((f) => ({ ...f })),
       activeManualSwitchFault: activeFault,
       shoulderStopErrorM,
+      t14BranchTrams: this.lineId === 'T14' ? this.t14BranchTrams.map((t) => ({ ...t })) : undefined,
+      esblyHub: this.lineId === 'T14' && this.esblyHub ? { ...this.esblyHub } : null,
       structures: this.structures,
       routeLengthM: this.routeLengthM,
       playerRole: this.playerRole,

@@ -233,6 +233,8 @@ export function reconcileSnapshot(
     manualSwitchFaults,
     nextPowerSection,
     activeManualSwitchFault,
+    t14BranchTrams: next.t14BranchTrams,
+    esblyHub: next.esblyHub ?? null,
     pccRegulation:
       prev.pccRegulation.mode === next.pccRegulation.mode &&
       prev.pccRegulation.reason === next.pccRegulation.reason &&

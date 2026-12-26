@@ -148,6 +148,8 @@ export function extractWorkerRenderFrame(
     t14ExpressMode: engine.t14ExpressMode,
     powerSections: engine.powerSections,
     manualSwitchFaults: engine.manualSwitchFaults,
+    t14BranchTrams: engine.t14BranchTrams,
+    esblyHub: engine.esblyHub,
   };
 
   return {

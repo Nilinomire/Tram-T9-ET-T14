@@ -55,6 +55,7 @@ import {
 import { getPlatformSideForActiveCabImpl } from '../modules/doorController';
 import { reconcileSnapshot } from '../snapshotUtils';
 import { getSceneryAt } from '../t9LineData';
+import type { EsblyHubSnapshot, T14BranchTramState } from '../t14HubLogic';
 import { TramSimulationEngine } from '../tramEngine';
 import type {
   ActiveRadioIncident,
@@ -184,6 +185,8 @@ export class SimWorkerProxy {
   public t14ExpressMode = false;
   public powerSections: PowerSectionZone[] = [];
   public manualSwitchFaults: ManualSwitchFault[] = [];
+  public t14BranchTrams: T14BranchTramState[] = [];
+  public esblyHub: EsblyHubSnapshot | null = null;
 
   private cachedGeometryVersion = -1;
   private cachedHourDecimal = 8;
@@ -316,6 +319,8 @@ export class SimWorkerProxy {
     this.t14ExpressMode = frame.t14ExpressMode;
     this.powerSections = frame.powerSections;
     this.manualSwitchFaults = frame.manualSwitchFaults;
+    this.t14BranchTrams = frame.t14BranchTrams;
+    this.esblyHub = frame.esblyHub;
   }
 
   public startRun(

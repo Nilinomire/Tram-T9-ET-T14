@@ -5,6 +5,7 @@
  * Ne doit pas : Contenir de logique runtime, d'imports DOM/React ou d'effets de bord.
  */
 import type { AudioWorkerEvent } from '../audioEngine';
+import type { EsblyHubSnapshot, T14BranchTramState } from '../t14HubLogic';
 import type {
   ActiveRadioIncident,
   AheadTram,
@@ -125,6 +126,8 @@ export interface WorkerRenderFrame {
   t14ExpressMode: boolean;
   powerSections: PowerSectionZone[];
   manualSwitchFaults: ManualSwitchFault[];
+  t14BranchTrams: T14BranchTramState[];
+  esblyHub: EsblyHubSnapshot | null;
 }
 
 export type WorkerInboundMessage =

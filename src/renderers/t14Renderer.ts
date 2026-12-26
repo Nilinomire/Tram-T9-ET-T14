@@ -643,79 +643,417 @@ export function drawT14ScenerySlice(
   const shade = (r: number, g: number, b: number) =>
     `rgb(${Math.round(r * dayFactor)}, ${Math.round(g * dayFactor)}, ${Math.round(b * dayFactor)})`;
 
-  // 0. Branche moderne 750 V (Esbly ↔ MLV-Chessy) : avenue urbaine, galeries Val d'Europe, parvis Chessy
-  if (isUrbanChessy) {
-    const roadX0 = side * 6.5;
-    const roadX1 = side * 14.5;
+  // 0. Branche moderne 750 V (Esbly ↔ MLV-Chessy) : Canal de Chalifert, Villas & Boulevards, Val d'Europe Néo-Haussmannien, Grand Parvis TGV/RER A
+  if (theme === 'CANAL_CHALIFERT') {
+    const canalX0 = side * 6.8;
+    const canalX1 = side * 24.0;
+    const minCX = Math.min(canalX0, canalX1);
+    const maxCX = Math.max(canalX0, canalX1);
+    // Chemin de halage pierre claire
     drawClippedQuad(
       ctx,
       cam,
       [
-        cam.projectRaw(Math.min(roadX0, roadX1), 0.015, sNext),
-        cam.projectRaw(Math.max(roadX0, roadX1), 0.015, sNext),
-        cam.projectRaw(Math.max(roadX0, roadX1), 0.015, sPos),
-        cam.projectRaw(Math.min(roadX0, roadX1), 0.015, sPos),
+        cam.projectRaw(side * 4.4, 0.04, sNext),
+        cam.projectRaw(side * 6.8, 0.04, sNext),
+        cam.projectRaw(side * 6.8, 0.04, sPos),
+        cam.projectRaw(side * 4.4, 0.04, sPos),
       ],
-      theme === 'CHESSY_PARVIS' ? shade(192, 186, 178) : shade(64, 70, 82)
+      shade(182, 174, 158)
     );
-    const bX = side * 15.5;
-    const bD = 9.0;
-    const bH =
-      theme === 'VAL_DEUROPE_MALL'
-        ? 11.5
-        : theme === 'CHESSY_PARVIS'
-          ? 13.5
-          : 7.5 + hash * 4.5;
-    const facadeCol =
-      theme === 'VAL_DEUROPE_MALL'
-        ? shade(226, 220, 210)
-        : theme === 'CHESSY_PARVIS'
-          ? shade(205, 218, 232)
-          : shade(196, 200, 206);
+    // Eau calme bleu-vert avec reflet du ciel
     drawClippedQuad(
       ctx,
       cam,
       [
-        cam.projectRaw(bX, 0, sPos + 20),
-        cam.projectRaw(bX, bH, sPos + 20),
-        cam.projectRaw(bX, bH, sPos + 2),
-        cam.projectRaw(bX, 0, sPos + 2),
+        cam.projectRaw(minCX, -0.35, sNext),
+        cam.projectRaw(maxCX, -0.35, sNext),
+        cam.projectRaw(maxCX, -0.35, sPos),
+        cam.projectRaw(minCX, -0.35, sPos),
       ],
-      facadeCol
+      shade(48, 108, 128)
     );
+    // Reflet lumineux sur l'eau
     drawClippedQuad(
       ctx,
       cam,
       [
-        cam.projectRaw(Math.min(bX, bX + side * bD), bH, sPos + 20),
-        cam.projectRaw(Math.max(bX, bX + side * bD), bH, sPos + 20),
-        cam.projectRaw(Math.max(bX, bX + side * bD), bH, sPos + 2),
-        cam.projectRaw(Math.min(bX, bX + side * bD), bH, sPos + 2),
+        cam.projectRaw(minCX + 2.5, -0.32, sPos + 18),
+        cam.projectRaw(minCX + 5.8, -0.32, sPos + 18),
+        cam.projectRaw(minCX + 5.8, -0.32, sPos + 4),
+        cam.projectRaw(minCX + 2.5, -0.32, sPos + 4),
       ],
-      shade(108, 122, 138)
+      daylight < 0.45 ? 'rgba(253, 224, 71, 0.22)' : 'rgba(186, 230, 253, 0.28)'
     );
-    // Bandeau vitré moderne
-    drawClippedQuad(
+    // Garde-corps métallique berge
+    drawClippedLine(
       ctx,
       cam,
-      [
-        cam.projectRaw(bX - side * 0.05, 2.2, sPos + 19),
-        cam.projectRaw(bX - side * 0.05, bH * 0.65, sPos + 19),
-        cam.projectRaw(bX - side * 0.05, bH * 0.65, sPos + 3),
-        cam.projectRaw(bX - side * 0.05, 2.2, sPos + 3),
-      ],
-      daylight < 0.6 ? 'rgba(253,230,138,0.48)' : 'rgba(56,189,248,0.34)'
+      cam.projectRaw(side * 6.7, 0.92, sPos),
+      cam.projectRaw(side * 6.7, 0.92, sNext),
+      shade(51, 65, 85),
+      1.8
     );
-    // Lampadaire urbain moderne
     if (hash > 0.35) {
+      const tx = side * 25.5;
+      const tBase = cam.project(tx, 0.02, sPos + 11);
+      const tTop = cam.project(tx, 10.2 + hash2 * 3.8, sPos + 11);
+      if (tBase && tTop && tBase.scale > 0.3) {
+        ctx.fillStyle = shade(46, 98, 56);
+        ctx.beginPath();
+        ctx.ellipse(tTop.x, tTop.y + Math.abs(tBase.y - tTop.y) * 0.35, tBase.scale * 3.6, Math.abs(tBase.y - tTop.y) * 0.48, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    return;
+  }
+
+  if (isUrbanChessy) {
+    const roadX0 = side * 5.8;
+    const roadX1 = side * 14.8;
+    const roadMin = Math.min(roadX0, roadX1);
+    const roadMax = Math.max(roadX0, roadX1);
+    // Chaussée / Parvis pierre claire MLV-Chessy / Avenue bordée d'arbres
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(roadMin, 0.015, sNext),
+        cam.projectRaw(roadMax, 0.015, sNext),
+        cam.projectRaw(roadMax, 0.015, sPos),
+        cam.projectRaw(roadMin, 0.015, sPos),
+      ],
+      theme === 'CHESSY_PARVIS'
+        ? shade(204, 198, 188)
+        : theme === 'VAL_DEUROPE_MALL'
+          ? shade(176, 170, 160)
+          : shade(72, 78, 88)
+    );
+
+    if (theme === 'VAL_DEUROPE_MALL') {
+      // Architecture néo-haussmannienne Cours du Tage (pierre calcaire crème, arcades rez-de-chaussée, toits mansardés zinc) & grande verrière XIXe
+      const bX = side * 15.2;
+      const bD = 10.5;
+      const isGlassHall = hash > 0.56;
+      const bH = isGlassHall ? 13.8 : 11.4 + hash2 * 1.8;
+      // Trottoir clair bordé de pavés
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(Math.min(side * 12.6, bX), 0.14, sNext),
+          cam.projectRaw(Math.max(side * 12.6, bX), 0.14, sNext),
+          cam.projectRaw(Math.max(side * 12.6, bX), 0.14, sPos),
+          cam.projectRaw(Math.min(side * 12.6, bX), 0.14, sPos),
+        ],
+        shade(212, 206, 194)
+      );
+      if (isGlassHall) {
+        // Grande halle commerciale verrière & fer forgé inspirée de Val d'Europe
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(bX, 0, sPos + 22),
+            cam.projectRaw(bX, bH, sPos + 22),
+            cam.projectRaw(bX, bH, sPos + 1),
+            cam.projectRaw(bX, 0, sPos + 1),
+          ],
+          shade(224, 218, 204)
+        );
+        // Baies vitrées cintrées
+        for (let k = 0; k < 3; k++) {
+          const zs0 = sPos + 2.5 + k * 6.5;
+          const zs1 = zs0 + 4.8;
+          drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(bX - side * 0.08, 1.0, zs1),
+              cam.projectRaw(bX - side * 0.08, bH - 2.2, zs1),
+              cam.projectRaw(bX - side * 0.08, bH - 2.2, zs0),
+              cam.projectRaw(bX - side * 0.08, 1.0, zs0),
+            ],
+            daylight < 0.55 ? 'rgba(253, 224, 71, 0.52)' : shade(120, 172, 204)
+          );
+        }
+        // Verrière cintrée supérieure (toit acier/verre)
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(Math.min(bX - side * 0.4, bX + side * bD), bH, sPos + 22),
+            cam.projectRaw(Math.max(bX - side * 0.4, bX + side * bD), bH, sPos + 22),
+            cam.projectRaw(Math.max(bX - side * 0.4, bX + side * bD), bH + 3.2, sPos + 1),
+            cam.projectRaw(Math.min(bX - side * 0.4, bX + side * bD), bH + 3.2, sPos + 1),
+          ],
+          shade(116, 152, 176)
+        );
+        // Enseigne bordeaux/or sobre
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(bX - side * 0.12, 4.4, sPos + 18),
+            cam.projectRaw(bX - side * 0.12, 5.5, sPos + 18),
+            cam.projectRaw(bX - side * 0.12, 5.5, sPos + 5),
+            cam.projectRaw(bX - side * 0.12, 4.4, sPos + 5),
+          ],
+          shade(136, 38, 48)
+        );
+      } else {
+        // Immeuble pierre calcaire crème + arcades + toit mansardé zinc
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(bX, 0, sPos + 22),
+            cam.projectRaw(bX, bH, sPos + 22),
+            cam.projectRaw(bX, bH, sPos + 1.5),
+            cam.projectRaw(bX, 0, sPos + 1.5),
+          ],
+          shade(232, 222, 200)
+        );
+        // Toit mansardé en zinc gris-bleu
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(bX - side * 0.15, bH, sPos + 22),
+            cam.projectRaw(bX + side * 1.4, bH + 3.0, sPos + 22),
+            cam.projectRaw(bX + side * 1.4, bH + 3.0, sPos + 1.5),
+            cam.projectRaw(bX - side * 0.15, bH, sPos + 1.5),
+          ],
+          shade(84, 98, 114)
+        );
+        // Vitrines rez-de-chaussée sous arcades chaleureuses
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(bX - side * 0.08, 0.3, sPos + 20.5),
+            cam.projectRaw(bX - side * 0.08, 3.6, sPos + 20.5),
+            cam.projectRaw(bX - side * 0.08, 3.6, sPos + 3.0),
+            cam.projectRaw(bX - side * 0.08, 0.3, sPos + 3.0),
+          ],
+          daylight < 0.6 ? 'rgba(254, 215, 130, 0.68)' : shade(78, 92, 108)
+        );
+        // Corniche horizontale filante + balcon fer forgé
+        drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(bX - side * 0.18, 4.1, sPos + 1.5),
+          cam.projectRaw(bX - side * 0.18, 4.1, sPos + 22),
+          shade(182, 170, 148),
+          2.2
+        );
+        drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(bX - side * 0.18, bH - 0.1, sPos + 1.5),
+          cam.projectRaw(bX - side * 0.18, bH - 0.1, sPos + 22),
+          shade(164, 154, 136),
+          2.2
+        );
+        // Fenêtres régulières 2 étages
+        for (const fy of [5.2, 8.2]) {
+          for (let k = 0; k < 4; k++) {
+            const ws = sPos + 3.2 + k * 4.5;
+            drawClippedQuad(
+              ctx,
+              cam,
+              [
+                cam.projectRaw(bX - side * 0.06, fy, ws + 2.2),
+                cam.projectRaw(bX - side * 0.06, fy + 2.0, ws + 2.2),
+                cam.projectRaw(bX - side * 0.06, fy + 2.0, ws),
+                cam.projectRaw(bX - side * 0.06, fy, ws),
+              ],
+              daylight < 0.5 && (k + Math.round(fy)) % 2 === 0
+                ? 'rgba(253, 230, 138, 0.72)'
+                : shade(56, 72, 92)
+            );
+          }
+        }
+      }
+      // Arbre d'alignement élégant en bac pierre
+      if (hash2 > 0.3) {
+        const tx = side * 9.8;
+        const tb = cam.project(tx, 0.15, sPos + 12);
+        const tt = cam.project(tx, 6.2, sPos + 12);
+        if (tb && tt && tb.scale > 0.35) {
+          ctx.strokeStyle = shade(88, 66, 48);
+          ctx.lineWidth = Math.max(1.2, tb.scale * 0.22);
+          ctx.beginPath();
+          ctx.moveTo(tb.x, tb.y);
+          ctx.lineTo(tt.x, tt.y + Math.abs(tb.y - tt.y) * 0.38);
+          ctx.stroke();
+          ctx.fillStyle = shade(58, 114, 58);
+          ctx.beginPath();
+          ctx.ellipse(tt.x, tt.y + Math.abs(tb.y - tt.y) * 0.3, tb.scale * 1.9, Math.abs(tb.y - tt.y) * 0.38, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (theme === 'CHESSY_PARVIS') {
+      // Grand parvis Marne-la-Vallée – Chessy (Gare TGV / RER A / Ouigo) : grande verrière acier/verre, dallage granit clair, totems & skyline
+      const bX = side * 15.8;
+      const bH = 15.5 + hash * 4.5;
+      // Grande façade hall TGV / RER A verre & acier cintré
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bX, 0, sPos + 22),
+          cam.projectRaw(bX, bH, sPos + 22),
+          cam.projectRaw(bX, bH, sPos + 1),
+          cam.projectRaw(bX, 0, sPos + 1),
+        ],
+        daylight < 0.5 ? shade(42, 62, 88) : shade(172, 198, 224)
+      );
+      // Nervures métalliques verticales style gare TGV
+      for (let k = 0; k < 5; k++) {
+        const rs = sPos + 2 + k * 4.8;
+        drawClippedLine(
+          ctx,
+          cam,
+          cam.projectRaw(bX - side * 0.14, 0, rs),
+          cam.projectRaw(bX - side * 0.14, bH + 1.2, rs),
+          shade(226, 232, 240),
+          2.1
+        );
+      }
+      // Grande marquise vitrée en porte-à-faux au-dessus du parvis
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(Math.min(bX - side * 4.5, bX), 5.6, sPos + 22),
+          cam.projectRaw(Math.max(bX - side * 4.5, bX), 5.6, sPos + 22),
+          cam.projectRaw(Math.max(bX - side * 4.5, bX), 6.2, sPos + 1),
+          cam.projectRaw(Math.min(bX - side * 4.5, bX), 6.2, sPos + 1),
+        ],
+        daylight < 0.55 ? 'rgba(254, 240, 138, 0.36)' : 'rgba(186, 230, 253, 0.42)'
+      );
+      // Bandeau bordeaux/bleu SNCF TGV-RER A lumineux
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bX - side * 0.16, 6.2, sPos + 18),
+          cam.projectRaw(bX - side * 0.16, 7.2, sPos + 18),
+          cam.projectRaw(bX - side * 0.16, 7.2, sPos + 4),
+          cam.projectRaw(bX - side * 0.16, 6.2, sPos + 4),
+        ],
+        shade(180, 24, 58)
+      );
+      // Jardinière minérale & bornes lumineuses sur le parvis
+      if (hash > 0.35) {
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(Math.min(side * 8.4, side * 10.6), 0.5, sPos + 16),
+            cam.projectRaw(Math.max(side * 8.4, side * 10.6), 0.5, sPos + 16),
+            cam.projectRaw(Math.max(side * 8.4, side * 10.6), 0.5, sPos + 7),
+            cam.projectRaw(Math.min(side * 8.4, side * 10.6), 0.5, sPos + 7),
+          ],
+          shade(58, 120, 62)
+        );
+      }
+    } else {
+      // SUBURBAN_AVENUE (Coupvray / Chessy-Bourg) : villas & petits immeubles crème/ocre, toits ardoise/tuile, haies & platanes
+      const bX = side * 14.8;
+      const bH = 6.8 + hash * 4.2;
+      const wallCol = hash2 > 0.55 ? shade(228, 214, 188) : shade(216, 206, 194);
+      const roofCol = hash > 0.5 ? shade(128, 62, 46) : shade(74, 86, 102);
+      // Bande verte gazonnée le long de la voie
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(Math.min(side * 4.6, side * 6.2), 0.08, sNext),
+          cam.projectRaw(Math.max(side * 4.6, side * 6.2), 0.08, sNext),
+          cam.projectRaw(Math.max(side * 4.6, side * 6.2), 0.08, sPos),
+          cam.projectRaw(Math.min(side * 4.6, side * 6.2), 0.08, sPos),
+        ],
+        shade(56, 108, 52)
+      );
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bX, 0, sPos + 18),
+          cam.projectRaw(bX, bH, sPos + 18),
+          cam.projectRaw(bX, bH, sPos + 3.5),
+          cam.projectRaw(bX, 0, sPos + 3.5),
+        ],
+        wallCol
+      );
+      // Toiture inclinée ardoise ou tuile
+      drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(bX - side * 0.2, bH, sPos + 18),
+          cam.projectRaw(bX + side * 2.2, bH + 2.4, sPos + 18),
+          cam.projectRaw(bX + side * 2.2, bH + 2.4, sPos + 3.5),
+          cam.projectRaw(bX - side * 0.2, bH, sPos + 3.5),
+        ],
+        roofCol
+      );
+      // Fenêtres résidentielles chaleureuses
+      for (let k = 0; k < 3; k++) {
+        const ws = sPos + 5 + k * 4.2;
+        drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(bX - side * 0.06, 2.2, ws + 2.0),
+            cam.projectRaw(bX - side * 0.06, 4.1, ws + 2.0),
+            cam.projectRaw(bX - side * 0.06, 4.1, ws),
+            cam.projectRaw(bX - side * 0.06, 2.2, ws),
+          ],
+          daylight < 0.55 ? 'rgba(253, 224, 132, 0.72)' : shade(64, 82, 104)
+        );
+      }
+      // Platane d'avenue
+      if (hash > 0.25) {
+        const tx = side * 12.6;
+        const tb = cam.project(tx, 0.05, sPos + 11);
+        const tt = cam.project(tx, 7.2 + hash2 * 1.8, sPos + 11);
+        if (tb && tt && tb.scale > 0.35) {
+          ctx.strokeStyle = shade(94, 76, 56);
+          ctx.lineWidth = Math.max(1.2, tb.scale * 0.22);
+          ctx.beginPath();
+          ctx.moveTo(tb.x, tb.y);
+          ctx.lineTo(tt.x, tt.y + Math.abs(tb.y - tt.y) * 0.35);
+          ctx.stroke();
+          ctx.fillStyle = shade(52, 112, 48);
+          ctx.beginPath();
+          ctx.ellipse(tt.x, tt.y + Math.abs(tb.y - tt.y) * 0.28, tb.scale * 2.1, Math.abs(tb.y - tt.y) * 0.4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Mât d'éclairage urbain moderne
+    if (hash > 0.32) {
       drawClippedLine(
         ctx,
         cam,
-        cam.projectRaw(side * 6.0, 0, sPos + 12),
-        cam.projectRaw(side * 6.0, 6.2, sPos + 12),
+        cam.projectRaw(side * 5.6, 0, sPos + 12),
+        cam.projectRaw(side * 5.6, 6.2, sPos + 12),
         shade(100, 116, 139),
-        2.0
+        1.8
       );
+      if (daylight < 0.65) {
+        const lamp = cam.project(side * 5.4, 6.25, sPos + 12);
+        if (lamp && lamp.scale > 0.25) {
+          ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+          ctx.beginPath();
+          ctx.arc(lamp.x, lamp.y, Math.max(2, lamp.scale * 0.22), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
     return;
   }
@@ -1696,7 +2034,137 @@ export function drawT14CatenaryMast(
  * Dessine le masque d'extrémité profilé du tram-train Alstom Citadis Dualis U 53600
  * (Nez profilé et arrondi, double optique inclinée, liseré Carmillon #C8102E, cartouche T14 #00A88F, attelage Scharfenberg).
  */
+/**
+ * Dessine le pôle majeur d'aiguillages d'Esbly :
+ * - 3 voies parallèles : Voie 1 (-4.8m, MLV alternance), Voie 2 (0m, Crécy entourée de 2 quais), Voie 3 (+4.8m, MLV alternance)
+ * - 2 quais centraux (Quai 1 à -2.4m, Quai 2 à +2.4m) avec marquises, bandes podotactiles jaunes et signalétique V1/V2/V3
+ * - Éventail d'aiguillages en X côté double-voie Marne-la-Vallée et convergence monovoie côté Crécy-la-Chapelle
+ */
+export function drawEsblyHub3D(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera3DLike,
+  esblyS: number,
+  daylight: number,
+  drawClippedQuad: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, quad: CameraPoint[], fill: string) => void,
+  drawClippedLine: (ctx: CanvasRenderingContext2D, cam: Camera3DLike, p0: CameraPoint, p1: CameraPoint, stroke: string, width: number) => void,
+  hubState?: { v1Occupied?: boolean; v2Occupied?: boolean; v3Occupied?: boolean; nextMlvTrack?: 1 | 3 } | null
+) {
+  const dayFactor = 0.28 + daylight * 0.72;
+  const shade = (r: number, g: number, b: number) =>
+    `rgb(${Math.round(r * dayFactor)}, ${Math.round(g * dayFactor)}, ${Math.round(b * dayFactor)})`;
+  const railColor = shade(196, 204, 214);
+  const ballastColor = shade(82, 86, 94);
+  const platTop = shade(164, 170, 178);
+  const platEdge = shade(234, 179, 8);
+  const platSide = shade(92, 100, 112);
+
+  const pS0 = esblyS - 32;
+  const pS1 = esblyS + 26;
+
+  // Lit de ballast large couvrant les 3 voies + zone d'aiguillages
+  drawClippedQuad(
+    ctx,
+    cam,
+    [
+      cam.projectRaw(-7.2, 0.005, pS1 + 52),
+      cam.projectRaw(7.2, 0.005, pS1 + 52),
+      cam.projectRaw(7.2, 0.005, pS0 - 52),
+      cam.projectRaw(-7.2, 0.005, pS0 - 52),
+    ],
+    ballastColor
+  );
+
+  // Helper pour tracer une paire de rails entre (x0,s0) et (x1,s1)
+  const drawRailPair = (x0: number, s0: number, x1: number, s1: number, w = 2.0, col = railColor) => {
+    drawClippedLine(ctx, cam, cam.projectRaw(x0 - 0.72, 0.06, s0), cam.projectRaw(x1 - 0.72, 0.06, s1), col, w);
+    drawClippedLine(ctx, cam, cam.projectRaw(x0 + 0.72, 0.06, s0), cam.projectRaw(x1 + 0.72, 0.06, s1), col, w);
+  };
+
+  // Les 3 voies parallèles en gare d'Esbly : V1 (-4.8), V2 (0.0 Crécy), V3 (+4.8)
+  for (const [tx, active] of [
+    [-4.8, hubState?.nextMlvTrack === 1],
+    [0.0, true],
+    [4.8, hubState?.nextMlvTrack === 3],
+  ] as const) {
+    drawRailPair(tx, pS0 - 8, tx, pS1 + 8, active ? 2.6 : 1.9, active ? '#E2E8F0' : railColor);
+  }
+
+  // Éventail d'aiguillages en X côté Marne-la-Vallée (s < pS0) : double voie (±2.2) <-> Voie 1 (-4.8) & Voie 3 (+4.8)
+  const mlvFar = pS0 - 62;
+  const mlvNear = pS0 - 8;
+  drawRailPair(-2.2, mlvFar, -4.8, mlvNear, 2.2);
+  drawRailPair(2.2, mlvFar, 4.8, mlvNear, 2.2);
+  // Diagonales X-crossover entre les 2 voies MLV et les 2 quais terminaux
+  drawRailPair(-2.2, mlvFar + 10, 4.8, mlvNear - 6, hubState?.nextMlvTrack === 3 ? 2.4 : 1.6, hubState?.nextMlvTrack === 3 ? '#5EEAD4' : railColor);
+  drawRailPair(2.2, mlvFar + 10, -4.8, mlvNear - 6, hubState?.nextMlvTrack === 1 ? 2.4 : 1.6, hubState?.nextMlvTrack === 1 ? '#5EEAD4' : railColor);
+
+  // Convergence côté Crécy monorail (s > pS1) : V1 (-4.8), V2 (0.0), V3 (+4.8) -> monovoie (0.0)
+  const crecyNear = pS1 + 8;
+  const crecyFar = pS1 + 60;
+  drawRailPair(0.0, crecyNear, 0.0, crecyFar, 2.5);
+  drawRailPair(-4.8, crecyNear, 0.0, crecyFar - 6, 1.8);
+  drawRailPair(4.8, crecyNear, 0.0, crecyFar - 6, 1.8);
+
+  // Les 2 quais centraux (Quai 1 entre V1/V2 à x=-2.4, Quai 2 entre V2/V3 à x=+2.4)
+  for (const [qx, label] of [
+    [-2.4, 'Q1 · V1 MLV | V2 CRÉCY'],
+    [2.4, 'Q2 · V2 CRÉCY | V3 MLV'],
+  ] as const) {
+    const hw = 1.08;
+    drawT14Box3D(ctx, cam, qx - hw, qx + hw, 0.02, 0.88, pS0, pS1, platSide, platSide, platTop);
+    // Bandes jaunes de sécurité sur les DEUX bords de chaque quai central
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(qx - hw + 0.06, 0.895, pS1),
+        cam.projectRaw(qx - hw + 0.22, 0.895, pS1),
+        cam.projectRaw(qx - hw + 0.22, 0.895, pS0),
+        cam.projectRaw(qx - hw + 0.06, 0.895, pS0),
+      ],
+      platEdge
+    );
+    drawClippedQuad(
+      ctx,
+      cam,
+      [
+        cam.projectRaw(qx + hw - 0.22, 0.895, pS1),
+        cam.projectRaw(qx + hw - 0.06, 0.895, pS1),
+        cam.projectRaw(qx + hw - 0.06, 0.895, pS0),
+        cam.projectRaw(qx + hw - 0.22, 0.895, pS0),
+      ],
+      platEdge
+    );
+    // Marquise acier & verre au centre du quai
+    for (const ps of [pS0 + 10, pS0 + 28, pS1 - 10]) {
+      drawT14Box3D(ctx, cam, qx - 0.08, qx + 0.08, 0.88, 3.65, ps - 0.1, ps + 0.1, shade(30, 41, 59), shade(51, 65, 85), shade(71, 85, 105));
+    }
+    drawT14Box3D(ctx, cam, qx - 0.96, qx + 0.96, 3.65, 3.82, pS0 + 6, pS1 - 6, shade(15, 38, 66), shade(25, 55, 109), shade(30, 64, 124));
+    // Panneau signalétique directionnel fixe au-dessus du quai
+    const signP = cam.project(qx, 3.35, pS0 + 8);
+    if (signP && signP.scale > 2.2) {
+      const sw = Math.max(58, Math.min(180, signP.scale * 3.1));
+      const sh = Math.max(14, Math.min(34, signP.scale * 0.56));
+      ctx.save();
+      ctx.fillStyle = '#0B2447';
+      ctx.strokeStyle = '#00A88F';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(signP.x - sw * 0.5, signP.y - sh * 0.5, sw, sh, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${Math.max(7, Math.round(sh * 0.44))}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, signP.x, signP.y, sw - 6);
+      ctx.restore();
+    }
+  }
+}
+
 export function drawT14DualisEndMask3D(
+
   ctx: CanvasRenderingContext2D,
   cam: Camera3DLike,
   cx: number,

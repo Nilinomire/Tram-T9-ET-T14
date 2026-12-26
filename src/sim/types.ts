@@ -4,6 +4,8 @@ import type {
   PlayerServiceMode,
 } from './collisionProcedure';
 
+import type { EsblyHubSnapshot, T14BranchTramState } from './t14HubLogic';
+
 export type { CollisionDamageDetails, CollisionSeverity, PlayerServiceMode };
 
 export type LineId = 'T9' | 'T14';
@@ -913,6 +915,8 @@ export interface SimulationSnapshot {
     reason?: string;
   } | null;
   shoulderStopErrorM?: number | null;
+  t14BranchTrams?: T14BranchTramState[];
+  esblyHub?: EsblyHubSnapshot | null;
   structures: RailStructureLandmark[];
   status: 'BRIEFING' | 'RUNNING' | 'PAUSED' | 'FINISHED';
   direction: Direction;

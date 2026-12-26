@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { T14PccSynopticMap } from './T14PccSynopticMap';
 import {
   Activity,
   AlertTriangle,
@@ -1068,6 +1069,13 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               </div>
             </div>
 
+            {snapshot.lineId === 'T14' ? (
+              <T14PccSynopticMap
+                snapshot={snapshot}
+                selectedStationId={selectionMode === 'STATION' ? selectedStationId : null}
+                onSelectStation={(stId) => selectStation(stId)}
+              />
+            ) : (
             <div
               ref={mapScrollRef}
               onPointerDown={handleMapPointerDown}
@@ -1119,7 +1127,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 </text>
 
                 {/* Croisement T3a orthogonal à Bd Masséna */}
-                {snapshot.lineId !== 'T14' && t3aCrossingS !== null && (() => {
+                {t3aCrossingS !== null && (() => {
                   const cx = sToSvgX(t3aCrossingS);
                   return (
                     <g>
@@ -1723,6 +1731,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                   })()}
               </svg>
             </div>
+            )}
 
             {/* Barre inspecteur contextuelle (strictement Rame OU Station selon la sélection) */}
             {selectionMode === 'TRAM' && selectedTram && selectedDelayInfo && (
