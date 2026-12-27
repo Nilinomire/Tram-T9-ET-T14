@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, OctagonAlert } from 'lucide-react';
 import { triggerHaptic } from '../sim/hapticUtility';
+import { computeDriverMicroMotion } from '../sim/immersionPhysics';
 
 interface ManipulatorControlProps {
   throttleCommand: number; // -1..+1 continuous
@@ -9,6 +10,8 @@ interface ManipulatorControlProps {
   onEmergencyBrake: () => void;
   onReleaseEmergency: () => void;
   isDualis?: boolean;
+  speedKmh?: number;
+  tractionEngaging?: boolean;
 }
 
 export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(({
@@ -18,11 +21,32 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
   onEmergencyBrake,
   onReleaseEmergency,
   isDualis = false,
+  speedKmh = 0,
+  tractionEngaging = false,
 }) => {
+  const [jitter, setJitter] = useState({ x: 0, y: 0 });
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const cmdRef = useRef(throttleCommand);
   cmdRef.current = throttleCommand;
+  const speedRef = useRef(speedKmh);
+  speedRef.current = speedKmh;
+  useEffect(() => {
+    let timerId: number | null = null;
+    const tick = () => {
+      const m = computeDriverMicroMotion({
+        timeSec: performance.now() * 0.001,
+        throttleAbs: Math.abs(cmdRef.current),
+        speedKmh: Math.abs(speedRef.current),
+      });
+      setJitter({ x: m.leverJitterX, y: m.leverJitterY + m.breathY * 0.35 });
+    };
+    tick();
+    timerId = window.setInterval(tick, 90);
+    return () => {
+      if (timerId !== null) window.clearInterval(timerId);
+    };
+  }, []);
   const rampTimerRef = useRef<number | null>(null);
   const pendingYRef = useRef<number | null>(null);
   const moveRafRef = useRef<number | null>(null);
@@ -223,18 +247,27 @@ export const ManipulatorControl: React.FC<ManipulatorControlProps> = React.memo(
                 ? isDualis
                   ? 'border-rose-300 bg-[#C8102E] text-white'
                   : 'border-red-400 bg-red-600 text-white'
-                : throttleCommand > 0.03
-                  ? isDualis
-                    ? 'border-teal-200 bg-[#00A88F] text-slate-950'
-                    : 'border-emerald-300 bg-emerald-600 text-white'
-                  : throttleCommand < -0.03
-                    ? 'border-amber-300 bg-amber-600 text-slate-950'
-                    : 'border-slate-300 bg-slate-200 text-slate-950'
+                  : throttleCommand > 0.03
+                    ? tractionEngaging
+                      ? 'border-amber-200 bg-amber-500 text-slate-950'
+                      : isDualis
+                        ? 'border-teal-200 bg-[#00A88F] text-slate-950'
+                        : 'border-emerald-300 bg-emerald-600 text-white'
+                    : throttleCommand < -0.03
+                      ? 'border-amber-300 bg-amber-600 text-slate-950'
+                      : 'border-slate-300 bg-slate-200 text-slate-950'
             }`}
-            style={{ top: `${Math.max(11, Math.min(89, pctFromTop))}%` }}
+            style={{
+              top: `${Math.max(11, Math.min(89, pctFromTop))}%`,
+              transform: `translate(${jitter.x.toFixed(2)}px, calc(-50% + ${jitter.y.toFixed(2)}px))`,
+            }}
           >
             <span className="font-mono-tabular">
-              {pctVal > 0 ? `+${pctVal}%` : `${pctVal}%`}
+              {tractionEngaging && throttleCommand > 0.03
+                ? '…'
+                : pctVal > 0
+                  ? `+${pctVal}%`
+                  : `${pctVal}%`}
             </span>
           </div>
         </div>

@@ -235,6 +235,10 @@ export function reconcileSnapshot(
     activeManualSwitchFault,
     t14BranchTrams: next.t14BranchTrams,
     esblyHub: next.esblyHub ?? null,
+    tunnelFactor: next.tunnelFactor ?? 0,
+    activeTunnelLabel: next.activeTunnelLabel ?? null,
+    trackSurface: next.trackSurface ?? 'BETON',
+    tractionEngaging: next.tractionEngaging ?? false,
     pccRegulation:
       prev.pccRegulation.mode === next.pccRegulation.mode &&
       prev.pccRegulation.reason === next.pccRegulation.reason &&

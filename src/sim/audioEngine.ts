@@ -2,6 +2,14 @@
  * Moteur audio procédural Web Audio API + Annonces vocales françaises (Web Speech API)
  * Zéro dépendance externe, compatible PWA hors-ligne et mobile Android.
  */
+import {
+  computeAnnouncementAcoustics,
+  computeCurveSquealProfile,
+  computeRollingBedProfile,
+  type AnnouncementAcoustics,
+  type TrackSurfaceKind,
+} from './immersionPhysics';
+
 export interface AudioSourceSpec {
   kind: 'TRAM_EXT' | 'TRAM_INT' | 'DOOR' | 'SIGNAL' | 'AMBIENT' | 'CAB';
   tramId?: string | null;
@@ -183,6 +191,19 @@ class TramAudioEngine {
   private platformTrafficGain: GainNode | null = null;
   private platformTrafficFilter: BiquadFilterNode | null = null;
 
+  // Bus d'écho/réverbération léger pour les annonces & jingles (tunnel, quai, rame vide/pleine)
+  private paEchoInput: GainNode | null = null;
+  private paEchoDelay: DelayNode | null = null;
+  private paEchoFeedback: GainNode | null = null;
+  private paEchoFilter: BiquadFilterNode | null = null;
+  private paEchoWetGain: GainNode | null = null;
+  private lastAcoustics: AnnouncementAcoustics = computeAnnouncementAcoustics({
+    inTunnel: false,
+    walkingOutside: false,
+    passengerCount: 24,
+    maxPassengers: 300,
+  });
+
   private muted = false;
   private voiceEnabled = true;
   private ambientVolume = 1.0; // 0..1
@@ -333,6 +354,30 @@ class TramAudioEngine {
       extBus.connect(master);
       this.exteriorFilter = extFilter;
       this.exteriorBus = extBus;
+
+      // Bus d'écho léger dédié aux annonces sonores & carillons (tunnel / quai / rame vide ou pleine)
+      const paIn = ctx.createGain();
+      paIn.gain.value = 1.0;
+      const paDelay = ctx.createDelay(0.6);
+      paDelay.delayTime.value = 0.08;
+      const paFilter = ctx.createBiquadFilter();
+      paFilter.type = 'lowpass';
+      paFilter.frequency.value = 2600;
+      const paFb = ctx.createGain();
+      paFb.gain.value = 0.18;
+      const paWet = ctx.createGain();
+      paWet.gain.value = 0.22;
+      paIn.connect(paDelay);
+      paDelay.connect(paFilter);
+      paFilter.connect(paFb);
+      paFb.connect(paDelay);
+      paFilter.connect(paWet);
+      paWet.connect(master);
+      this.paEchoInput = paIn;
+      this.paEchoDelay = paDelay;
+      this.paEchoFeedback = paFb;
+      this.paEchoFilter = paFilter;
+      this.paEchoWetGain = paWet;
 
       // Panoramique continu des couches de la rame active
       const intPan = ctx.createStereoPanner();
@@ -1376,6 +1421,8 @@ class TramAudioEngine {
       nearestIxPan?: number;
       isRuralLine: boolean;
       exteriorTrafficFactor?: number;
+      trackSurface?: TrackSurfaceKind;
+      tunnelFactor?: number;
     },
     extraTrams?: ContinuousAiTramAudioSpec[]
   ) {
@@ -1423,8 +1470,23 @@ class TramAudioEngine {
     const doorsOpen = interior?.doorsOpen ?? false;
     const insideSaloon = interior?.insideSaloon ?? false;
     const walkingOutside = interior?.walkingOutside ?? false;
+    const tunnelFactor = Math.max(0, Math.min(1, env?.tunnelFactor ?? 0));
+    const trackSurface: TrackSurfaceKind = env?.trackSurface ?? 'BETON';
 
-    // Isolation stricte parois du tram :
+    // Met à jour le profil acoustique des annonces (tunnel / quai ouvert / rame vide ou pleine)
+    const ac = computeAnnouncementAcoustics({
+      inTunnel: tunnelFactor >= 0.45,
+      walkingOutside,
+      passengerCount: interior?.passengerCount ?? 0,
+      maxPassengers: interior?.maxPassengers ?? 300,
+    });
+    this.lastAcoustics = ac;
+    setParam(this.paEchoDelay?.delayTime, ac.echoDelaySec, 0.08);
+    setParam(this.paEchoFeedback?.gain, ac.echoFeedback, 0.08);
+    setParam(this.paEchoFilter?.frequency, ac.filterFreqHz, 0.12);
+    setParam(this.paEchoWetGain?.gain, ac.echoMix, 0.08);
+
+    // Isolation stricte parois du tram + changement acoustique net sous tunnel/voûte :
     // Hors de la rame, les sons intérieurs sont quasi inaudibles (0.004 à 380 Hz),
     // avec un léger filtrage si les portes sont ouvertes tout près (< 12 m).
     const intBusTarget = walkingOutside
@@ -1441,8 +1503,12 @@ class TramAudioEngine {
       : insideSaloon
         ? 15500
         : 18000;
-    const extBusTarget = walkingOutside ? 1.0 : doorsOpen ? 0.65 : 0.24;
-    const extCutTarget = walkingOutside ? 18000 : doorsOpen ? 8600 : 1950;
+    const extBusBase = walkingOutside ? 1.0 : doorsOpen ? 0.65 : 0.24;
+    // Dans un tunnel, le bruit de roulement résonne nettement plus fort (réflexion de voûte)
+    const extBusTarget = Math.min(1.25, extBusBase * (1 + tunnelFactor * 0.42));
+    const extCutBase = walkingOutside ? 18000 : doorsOpen ? 8600 : 1950;
+    // Timbre légèrement plus sourd et caverneux dans les passages couverts
+    const extCutTarget = Math.max(920, extCutBase * (1 - tunnelFactor * 0.36));
     setParam(this.interiorBus?.gain, intBusTarget, 0.05);
     setParam(this.interiorFilter?.frequency, intCutTarget, 0.05);
     setParam(this.exteriorBus?.gain, extBusTarget, 0.05);
@@ -1510,21 +1576,23 @@ class TramAudioEngine {
     setParam(this.auxHumOsc?.frequency, powered ? 98 : 40, 0.2);
     setParam(this.auxHumGain?.gain, ext > 0.005 && powered ? 0.016 * ext : 0, 0.18);
 
-    // 4. Roulement acier sur rail (bus extérieur)
+    // 4. Ambiance de roulement continue adaptée à la vitesse, au revêtement (pavé/ballast/béton/gazon) et au tunnel
+    const rollingBed = computeRollingBedProfile(trackSurface, speedKmh, tunnelFactor);
     const railVol =
-      ext > 0.005 && speedKmh > 0.5
-        ? Math.min(0.28, (speedKmh / 70) * 0.23 + (isSliding ? 0.11 : 0)) * ext
+      ext > 0.005 && speedKmh > 0.4
+        ? Math.min(0.32, (rollingBed.gain + (isSliding ? 0.11 : 0)) * ext)
         : 0;
     setParam(this.railNoiseGain?.gain, railVol, 0.07);
-    setParam(this.railFilter?.frequency, 220 + speedRatio * 760 + (isSliding ? 460 : 0), 0.08);
+    setParam(this.railFilter?.frequency, rollingBed.filterFreqHz + (isSliding ? 460 : 0), 0.08);
+    setParam(this.railFilter?.Q, rollingBed.resonanceQ + tunnelFactor * 0.55, 0.12);
 
-    // 5. Souffle aérodynamique > 26 km/h (bus extérieur)
+    // 5. Souffle aérodynamique > 26 km/h (plus présent en tunnel confiné)
     const windVol =
       ext > 0.005 && speedKmh > 26
-        ? Math.min(0.11, ((speedKmh - 26) / 45) * 0.11) * ext
+        ? Math.min(0.14, ((speedKmh - 26) / 45) * 0.11 * (1 + tunnelFactor * 0.28)) * ext
         : 0;
     setParam(this.windNoiseGain?.gain, windVol, 0.1);
-    setParam(this.windFilter?.frequency, 480 + speedRatio * 640, 0.12);
+    setParam(this.windFilter?.frequency, Math.max(320, (480 + speedRatio * 640) * (1 - tunnelFactor * 0.25)), 0.12);
 
     // 6. Cliquetis continus & micro-vibrations des vitres (bus intérieur)
     const rattleRatio = speedKmh > 16 ? Math.min(1, (speedKmh - 16) / 52) : 0;
@@ -1546,35 +1614,37 @@ class TramAudioEngine {
     const sandVol = ext > 0.005 && sandingActive && speedKmh > 0.3 ? 0.065 * ext : 0;
     setParam(this.sandNoiseGain?.gain, sandVol, 0.05);
 
-    // Frottement bogie & boudin en courbe (bus extérieur)
-    const inCurve = ext > 0.005 && curvatureAbs > 0.00075 && speedKmh > 3;
-    const curveRatio = inCurve ? Math.min(1, (curvatureAbs - 0.00075) / 0.003) : 0;
-    const wetLubrication = Math.max(0.28, 1 - rainIntensity * 0.68);
-    const curveSpeedFactor = Math.min(1, speedKmh / 22);
-    const stickSlipPulse = 0.58 + 0.42 * Math.sin(s * 0.72) * Math.cos(s * 0.31);
+    // Frottement bogie & crissement de boudin en courbe serrée (plus fort à basse vitesse)
+    const curveProfile = computeCurveSquealProfile({
+      curvatureAbs,
+      speedKmh,
+      rainIntensity,
+      s,
+    });
+    const curveActive = ext > 0.005 && curveProfile.active;
+    const curveTunnelBoost = 1 + tunnelFactor * 0.48;
 
-    setParam(this.curveRumbleFilter?.frequency, 115 + speedRatio * 95 + curveRatio * 45, 0.12);
+    setParam(this.curveRumbleFilter?.frequency, 115 + speedRatio * 95 + (curveActive ? 30 : 0), 0.12);
     setParam(
       this.curveRumbleGain?.gain,
-      inCurve ? (0.025 + curveRatio * 0.085) * curveSpeedFactor * ext : 0,
-      0.1
+      curveActive ? curveProfile.rumbleGain * curveTunnelBoost * ext : 0,
+      0.09
     );
 
-    setParam(this.curveRubFilter?.frequency, 460 + speedRatio * 240 + Math.sin(s * 0.27) * 55, 0.1);
+    setParam(this.curveRubFilter?.frequency, curveProfile.rubFreqHz, 0.1);
     setParam(
       this.curveRubGain?.gain,
-      inCurve ? (0.015 + curveRatio * 0.055) * curveSpeedFactor * stickSlipPulse * ext : 0,
-      0.1
+      curveActive ? curveProfile.rubGain * curveTunnelBoost * ext : 0,
+      0.09
     );
 
-    const flangeActive = ext > 0.005 && curvatureAbs > 0.0022 && speedKmh > 10;
-    setParam(this.curveFlangeFilter?.frequency, 980 + curveRatio * 340 + Math.sin(s * 0.38) * 95, 0.1);
+    setParam(this.curveFlangeFilter?.frequency, curveProfile.flangeFreqHz, 0.09);
     setParam(
       this.curveFlangeGain?.gain,
-      flangeActive
-        ? Math.min(0.032, (curvatureAbs - 0.0022) * 14 * curveSpeedFactor * wetLubrication * stickSlipPulse) * ext
+      curveActive && curveProfile.flangeGain > 0
+        ? Math.min(0.075, curveProfile.flangeGain * curveTunnelBoost) * ext
         : 0,
-      0.1
+      0.08
     );
 
     // Frottement disques de frein à basse vitesse (bus extérieur)
@@ -1585,8 +1655,9 @@ class TramAudioEngine {
     setParam(this.brakeGroanOsc?.frequency, 110 + speedKmh * 6, 0.06);
     setParam(this.brakeGroanGain?.gain, brakeVol, 0.05);
 
-    // Pluie (toujours audible en extérieur)
-    setParam(this.rainGain?.gain, rainIntensity * (walkingOutside ? 0.11 : 0.055), 0.18);
+    // Pluie fortement atténuée sous tunnel / passage couvert
+    const rainShelter = Math.max(0.08, 1 - tunnelFactor * 0.9);
+    setParam(this.rainGain?.gain, rainIntensity * (walkingOutside ? 0.11 : 0.055) * rainShelter, 0.18);
 
     // Joint de rail double bogie "ba-doum, ba-doum" tous les 18m
     if (ext > 0.06 && speedKmh > 6 && Math.abs(s - this.lastJointClickS) >= 18) {
@@ -3149,6 +3220,10 @@ class TramAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur(0.45));
       osc.connect(gain);
       gain.connect(dest);
+      // Envoi léger vers le bus d'écho adapté au lieu (tunnel / quai / rame vide ou pleine)
+      if (this.paEchoInput) {
+        gain.connect(this.paEchoInput);
+      }
       osc.start(start);
       osc.stop(start + dur(0.48));
       this.autoCleanup(osc, gain);
@@ -3519,8 +3594,9 @@ class TramAudioEngine {
           const utter = new SpeechSynthesisUtterance(next.text);
           this.activeUtterance = utter;
           utter.lang = 'fr-FR';
-          utter.rate = Math.min(4, Math.max(0.5, 0.98 * liveVoiceScale));
-          utter.pitch = 1.04;
+          // Timbre & débit ajustés selon l'acoustique (tunnel / quai ouvert / rame vide ou pleine)
+          utter.rate = Math.min(4, Math.max(0.5, 0.98 * this.lastAcoustics.speechRateScale * liveVoiceScale));
+          utter.pitch = this.lastAcoustics.speechPitch;
           utter.volume = finalVol;
           const voices = window.speechSynthesis.getVoices();
           const frVoice = voices.find((v) => v.lang.toLowerCase().startsWith('fr'));

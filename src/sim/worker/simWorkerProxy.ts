@@ -54,7 +54,14 @@ import {
 } from '../modules/trackTopology';
 import { getPlatformSideForActiveCabImpl } from '../modules/doorController';
 import { reconcileSnapshot } from '../snapshotUtils';
-import { getSceneryAt } from '../t9LineData';
+import { getSceneryAt, getSmoothCurvatureAt } from '../t9LineData';
+import {
+  buildTunnelZonesForLine,
+  classifyTrackSurface,
+  computeTunnelFactor,
+  type TrackSurfaceKind,
+  type TunnelZone,
+} from '../immersionPhysics';
 import type { EsblyHubSnapshot, T14BranchTramState } from '../t14HubLogic';
 import { TramSimulationEngine } from '../tramEngine';
 import type {
@@ -187,6 +194,11 @@ export class SimWorkerProxy {
   public manualSwitchFaults: ManualSwitchFault[] = [];
   public t14BranchTrams: T14BranchTramState[] = [];
   public esblyHub: EsblyHubSnapshot | null = null;
+  public tunnelZones: TunnelZone[] = [];
+  public tunnelFactor = 0;
+  public activeTunnelLabel: string | null = null;
+  public trackSurface: TrackSurfaceKind = 'BETON';
+  public tractionEngaging = false;
 
   private cachedGeometryVersion = -1;
   private cachedHourDecimal = 8;
@@ -315,12 +327,20 @@ export class SimWorkerProxy {
     for (const [stId, siel] of Object.entries(frame.sielByStationId)) {
       this.cachedSielMap[stId] = siel;
     }
+    const missionChanged = this.t14MissionCode !== frame.t14MissionCode;
     this.t14MissionCode = frame.t14MissionCode;
     this.t14ExpressMode = frame.t14ExpressMode;
     this.powerSections = frame.powerSections;
     this.manualSwitchFaults = frame.manualSwitchFaults;
     this.t14BranchTrams = frame.t14BranchTrams;
     this.esblyHub = frame.esblyHub;
+    this.tunnelFactor = frame.tunnelFactor ?? 0;
+    this.activeTunnelLabel = frame.activeTunnelLabel ?? null;
+    this.trackSurface = frame.trackSurface ?? 'BETON';
+    this.tractionEngaging = frame.tractionEngaging ?? false;
+    if (this.tunnelZones.length === 0 || missionChanged) {
+      this.tunnelZones = buildTunnelZonesForLine(this.lineId, this.routeLengthM, this.t14MissionCode);
+    }
   }
 
   public startRun(
@@ -628,6 +648,14 @@ export class SimWorkerProxy {
     const ixProximity = nearestIxDistM < 140 ? Math.max(0, 1 - nearestIxDistM / 140) : 0;
     const baseTraffic = this.isSingleTrack ? 0.12 : 0.36;
     const exteriorTrafficFactor = Math.max(0.08, Math.min(1, baseTraffic + ixProximity * 0.64));
+    const tunnelFactor = computeTunnelFactor(this.tunnelZones, listenerS, 10);
+    const segAtListener = getSceneryAt(this.segments, listenerS);
+    const trackSurface = classifyTrackSurface({
+      lineId: this.lineId,
+      grassTrack: Boolean(segAtListener.grassTrack),
+      scenery: segAtListener.scenery,
+      inTunnel: tunnelFactor >= 0.45,
+    });
     return {
       nearestStationDistM,
       nearestStationPan,
@@ -636,6 +664,8 @@ export class SimWorkerProxy {
       nearestIxPan,
       isRuralLine: this.isSingleTrack,
       exteriorTrafficFactor,
+      trackSurface,
+      tunnelFactor,
     };
   }
 
@@ -680,7 +710,7 @@ export class SimWorkerProxy {
 
     const audioEnv = this.getAudioEnvironmentAtListener(listenerPos);
     if (this.tram.controlMode === 'DRIVING') {
-      const seg = getSceneryAt(this.segments, this.tram.s);
+      const smoothCurv = Math.abs(getSmoothCurvatureAt(this.segments, this.tram.s));
       audioEngine.updateContinuous(
         this.tram.speedKmh,
         this.tram.throttleCommand,
@@ -689,7 +719,7 @@ export class SimWorkerProxy {
         this.tram.isSliding,
         false,
         this.tram.powered,
-        Math.abs(seg.curvature),
+        smoothCurv,
         this.tram.sandingActive,
         this.tram.tractionForceKn,
         {
@@ -707,7 +737,7 @@ export class SimWorkerProxy {
     } else if (this.walk.insideTram) {
       const ridingId = this.walk.ridingTramId ?? 'PLAYER';
       if (ridingId === 'PLAYER') {
-        const seg = getSceneryAt(this.segments, this.tram.s);
+        const smoothCurv = Math.abs(getSmoothCurvatureAt(this.segments, this.tram.s));
         audioEngine.updateContinuous(
           this.tram.speedKmh,
           this.tram.throttleCommand,
@@ -716,7 +746,7 @@ export class SimWorkerProxy {
           this.tram.isSliding,
           false,
           this.tram.powered,
-          Math.abs(seg.curvature),
+          smoothCurv,
           this.tram.sandingActive,
           this.tram.tractionForceKn,
           {
@@ -736,7 +766,7 @@ export class SimWorkerProxy {
           this.aheadTrams.find((a) => a.id === ridingId) ??
           this.oppositeTrams.find((o) => o.id === ridingId);
         if (aiTram) {
-          const segAi = getSceneryAt(this.segments, aiTram.s);
+          const smoothCurvAi = Math.abs(getSmoothCurvatureAt(this.segments, aiTram.s));
           const aiSpeedKmh = aiTram.speedMs * 3.6;
           const aiThrottle = aiTram.braking ? -0.55 : aiTram.speedMs > 1 ? 0.52 : 0;
           audioEngine.updateContinuous(
@@ -747,7 +777,7 @@ export class SimWorkerProxy {
             false,
             false,
             true,
-            Math.abs(segAi.curvature),
+            smoothCurvAi,
             false,
             aiTram.braking ? -90 : aiTram.speedMs > 0.5 ? 85 : 0,
             {
@@ -803,7 +833,7 @@ export class SimWorkerProxy {
             centerX: playerMidX,
             sliding: this.tram.isSliding,
             powered: this.tram.powered,
-            curv: Math.abs(getSceneryAt(this.segments, this.tram.s).curvature),
+            curv: Math.abs(getSmoothCurvatureAt(this.segments, this.tram.s)),
             sanding: this.tram.sandingActive,
             forceKn: this.tram.tractionForceKn,
             pax: this.tram.passengerCount,
@@ -834,7 +864,7 @@ export class SimWorkerProxy {
             centerX: cX,
             sliding: false,
             powered: true,
-            curv: Math.abs(getSceneryAt(this.segments, a.s).curvature),
+            curv: Math.abs(getSmoothCurvatureAt(this.segments, a.s)),
             sanding: false,
             forceKn: a.braking ? -90 : a.speedMs > 0.5 ? 85 : 0,
             pax: a.passengerCount,
@@ -864,7 +894,7 @@ export class SimWorkerProxy {
             centerX: cX,
             sliding: false,
             powered: true,
-            curv: Math.abs(getSceneryAt(this.segments, o.s).curvature),
+            curv: Math.abs(getSmoothCurvatureAt(this.segments, o.s)),
             sanding: false,
             forceKn: o.braking ? -90 : o.speedMs > 0.5 ? 85 : 0,
             pax: o.passengerCount ?? 80,

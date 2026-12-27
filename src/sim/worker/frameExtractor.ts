@@ -150,6 +150,10 @@ export function extractWorkerRenderFrame(
     manualSwitchFaults: engine.manualSwitchFaults,
     t14BranchTrams: engine.t14BranchTrams,
     esblyHub: engine.esblyHub,
+    tunnelFactor: engine.tunnelFactor,
+    activeTunnelLabel: engine.activeTunnelLabel,
+    trackSurface: engine.trackSurface,
+    tractionEngaging: engine.tractionDelayState.engaging,
   };
 
   return {

@@ -7,6 +7,12 @@
 import { nextStationConn, type TramSimulationEngine } from '../tramEngine';
 import { evaluateStationPassThroughRules } from '../collisionProcedure';
 import {
+  classifyTrackSurface,
+  computeTunnelFactor,
+  findActiveTunnelZone,
+  stepTractionEngagementDelay,
+} from '../immersionPhysics';
+import {
   audioEngine,
   AudioListenerSpec,
   AudioSourceSpec,
@@ -961,6 +967,26 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     if (!engine.tram.doorsLocked && cmd > 0) {
       cmd = 0;
     }
+    // Délai réaliste (~0,5 s) d'enclenchement contacteur UNIQUEMENT au démarrage de la traction (jamais au freinage ni en cours de traction)
+    const prevEngaging = engine.tractionDelayState.engaging;
+    engine.tractionDelayState = stepTractionEngagementDelay(engine.tractionDelayState, cmd, dt);
+    if (prevEngaging && !engine.tractionDelayState.engaging && cmd > 0.02 && !engine.isWorkerHost) {
+      audioEngine.playSwitchClick();
+    }
+    if (cmd > 0.02) {
+      cmd = engine.tractionDelayState.appliedThrottle;
+    }
+    // Mise à jour continue du facteur tunnel et du revêtement de voie
+    const tramTunnelF = computeTunnelFactor(engine.tunnelZones, engine.tram.s, 10);
+    engine.tunnelFactor = tramTunnelF;
+    const activeTun = findActiveTunnelZone(engine.tunnelZones, engine.tram.s);
+    engine.activeTunnelLabel = activeTun ? activeTun.label : null;
+    engine.trackSurface = classifyTrackSurface({
+      lineId: engine.lineId,
+      grassTrack: Boolean(seg.grassTrack),
+      scenery: seg.scenery,
+      inTunnel: tramTunnelF >= 0.45,
+    });
     engine.obstacleWarnCooldownSec = Math.max(0, engine.obstacleWarnCooldownSec - dt);
 
     const canElectrical = engine.tram.powered;

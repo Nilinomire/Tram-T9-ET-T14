@@ -128,6 +128,10 @@ export interface WorkerRenderFrame {
   manualSwitchFaults: ManualSwitchFault[];
   t14BranchTrams: T14BranchTramState[];
   esblyHub: EsblyHubSnapshot | null;
+  tunnelFactor: number;
+  activeTunnelLabel: string | null;
+  trackSurface: 'PAVE' | 'BALLAST' | 'BETON' | 'GAZON';
+  tractionEngaging: boolean;
 }
 
 export type WorkerInboundMessage =

@@ -1651,15 +1651,24 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       </div>
 
       {/* Bottom Ergonomic Driver Desk (masqué en mode marche extérieure/intérieure) */}
-      {!isWalking && (
+      {!isWalking && (() => {
+        const hDec = snapshot.currentHourDecimal;
+        const nightBlend = hDec >= 20 || hDec < 6 ? 1 : hDec >= 18 ? (hDec - 18) / 2 : hDec < 8 ? (8 - hDec) / 2 : 0;
+        const darkFactor = Math.max(nightBlend, snapshot.tunnelFactor ?? 0);
+        const deskBright = (1 - darkFactor * 0.22).toFixed(3);
+        return (
       <footer
-        className={`shrink-0 border-t px-2.5 py-2 transition-opacity ${
+        className={`shrink-0 border-t px-2.5 py-2 transition-all duration-300 ${
           isT14
             ? 'border-[#00A88F]/45 bg-[#081320]'
             : 'border-slate-800 bg-[#0F1722]'
         } ${
           tram.powered ? 'opacity-100' : 'opacity-75'
         }`}
+        style={{
+          filter: `brightness(${deskBright})`,
+          boxShadow: darkFactor > 0.2 && tram.powered ? `inset 0 1px 0 rgba(56, 189, 248, ${(darkFactor * 0.28).toFixed(2)})` : undefined,
+        }}
       >
         <div className="cockpit-footer-scroll flex items-stretch justify-between gap-2 overflow-x-auto">
           {/* Left Thumb Zone: Manipulator + FU */}
@@ -1668,6 +1677,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               throttleCommand={tram.throttleCommand}
               isEmergencyBrake={tram.isEmergencyBrake}
               isDualis={isT14}
+              speedKmh={tram.speedKmh}
+              tractionEngaging={Boolean(snapshot.tractionEngaging)}
               onSetCommand={(cmd) => {
                 engine.setThrottleCommand(cmd);
                 requestUiSync();
@@ -2521,7 +2532,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           </div>
         </div>
       </footer>
-      )}
+        );
+      })()}
 
       {/* Portrait Mobile Orientation Recommendation (Dismissible) */}
       {!portraitDismissed && (

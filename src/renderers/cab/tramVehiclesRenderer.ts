@@ -3246,12 +3246,19 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
         if (pPaxDepth.rz < 0.95 || pPaxDepth.rz > 34) continue;
 
         const holdsPoleSide: -1 | 0 | 1 = standIdx % 3 === 0 ? (latX < 0 ? 1 : -1) : 0;
+        const engLive = renderer.lastEngine;
+        const paxAccel = engLive?.tram.accelMs2 ?? 0;
+        const paxSpeedMs = engLive?.tram.speedMs ?? 0;
+        const paxCurv = engLive ? Math.abs(getSmoothCurvatureAt(engLive.segments, pS)) : 0;
         saloonDecorItems.push({
           dist: pPaxDepth.rz,
           draw: () => {
             drawStandingPassenger3D(renderer, ctx, cam, worldX, pS, 0.36, p * 7 + 5, timeMs, {
               holdsPoleSide,
               dayFactor: powered ? 1.0 : 0.72,
+              accelMs2: paxAccel,
+              curvatureAbs: paxCurv,
+              speedMs: paxSpeedMs,
             });
           },
         });

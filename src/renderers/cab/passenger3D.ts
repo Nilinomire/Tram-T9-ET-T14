@@ -6,6 +6,7 @@
  */
 import type { Camera3D } from './cabTypes';
 import type { CabViewRenderer } from '../CabViewRenderer';
+import { computePassengerJoltLean } from '../../sim/immersionPhysics';
 
 const COAT_PALETTE = [
   '#0EA5E9', '#E2E8F0', '#F59E0B', '#10B981', '#EC4899',
@@ -51,11 +52,20 @@ export function drawStandingPassenger3D(
     rainIntensity?: number;
     dayFactor?: number;
     heightScale?: number;
+    accelMs2?: number;
+    curvatureAbs?: number;
+    speedMs?: number;
   } = {}
 ) {
+  const jolt = computePassengerJoltLean({
+    accelMs2: opts.accelMs2 ?? 0,
+    curvatureAbs: opts.curvatureAbs ?? 0,
+    speedMs: opts.speedMs ?? 0,
+    seed,
+  });
   const pFoot = cam.project(worldX, groundY, worldS);
   const hScale = opts.heightScale ?? (0.94 + ((seed * 7) % 11) * 0.012);
-  const pHead = cam.project(worldX, groundY + 1.72 * hScale, worldS);
+  const pHead = cam.project(worldX + jolt.leanX, groundY + 1.72 * hScale, worldS + jolt.leanS);
   if (!pFoot || !pHead) return;
   if (pFoot.x < -80 || pFoot.x > ctx.canvas.width + 80) return;
   const hPx = pFoot.y - pHead.y;
@@ -73,9 +83,11 @@ export function drawStandingPassenger3D(
   const skin = shadeColor(skinHex, df);
   const hair = shadeColor(hairHex, df);
 
-  // Subtle breathing/weight shift
+  // Subtle breathing/weight shift + dynamic inertial lean on jolt/braking/curve
   const sway = Math.sin(timeMs * 0.002 + seed * 1.9) * 0.018;
   const baseX = worldX + sway;
+  const upperX = baseX + jolt.leanX;
+  const upperS = worldS + jolt.leanS;
 
   // Ground contact shadow ellipse
   ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
@@ -142,25 +154,32 @@ export function drawStandingPassenger3D(
     );
   }
 
-  // Torso (3D jacket block with subtle darker side face)
+  // Torso (3D jacket block shifted by inertial lean)
   renderer.drawWorldBox(
     ctx,
     cam,
-    baseX - 0.195,
-    baseX + 0.195,
+    upperX - 0.195,
+    upperX + 0.195,
     yHip - 0.04,
     yShoulder,
-    worldS - 0.105,
-    worldS + 0.105,
+    upperS - 0.105,
+    upperS + 0.105,
     coat,
     coatDark,
     coatDark
   );
 
-  // Arms (left & right, optionally raised to hold vertical stanchion pole)
-  const holdsSide = opts.holdsPoleSide ?? 0;
+  // Arms (left & right, optionally raised to hold vertical stanchion pole or brace on jolt)
+  const holdsSide: -1 | 0 | 1 =
+    opts.holdsPoleSide
+      ? opts.holdsPoleSide
+      : jolt.isBracing
+        ? seed % 2 === 0
+          ? 1
+          : -1
+        : 0;
   for (const side of [-1, 1] as const) {
-    const armX = baseX + side * 0.245;
+    const armX = upperX + side * 0.245;
     if (holdsSide === side) {
       renderer.drawWorldBox(
         ctx,
@@ -169,13 +188,13 @@ export function drawStandingPassenger3D(
         armX + 0.052,
         yShoulder - 0.08,
         yShoulder + 0.34,
-        worldS - 0.052,
-        worldS + 0.052,
+        upperS - 0.052,
+        upperS + 0.052,
         coatDark,
         coat,
         coat
       );
-      const handP = cam.project(armX + side * 0.04, yShoulder + 0.36, worldS);
+      const handP = cam.project(armX + side * 0.04, yShoulder + 0.36, upperS);
       if (handP) {
         ctx.fillStyle = skin;
         ctx.beginPath();
@@ -190,13 +209,13 @@ export function drawStandingPassenger3D(
         armX + 0.05,
         yHip + 0.02,
         yShoulder - 0.02,
-        worldS - 0.052,
-        worldS + 0.052,
+        upperS - 0.052,
+        upperS + 0.052,
         side > 0 ? coat : coatDark,
         coatDark,
         coat
       );
-      const handP = cam.project(armX, yHip, worldS);
+      const handP = cam.project(armX, yHip, upperS);
       if (handP) {
         ctx.fillStyle = skin;
         ctx.beginPath();
@@ -211,21 +230,21 @@ export function drawStandingPassenger3D(
     renderer.drawWorldBox(
       ctx,
       cam,
-      baseX - 0.14,
-      baseX + 0.14,
+      upperX - 0.14,
+      upperX + 0.14,
       yHip + 0.10,
       yShoulder - 0.06,
-      worldS - 0.19,
-      worldS - 0.105,
+      upperS - 0.19,
+      upperS - 0.105,
       '#1E293B',
       '#0F172A',
       '#334155'
     );
   }
 
-  // Neck + 3D Head sphere + Hair cap
-  const pNeck = cam.project(baseX, yNeck, worldS);
-  const pHeadC = cam.project(baseX, groundY + 1.60 * hScale, worldS);
+  // Neck + 3D Head sphere + Hair cap (follows torso lean)
+  const pNeck = cam.project(upperX, yNeck, upperS);
+  const pHeadC = cam.project(upperX, groundY + 1.60 * hScale, upperS);
   if (pNeck && pHeadC) {
     const r = Math.max(2, hPx * 0.088);
     ctx.fillStyle = skin;

@@ -38,9 +38,19 @@ import {
   getSceneryAt,
   getScheduledPositionAtTime,
   getScheduledTimeAtPosition,
+  getSmoothCurvatureAt,
   getSmoothGradePerMilleAt,
   getSpeedLimitAt,
 } from './t9LineData';
+import {
+  buildTunnelZonesForLine,
+  classifyTrackSurface,
+  computeTunnelFactor,
+  findActiveTunnelZone,
+  type TrackSurfaceKind,
+  type TractionDelayState,
+  type TunnelZone,
+} from './immersionPhysics';
 import {
   computeIntersectionWaitTimeSec,
   computeSpacingSwitchWaitTimeSec,
@@ -196,6 +206,16 @@ export class TramSimulationEngine {
   public t14BranchTrams: T14BranchTramState[] = [];
   public t14NextMlvTrack: 1 | 3 = 3;
   public esblyHub: EsblyHubSnapshot | null = null;
+  public tunnelZones: TunnelZone[] = [];
+  public tunnelFactor = 0;
+  public activeTunnelLabel: string | null = null;
+  public trackSurface: TrackSurfaceKind = 'BETON';
+  public tractionDelayState: TractionDelayState = {
+    appliedThrottle: 0,
+    delayRemainingSec: 0,
+    engaging: false,
+    wasInTraction: false,
+  };
   public routeLengthM = 12840;
   public stations: RouteStation[] = [];
   public intersections: IntersectionState[] = [];
@@ -770,6 +790,16 @@ export class TramSimulationEngine {
     this.originSwitch = built.originSwitch;
     this.orlyDepotSignal = built.orlyDepotSignal;
     this.routeLengthM = built.routeLengthM;
+    this.tunnelZones = buildTunnelZonesForLine(lineId, built.routeLengthM, this.t14MissionCode);
+    this.tunnelFactor = 0;
+    this.activeTunnelLabel = null;
+    this.trackSurface = 'BETON';
+    this.tractionDelayState = {
+      appliedThrottle: 0,
+      delayRemainingSec: 0,
+      engaging: false,
+      wasInTraction: false,
+    };
     this.nextStationIndex = isMorningOrlySolo
       ? 0
       : Math.min(effStartStationIdx + 1, this.stations.length - 1);
@@ -2106,6 +2136,8 @@ export class TramSimulationEngine {
     nearestIxPan?: number;
     isRuralLine: boolean;
     exteriorTrafficFactor: number;
+    trackSurface: TrackSurfaceKind;
+    tunnelFactor: number;
   } {
     const listenerS = typeof listener === 'number' ? listener : listener.s;
     const listenerX = typeof listener === 'number' ? 0 : listener.x;
@@ -2150,6 +2182,14 @@ export class TramSimulationEngine {
     const ixProximity = nearestIxDistM < 140 ? Math.max(0, 1 - nearestIxDistM / 140) : 0;
     const baseTraffic = this.isSingleTrack ? 0.12 : 0.36;
     const exteriorTrafficFactor = Math.max(0.08, Math.min(1, baseTraffic + ixProximity * 0.64));
+    const tunnelFactor = computeTunnelFactor(this.tunnelZones, listenerS, 10);
+    const segAtListener = getSceneryAt(this.segments, listenerS);
+    const trackSurface = classifyTrackSurface({
+      lineId: this.lineId,
+      grassTrack: Boolean(segAtListener.grassTrack),
+      scenery: segAtListener.scenery,
+      inTunnel: tunnelFactor >= 0.45,
+    });
     return {
       nearestStationDistM,
       nearestStationPan,
@@ -2158,6 +2198,8 @@ export class TramSimulationEngine {
       nearestIxPan,
       isRuralLine: this.isSingleTrack,
       exteriorTrafficFactor,
+      trackSurface,
+      tunnelFactor,
     };
   }
 
@@ -2679,8 +2721,19 @@ export class TramSimulationEngine {
     this.prevAudioListenerX = listenerPos.x;
     this.prevAudioInsideTramId = listenerPos.insideTramId;
     const audioEnv = this.getAudioEnvironmentAtListener(listenerPos);
+    const tramTunnelF = computeTunnelFactor(this.tunnelZones, this.tram.s, 10);
+    const activeTun = findActiveTunnelZone(this.tunnelZones, this.tram.s);
+    this.tunnelFactor = tramTunnelF;
+    this.activeTunnelLabel = activeTun ? activeTun.label : null;
+    const segPlayer = getSceneryAt(this.segments, this.tram.s);
+    this.trackSurface = classifyTrackSurface({
+      lineId: this.lineId,
+      grassTrack: Boolean(segPlayer.grassTrack),
+      scenery: segPlayer.scenery,
+      inTunnel: tramTunnelF >= 0.45,
+    });
     if (this.tram.controlMode === 'DRIVING') {
-      const seg = getSceneryAt(this.segments, this.tram.s);
+      const smoothCurv = Math.abs(getSmoothCurvatureAt(this.segments, this.tram.s));
       audioEngine.updateContinuous(
         this.tram.speedKmh,
         this.tram.throttleCommand,
@@ -2689,7 +2742,7 @@ export class TramSimulationEngine {
         this.tram.isSliding,
         false,
         this.tram.powered,
-        Math.abs(seg.curvature),
+        smoothCurv,
         this.tram.sandingActive,
         this.tram.tractionForceKn,
         {
@@ -2707,7 +2760,7 @@ export class TramSimulationEngine {
     } else if (this.walk.insideTram) {
       const ridingId = this.walk.ridingTramId ?? 'PLAYER';
       if (ridingId === 'PLAYER') {
-        const seg = getSceneryAt(this.segments, this.tram.s);
+        const smoothCurv = Math.abs(getSmoothCurvatureAt(this.segments, this.tram.s));
         audioEngine.updateContinuous(
           this.tram.speedKmh,
           this.tram.throttleCommand,
@@ -2716,7 +2769,7 @@ export class TramSimulationEngine {
           this.tram.isSliding,
           false,
           this.tram.powered,
-          Math.abs(seg.curvature),
+          smoothCurv,
           this.tram.sandingActive,
           this.tram.tractionForceKn,
           {
@@ -2736,7 +2789,7 @@ export class TramSimulationEngine {
         const oppObj = !aheadObj ? this.oppositeTrams.find((o) => o.id === ridingId) : undefined;
         const aiTram = aheadObj ?? oppObj;
         if (aiTram) {
-          const segAi = getSceneryAt(this.segments, aiTram.s);
+          const smoothCurvAi = Math.abs(getSmoothCurvatureAt(this.segments, aiTram.s));
           const aiSpeedKmh = aiTram.speedMs * 3.6;
           const aiThrottle = aiTram.braking ? -0.55 : aiTram.speedMs > 1 ? 0.52 : 0;
           audioEngine.updateContinuous(
@@ -2747,7 +2800,7 @@ export class TramSimulationEngine {
             false,
             false,
             true,
-            Math.abs(segAi.curvature),
+            smoothCurvAi,
             false,
             aiTram.braking ? -90 : aiTram.speedMs > 0.5 ? 85 : 0,
             {
@@ -2883,7 +2936,7 @@ export class TramSimulationEngine {
             centerX: cX,
             sliding: false,
             powered: true,
-            curv: Math.abs(getSceneryAt(this.segments, o.s).curvature),
+            curv: Math.abs(getSmoothCurvatureAt(this.segments, o.s)),
             sanding: false,
             forceKn: o.braking ? -90 : o.speedMs > 0.5 ? 85 : 0,
             pax: o.passengerCount ?? 80,
@@ -3896,6 +3949,10 @@ export class TramSimulationEngine {
       shoulderStopErrorM,
       t14BranchTrams: this.lineId === 'T14' ? this.t14BranchTrams.map((t) => ({ ...t })) : undefined,
       esblyHub: this.lineId === 'T14' && this.esblyHub ? { ...this.esblyHub } : null,
+      tunnelFactor: this.tunnelFactor,
+      activeTunnelLabel: this.activeTunnelLabel,
+      trackSurface: this.trackSurface,
+      tractionEngaging: this.tractionDelayState.engaging,
       structures: this.structures,
       routeLengthM: this.routeLengthM,
       playerRole: this.playerRole,

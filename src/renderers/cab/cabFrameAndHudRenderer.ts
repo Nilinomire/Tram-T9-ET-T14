@@ -118,7 +118,9 @@ export function drawWindshieldAndWipersImpl(renderer: CabViewRenderer, ctx: Canv
         Math.max(10, Math.round(renderer.glassDrops.length * (0.28 + rainIntensity * 0.72)))
       );
 
-      const visibleDrops: { x: number; y: number; r: number; streak: number }[] = [];
+      const visibleDrops: { x: number; y: number; r: number; streak: number; vx: number; vy: number }[] = [];
+      const highWind = speedKmh > 20;
+      const windFactor = highWind ? Math.min(1, (speedKmh - 20) / 52) : 0;
       for (let i = 0; i < activeCount; i++) {
         const d = renderer.glassDrops[i];
 
@@ -129,17 +131,40 @@ export function drawWindshieldAndWipersImpl(renderer: CabViewRenderer, ctx: Canv
             d.clearedAt = 0;
             d.x = 0.04 + Math.random() * 0.92;
             d.y = 0.04 + Math.random() * 0.88;
-            d.r = 1.2 + Math.random() * 2.9;
+            d.r = 1.1 + Math.random() * 2.8;
             d.streak = 0;
           }
           continue;
         }
 
-        if (d.r > 2.05 || rainIntensity > 0.45) {
+        let dirX = 0;
+        let dirY = -1;
+        if (highWind) {
+          // À haute vitesse, le vent plaque et étire les gouttes radialement vers le haut / les bords du pare-brise
+          const ox = d.x - 0.5;
+          const oy = d.y - 0.58;
+          const mag = Math.max(0.18, Math.hypot(ox, oy));
+          const radSpeed = (0.045 + windFactor * 0.42 + d.vy * 0.65) * (0.5 + rainIntensity * 0.7);
+          const vx = (ox / mag) * radSpeed;
+          const vy = (oy / mag - 0.35 * windFactor) * radSpeed;
+          d.x += vx * dt;
+          d.y += vy * dt;
+          dirX = -vx;
+          dirY = -vy;
+          const dMag = Math.max(0.001, Math.hypot(dirX, dirY));
+          dirX /= dMag;
+          dirY /= dMag;
+          d.streak = Math.min(52, d.streak + radSpeed * height * dt * (1.2 + windFactor * 1.4));
+          if (d.y < 0.02 || d.y > 0.98 || d.x < 0.02 || d.x > 0.98) {
+            d.x = 0.14 + Math.random() * 0.72;
+            d.y = 0.22 + Math.random() * 0.64;
+            d.streak = 0;
+          }
+        } else if (d.r > 2.05 || rainIntensity > 0.45) {
           const flowSpeed = (d.vy + speedKmh * 0.00055) * (0.45 + rainIntensity * 0.85);
           d.y += flowSpeed * dt;
-          d.x += speedKmh > 18 ? (d.x - 0.5) * 0.018 * dt : 0;
-          d.streak = Math.min(18, d.streak + flowSpeed * height * dt * 0.85);
+          d.x += speedKmh > 10 ? (d.x - 0.5) * 0.015 * dt : 0;
+          d.streak = Math.min(20, d.streak + flowSpeed * height * dt * 0.85);
           if (d.y > 0.99 || d.x < 0.02 || d.x > 0.98) {
             d.y = 0.03 + Math.random() * 0.14;
             d.x = 0.05 + Math.random() * 0.9;
@@ -167,22 +192,22 @@ export function drawWindshieldAndWipersImpl(renderer: CabViewRenderer, ctx: Canv
           if (hitByBlade) {
             d.clearedAt = timeMs;
             d.streak = 0;
-            d.regrowDelay = 0.75 + Math.random() * 2.1;
+            d.regrowDelay = (highWind ? 0.42 : 0.75) + Math.random() * (highWind ? 1.1 : 2.1);
             continue;
           }
         }
 
-        visibleDrops.push({ x: dx, y: dy, r: d.r, streak: d.streak });
+        visibleDrops.push({ x: dx, y: dy, r: d.r, streak: d.streak, vx: dirX, vy: dirY });
       }
 
       if (visibleDrops.length > 0) {
-        ctx.strokeStyle = 'rgba(203, 213, 225, 0.2)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = highWind ? 'rgba(226, 232, 240, 0.28)' : 'rgba(203, 213, 225, 0.2)';
+        ctx.lineWidth = highWind ? 1.35 : 1.2;
         ctx.beginPath();
         for (const vd of visibleDrops) {
           if (vd.streak > 1.5) {
             ctx.moveTo(vd.x, vd.y);
-            ctx.lineTo(vd.x, Math.max(0, vd.y - vd.streak));
+            ctx.lineTo(vd.x + vd.vx * vd.streak, vd.y + vd.vy * vd.streak);
           }
         }
         ctx.stroke();
@@ -248,7 +273,21 @@ export function drawWindshieldAndWipersImpl(renderer: CabViewRenderer, ctx: Canv
     ctx.restore();
   }
 
-export function drawCabFrameImpl(renderer: CabViewRenderer, ctx: CanvasRenderingContext2D, width: number, height: number, powered: boolean, activeCab: 'A' | 'B', swayX = 0, swayY = 0, daylight = 1, damaged = false, rollRad = 0) {
+export function drawCabFrameImpl(
+  renderer: CabViewRenderer,
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  powered: boolean,
+  activeCab: 'A' | 'B',
+  swayX = 0,
+  swayY = 0,
+  daylight = 1,
+  damaged = false,
+  rollRad = 0,
+  tunnelFactor = 0,
+  timeMs = 0
+) {
     // Voile de mise hors tension quand le tram est éteint
     if (!powered) {
       ctx.fillStyle = 'rgba(5, 10, 18, 0.38)';
@@ -324,16 +363,111 @@ export function drawCabFrameImpl(renderer: CabViewRenderer, ctx: CanvasRendering
     ctx.closePath();
     ctx.fill();
 
-    // Léger reflet du pupitre sur le bas du pare-brise la nuit / au crépuscule
-    if (daylight < 0.65 && powered) {
-      ctx.fillStyle = `rgba(148, 163, 184, ${((0.65 - daylight) * 0.055).toFixed(3)})`;
+    // Reflets subtils de nuit / sous tunnel : voyants du pupitre + image fantôme de la cabine & des voyageurs
+    if (daylight < 0.68 && powered) {
+      const nightRefl = Math.min(1, (0.68 - daylight) / 0.62);
+      const eng = renderer.lastEngine;
+      const tr = eng?.tram;
+
+      // 1. Reflet discret du pupitre sur la base du pare-brise (sans voiler les couleurs extérieures)
+      ctx.fillStyle = `rgba(100, 116, 139, ${(nightRefl * 0.048).toFixed(3)})`;
       ctx.beginPath();
-      ctx.moveTo(0, height * 0.85);
-      ctx.quadraticCurveTo(width * 0.5, height * 0.82, width, height * 0.85);
+      ctx.moveTo(0, height * 0.855);
+      ctx.quadraticCurveTo(width * 0.5, height * 0.822, width, height * 0.855);
       ctx.lineTo(width, height * 1.05);
       ctx.lineTo(0, height * 1.05);
       ctx.closePath();
       ctx.fill();
+
+      // 2. Reflets chromatiques des voyants du tableau de bord dans le pare-brise
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const baseReflY = height * 0.885;
+      const lampSpecs: Array<{ rx: number; r: number; color: string; a: number }> = [
+        // Voyant écran SAEIV central (cyan / bleu)
+        { rx: 0.5, r: 34, color: eng?.lineId === 'T14' ? '45, 212, 191' : '56, 189, 248', a: 0.095 },
+        // Voyant traction / freinage à gauche
+        {
+          rx: 0.31,
+          r: 24,
+          color: (tr?.throttleCommand ?? 0) > 0.08
+            ? '52, 211, 153'
+            : (tr?.throttleCommand ?? 0) < -0.08
+              ? '251, 191, 36'
+              : '96, 165, 250',
+          a: 0.11,
+        },
+        // Voyant portes / alerte urgence à droite
+        {
+          rx: 0.69,
+          r: 26,
+          color: tr?.isEmergencyBrake
+            ? '239, 68, 68'
+            : tr && tr.doorState !== 'CLOSED'
+              ? '251, 146, 60'
+              : '52, 211, 153',
+          a: tr?.isEmergencyBrake || (tr && tr.doorState !== 'CLOSED') ? 0.14 : 0.075,
+        },
+      ];
+      for (const ls of lampSpecs) {
+        const lx = width * ls.rx;
+        const g = ctx.createRadialGradient(lx, baseReflY, 2, lx, baseReflY, ls.r * 1.9);
+        g.addColorStop(0, `rgba(${ls.color}, ${(ls.a * nightRefl).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${ls.color}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(lx, baseReflY, ls.r * 2.1, ls.r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 3. Reflet très léger des néons de plafond & des silhouettes voyageurs derrière la cloison vitrée
+      const shimmer = 0.88 + 0.12 * Math.sin(timeMs * 0.004);
+      const paxCount = tr?.passengerCount ?? 0;
+      const interiorAlpha = (0.045 + Math.min(0.055, paxCount * 0.00028)) * nightRefl * shimmer;
+      if (interiorAlpha > 0.015) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        // Deux bandeaux LED chauds réfléchis dans le haut du pare-brise (effet miroir cabine/salle)
+        ctx.fillStyle = `rgba(254, 240, 199, ${(interiorAlpha * 0.85).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(width * 0.24, height * 0.12, width * 0.17, 4, 2);
+        ctx.roundRect(width * 0.59, height * 0.12, width * 0.17, 4, 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(254, 243, 199, ${(interiorAlpha * 0.48).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(width * 0.28, height * 0.22, width * 0.13, 3, 1.5);
+        ctx.roundRect(width * 0.59, height * 0.22, width * 0.13, 3, 1.5);
+        ctx.fill();
+        // Montants verticaux fantômes de la cloison vitrée cabine
+        ctx.strokeStyle = `rgba(203, 213, 225, ${(interiorAlpha * 0.55).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.17, height * 0.12);
+        ctx.lineTo(width * 0.14, height * 0.88);
+        ctx.moveTo(width * 0.83, height * 0.12);
+        ctx.lineTo(width * 0.86, height * 0.88);
+        ctx.stroke();
+        ctx.restore();
+
+        // Silhouettes floues de voyageurs visibles en reflet sur la partie basse/latérale de la vitre
+        const silhouetteCount = Math.min(5, Math.floor(paxCount / 22));
+        if (silhouetteCount > 0) {
+          ctx.save();
+          ctx.fillStyle = `rgba(148, 163, 184, ${(interiorAlpha * 0.42).toFixed(3)})`;
+          for (let i = 0; i < silhouetteCount; i++) {
+            const side = i % 2 === 0 ? -1 : 1;
+            const slot = Math.floor(i / 2);
+            const sx = width * (0.5 + side * (0.28 + slot * 0.065));
+            const sy = height * (0.64 + (slot % 2) * 0.03);
+            ctx.beginPath();
+            ctx.arc(sx, sy - 24, 9, 0, Math.PI * 2);
+            ctx.ellipse(sx, sy + 14, 15, 30, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
     }
 
     // Montants de pare-brise arrondis et profilés gauche & droite (avec courbures haut/bas panoramiques)
@@ -464,12 +598,15 @@ export function drawCabFrameImpl(renderer: CabViewRenderer, ctx: CanvasRendering
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const lineTag = isT14 ? t14Code : 'T9';
+    const inTunnelBadge = tunnelFactor >= 0.45;
     ctx.fillText(
       damaged
         ? `${lineTag} · CAB ${activeCab} · CHOC`
-        : powered
-          ? `${lineTag} · CABINE ${activeCab}`
-          : `${lineTag} · CAB ${activeCab} · OFF`,
+        : !powered
+          ? `${lineTag} · CAB ${activeCab} · OFF`
+          : inTunnelBadge
+            ? `${lineTag} · CAB ${activeCab} · TUNNEL`
+            : `${lineTag} · CABINE ${activeCab}`,
       width * 0.056 + badgeW * 0.5,
       23
     );

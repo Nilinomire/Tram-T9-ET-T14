@@ -917,6 +917,10 @@ export interface SimulationSnapshot {
   shoulderStopErrorM?: number | null;
   t14BranchTrams?: T14BranchTramState[];
   esblyHub?: EsblyHubSnapshot | null;
+  tunnelFactor?: number;
+  activeTunnelLabel?: string | null;
+  trackSurface?: 'PAVE' | 'BALLAST' | 'BETON' | 'GAZON';
+  tractionEngaging?: boolean;
   structures: RailStructureLandmark[];
   status: 'BRIEFING' | 'RUNNING' | 'PAUSED' | 'FINISHED';
   direction: Direction;

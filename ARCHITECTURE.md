@@ -9,7 +9,7 @@ Ce document sert de carte de référence pour tout développeur ou agent IA inte
 - **Application** : simulateur de conduite de tramway et d'exploitation réseau en vue cabine 2D/3D projetée (Canvas HTML5 haute fréquence) avec poste de conduite interactif, mode marche à pied (cabines isolées, couloirs voyageurs, quais) et Poste de Commande Centralisé (PCC).
 - **Lignes modélisées** :
   - **T9** (*Place d'Italie ↔ Aéroport d'Orly*, ~15,2 km, 27 stations, double voie urbaine, matériel **Citadis 405** de 45 m / 7 caisses / 6 paires de portes, alimentation 750 V CC). Identifiant interne de la station terminus sud : `'aeroport-orly-t4'`, mais **tout texte affiché/vocal utilise « Aéroport d'Orly »** (jamais « T4 »).
-  - **T14** (*Esbly ↔ Crécy-la-Chapelle*, ~9,9 km, voie unique avec évitements et 7 passages à niveau, matériel **Citadis Dualis** de 42 m / 4 caisses / 4 paires de portes).
+  - **T14** (*Réseau en Y centré sur Esbly* : branche Nord-Est **Esbly ↔ Crécy-la-Chapelle** 9,9 km en voie unique avec évitement à Couilly et 7 PN + branche Ouest **Esbly ↔ Marne-la-Vallée – Chessy** double voie / Val d'Europe), pôle **Esbly** à 3 voies / 2 quais (Voie 2 centrale réservée Crécy, Voies 1 & 3 alternées pour MLV–Chessy), exploitation simultanée des deux branches (`t14HubLogic.ts`, `T14PccSynopticMap.tsx`), matériel **Citadis Dualis** de 42 m / 4 caisses / 4 paires de portes.
 - **Modes de jeu** :
   - **Carrière** (`CareerHubPanel.tsx`, `careerData.ts`, `careerScoring.ts`, `useCareerTracker.ts`) : 10 services scénarisés (7 sur T9, 3 sur T14 débloqués après T9-06), capital sécurité sur 12 points, éco-conduite (kWh consommés vs régénérés), prise de service au dépôt / relève à quai, contrôle qualité aléatoire (20 % des services).
   - **Bac à sable** (`SandboxModal.tsx`) : choix libre de la ligne, du sens, de la station de départ, de l'heure, de la météo (fixe ou évolutive), du niveau d'aléas, du rôle (`Conducteur en cabine` ou `Voyageur libre sur le quai`), ainsi qu'un lancement totalement aléatoire.
@@ -74,9 +74,11 @@ Ce document sert de carte de référence pour tout développeur ou agent IA inte
         ├── careerScoring.ts          # Calcul du barème /100, éco-conduite, inspecteur
         ├── snapshotUtils.ts          # Réconciliation structurelle de snapshots React
         ├── audioEngine.ts            # Moteur Web Audio + synthèse vocale + mode capture Worker
+        ├── t14HubLogic.ts            # Logique pure du pôle d'Esbly (3 voies/2 quais) et flotte simultanée Y
+        ├── immersionPhysics.ts       # Logique pure d'immersion (courbe, revêtement, tunnel, écho,inertie, secousses, délai traction)
         ├── displaySettings.ts        # FOV et options d'affichage (localStorage)
         ├── hapticUtility.ts          # Retour haptique mobile
-        ├── *.test.ts                 # 7 suites unitaires (37 tests via node:test / tsx)
+        ├── *.test.ts                 # Suites unitaires (node:test / tsx — 66 tests couvrant métier, T14 et immersion)
         ├── data/                     # Textes et catalogues statiques
         │   ├── announcements.ts
         │   ├── incidentCatalog.ts
@@ -252,3 +254,34 @@ Suivre cet ordre pour garder le code testable et compatible Worker :
 
 - **`.gitignore`** : `dev-dist/` y figure déjà (ligne 9). Aucune modification nécessaire.
 - **`package.json`** : le script `"test": "tsx --test src/sim/*.test.ts"` y figure déjà (ligne 13). Aucune modification nécessaire.
+
+---
+
+## 10. Systèmes d'immersion, d'acoustique et de réalisme cabine
+
+Centralisés dans le module pur testable **`src/sim/immersionPhysics.ts`** (couvert par **`src/sim/immersionPhysics.test.ts`**) et intégrés dans le moteur, le Web Worker, l'audio, les renderers et les composants React :
+
+| Fonctionnalité | Module pur | Intégration runtime |
+| :--- | :--- | :--- |
+| **1. Crissement en courbe serrée** | `computeCurveSquealProfile` (pic à basse vitesse **3–26 km/h**, lubrification partielle pluie) | `audioEngine.ts` + courbure lissée `getSmoothCurvatureAt` dans `tramEngine.ts` & `simWorkerProxy.ts` |
+| **2. Éclairage cabine adaptatif nuit/tunnel** | `computeTunnelFactor` | Assombrissement doux du pupitre (`CabCockpit.tsx`) et reflets colorés des voyants sur le bas du pare-brise (`cabFrameAndHudRenderer.ts`) |
+| **3. Reflets intérieurs et voyageurs la nuit** | — | Reflets discrets des néons chauds de plafond, cloison vitrée et silhouettes voyageurs dans le pare-brise quand `effDaylight < 0.68` (`cabFrameAndHudRenderer.ts`) |
+| **4. Respiration et micro-mouvements conducteur** | `computeDriverMicroMotion` (amplifié sous forte traction/freinage) | Oscillation subtile caméra cabine (`CabViewRenderer.ts`) et micro-tremblement du manche (`ManipulatorControl.tsx`) |
+| **5. Ambiance sonore continue selon revêtement** | `classifyTrackSurface` & `computeRollingBedProfile` (`PAVE`, `BALLAST`, `BETON`, `GAZON`) | Couche de roulement continue (`railNoiseGain`, `railFilter.frequency/Q`) dans `audioEngine.ts` |
+| **6. Tunnels et passages sous voûte** | `buildTunnelZonesForLine`, `findActiveTunnelZone`, `computeTunnelFactor` | T14 (`T14-A`, `T14-B`, `T14-C`) & T9 (Porte de Choisy, Aéroport d'Orly) : portails/voûtes 3D + plafonniers bloom (`CabViewRenderer.ts`), chute lumineuse franche, coupure pluie, résonance acoustique (`audioEngine.ts`) |
+| **7. Gouttes et éclaboussures haute vitesse** | — | Traînées radiales chassées par le vent > 20 km/h (jusqu'à ~52 px) et balayage essuie-glaces (`cabFrameAndHudRenderer.ts`) |
+| **8. Inertie ressort-amortisseur du tachymètre** | `stepNeedleInertia` | Oscillateur du 2nd ordre avec léger dépassement puis amortissement sur l'aiguille vitesse et l'effort (`SpeedometerDial.tsx`) |
+| **9. Réaction physique des voyageurs debout** | `computePassengerJoltLean` | Inclinaison longitudinale/latérale (freinage, accélération, force centrifuge) et bras levé pour se tenir (`passenger3D.ts`, `tramVehiclesRenderer.ts`) |
+| **10. Acoustique / écho des annonces sonores** | `computeAnnouncementAcoustics` (`TUNNEL`, `OPEN_PLATFORM`, `EMPTY_TRAM`, `FULL_TRAM`) | Bus de délai/réverbération léger sur `playIdfmJingle` et modulation timbre/débit dans `audioEngine.ts` |
+| **11. Délai ~0,5 s au démarrage de traction uniquement** | `stepTractionEngagementDelay` (`TRACTION_START_DELAY_SEC = 0.5`) | Appliqué uniquement lors de la transition neutre/frein → traction dans `physicsAndAutopilot.ts` (clic contacteur audio, indicateur `…` sur `ManipulatorControl.tsx`). **Instantané** pour le freinage, le retour au neutre et toute ré-accélération en cours de traction. |
+
+### Champs ajoutés au protocole Worker / Snapshot
+- `SimulationSnapshot` (`src/sim/types.ts`), `WorkerRenderFrame` (`src/sim/worker/workerTypes.ts`), `frameExtractor.ts`, `snapshotUtils.ts`, `simWorkerProxy.ts` :
+  - `tunnelFactor?: number` (`0..1`)
+  - `activeTunnelLabel?: string | null`
+  - `trackSurface?: 'PAVE' | 'BALLAST' | 'BETON' | 'GAZON'`
+  - `tractionEngaging?: boolean`
+
+### Rendu chromatique cabine & halos lumineux
+- Les halos (`drawLightBloom` / `getGlowSprite` dans `CabViewRenderer.ts`) conservent fidèlement la teinte émise (`blue`, `red`, `amber`, `orange`, `green`, `cyan`, `yellow`, `warm`, `white`) via composition `'source-over'` + cœur `'screen'` sans voile blanc en cabine.
+

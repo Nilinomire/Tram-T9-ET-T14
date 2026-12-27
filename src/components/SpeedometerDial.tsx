@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { stepNeedleInertia, type NeedleInertiaState } from '../sim/immersionPhysics';
 
 interface SpeedometerDialProps {
   speedKmh: number;
@@ -34,7 +35,8 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
   const [displaySpeed, setDisplaySpeed] = useState(speedKmh);
   const [displayTraction, setDisplayTraction] = useState(tractionForceKn);
   const targetRef = useRef({ speed: speedKmh, traction: tractionForceKn });
-  const currentRef = useRef({ speed: speedKmh, traction: tractionForceKn });
+  const speedStateRef = useRef<NeedleInertiaState>({ value: speedKmh, velocity: 0 });
+  const tractionStateRef = useRef<NeedleInertiaState>({ value: tractionForceKn, velocity: 0 });
   const rafRef = useRef<number | null>(null);
   const timingRef = useRef({ lastTs: 0, lastEmit: 0 });
 
@@ -43,33 +45,31 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
 
   const stepRef = useRef<(now: number) => void>(() => {});
   stepRef.current = (now: number) => {
-    const dt = Math.min(0.05, Math.max(0.004, (now - timingRef.current.lastTs) / 1000));
+    const dt = Math.min(0.04, Math.max(0.004, (now - timingRef.current.lastTs) / 1000));
     timingRef.current.lastTs = now;
-    const alphaSpeed = 1 - Math.exp(-16 * dt);
-    const alphaTraction = 1 - Math.exp(-18 * dt);
 
-    const dSpeed = targetRef.current.speed - currentRef.current.speed;
-    const dTraction = targetRef.current.traction - currentRef.current.traction;
+    // Inertie mécanique réaliste (léger dépassement puis amortissement)
+    const nextSpd = stepNeedleInertia(speedStateRef.current, targetRef.current.speed, dt, 138, 14.5);
+    const nextTr = stepNeedleInertia(tractionStateRef.current, targetRef.current.traction, dt, 160, 17.5);
+    speedStateRef.current = nextSpd;
+    tractionStateRef.current = nextTr;
 
-    if (Math.abs(dSpeed) > 0.08 || Math.abs(dTraction) > 0.4) {
-      currentRef.current.speed =
-        Math.abs(dSpeed) <= 0.08
-          ? targetRef.current.speed
-          : currentRef.current.speed + dSpeed * alphaSpeed;
-      currentRef.current.traction =
-        Math.abs(dTraction) <= 0.4
-          ? targetRef.current.traction
-          : currentRef.current.traction + dTraction * alphaTraction;
+    const settled =
+      Math.abs(targetRef.current.speed - nextSpd.value) < 0.05 &&
+      Math.abs(nextSpd.velocity) < 0.12 &&
+      Math.abs(targetRef.current.traction - nextTr.value) < 0.25 &&
+      Math.abs(nextTr.velocity) < 0.5;
 
-      if (now - timingRef.current.lastEmit >= 32) {
+    if (!settled) {
+      if (now - timingRef.current.lastEmit >= 28) {
         timingRef.current.lastEmit = now;
-        setDisplaySpeed(currentRef.current.speed);
-        setDisplayTraction(currentRef.current.traction);
+        setDisplaySpeed(nextSpd.value);
+        setDisplayTraction(nextTr.value);
       }
       rafRef.current = window.requestAnimationFrame((t) => stepRef.current(t));
     } else {
-      currentRef.current.speed = targetRef.current.speed;
-      currentRef.current.traction = targetRef.current.traction;
+      speedStateRef.current = { value: targetRef.current.speed, velocity: 0 };
+      tractionStateRef.current = { value: targetRef.current.traction, velocity: 0 };
       setDisplaySpeed(targetRef.current.speed);
       setDisplayTraction(targetRef.current.traction);
       rafRef.current = null;
@@ -78,8 +78,8 @@ export const SpeedometerDial: React.FC<SpeedometerDialProps> = React.memo(({
 
   useEffect(() => {
     const needsAnim =
-      Math.abs(targetRef.current.speed - currentRef.current.speed) > 0.03 ||
-      Math.abs(targetRef.current.traction - currentRef.current.traction) > 0.15;
+      Math.abs(targetRef.current.speed - speedStateRef.current.value) > 0.03 ||
+      Math.abs(targetRef.current.traction - tractionStateRef.current.value) > 0.15;
     if (needsAnim && rafRef.current === null) {
       const now = performance.now();
       timingRef.current.lastTs = now;

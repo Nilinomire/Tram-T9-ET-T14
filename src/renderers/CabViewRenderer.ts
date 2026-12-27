@@ -28,6 +28,7 @@ import {
 } from './t14Renderer';
 import { getSavedFovDeg } from '../sim/displaySettings';
 import { formatSaloonPisDepartureLabel } from '../sim/doorSideAndPis';
+import { computeDriverMicroMotion, computeTunnelFactor } from '../sim/immersionPhysics';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   AheadTram,
@@ -571,24 +572,31 @@ export class CabViewRenderer {
     const lineTermStation = engine.getLineTerminusStation();
     const hourDecimal = engine.getCurrentHourDecimal();
     const tod = this.getTimeOfDayLighting(hourDecimal);
-    this.currentAtmosphere.nightAmount = tod.nightAmount;
+    const isMirrorView = Boolean(camOverride?.isMirrorView);
+    const isDriving = !isMirrorView && tram.controlMode === 'DRIVING';
+    const refS = isMirrorView
+      ? (camOverride?.camS ?? tram.s)
+      : tram.controlMode === 'WALKING'
+        ? engine.walk.s
+        : tram.s;
+    const tunnelFactor = computeTunnelFactor(engine.tunnelZones ?? [], refS, 10);
+    // Chute lumineuse franche dans les tunnels et passages sous voûte
+    const effDaylight = Math.max(0.06, tod.daylight * (1 - tunnelFactor * 0.88));
+    this.currentAtmosphere.nightAmount = Math.max(tod.nightAmount, tunnelFactor * 0.94);
     this.currentAtmosphere.twilight = tod.twilight;
-    this.currentAtmosphere.daylight = tod.daylight;
+    this.currentAtmosphere.daylight = effDaylight;
     this.currentAtmosphere.rainIntensity = weather.rainIntensity;
     this.currentAtmosphere.fogIntensity = weather.fogIntensity;
     this.currentAtmosphere.bloomStrength = Math.min(
       1,
       Math.max(
         0,
-        tod.nightAmount * 0.92 +
+        this.currentAtmosphere.nightAmount * 0.92 +
           tod.twilight * 0.45 +
           weather.fogIntensity * 0.42 +
           weather.rainIntensity * 0.25
       )
     );
-
-    const isMirrorView = Boolean(camOverride?.isMirrorView);
-    const isDriving = !isMirrorView && tram.controlMode === 'DRIVING';
     const maxDrawDist =
       camOverride?.maxDrawDist ?? Math.min(isDriving ? 340 : 360, weather.visibilityM + 45);
     const cam = this.createCamera(width, height, engine, maxDrawDist, camOverride);
@@ -1912,10 +1920,10 @@ export class CabViewRenderer {
       }
     }
 
-    // 5b. Faisceau des phares avant de la rame à l'aube, au crépuscule ou de nuit
-    if (tram.headlights && tram.powered && tod.daylight < 0.85) {
+    // 5b. Faisceau des phares avant de la rame à l'aube, au crépuscule, de nuit ou sous tunnel
+    if (tram.headlights && tram.powered && effDaylight < 0.85) {
       const fwdDir = tram.activeCab === 'A' ? 1 : -1;
-      const beamStrength = (1 - tod.daylight) * 0.44;
+      const beamStrength = (1 - effDaylight) * 0.48;
       const beamBands: [number, number, number, number][] = [
         [2, 22, 2.1, beamStrength * 0.78],
         [22, 54, 3.8, beamStrength * 0.48],
@@ -2876,7 +2884,95 @@ export class CabViewRenderer {
     // Rames AI qui précèdent sur Voie 1 (et tiroirs)
     for (const ahead of engine.aheadTrams) {
       if (ahead.id === ridingAiId) continue;
-      this.pushAheadTramToItems(items, ctx, cam, ahead, engine, timeMs, tod.daylight, maxDrawDist);
+      this.pushAheadTramToItems(items, ctx, cam, ahead, engine, timeMs, effDaylight, maxDrawDist);
+    }
+
+    // 6b. Tunnels et passages sous voûte (T14 & T9) : portails béton, voûte sombre & néons sodium/LED
+    if (engine.tunnelZones && engine.tunnelZones.length > 0) {
+      const sliceStep = 14;
+      for (const tz of engine.tunnelZones) {
+        if (tz.endS < cam.camS - 40 || tz.startS > cam.camS + maxDrawDist) continue;
+        const visStart = Math.max(tz.startS, cam.camS - 28);
+        const visEnd = Math.min(tz.endS, cam.camS + maxDrawDist);
+        const hw = tz.halfWidthM;
+        const hWall = tz.heightM;
+        const roofH = hWall + 0.55;
+        const centerRefX = engine.lineId === 'T14' ? 0 : -1.8;
+
+        for (let s0 = visStart; s0 < visEnd; s0 += sliceStep) {
+          const s1 = Math.min(visEnd, s0 + sliceStep);
+          const midS = (s0 + s1) * 0.5;
+          const dist = Math.abs(midS - cam.camS);
+          const isPortalStart = Math.abs(s0 - tz.startS) < 0.5;
+          const isPortalEnd = Math.abs(s1 - tz.endS) < 0.5;
+          const hasLamp = Math.floor((s0 - tz.startS) / 28) !== Math.floor((s1 - tz.startS) / 28) || isPortalStart;
+          items.push({
+            dist: dist - 0.5,
+            draw: () => {
+              const wallCol = tz.kind === 'TUNNEL' ? '#0F172A' : '#1E293B';
+              const roofCol = tz.kind === 'TUNNEL' ? '#080D14' : '#111827';
+              // Paroi gauche
+              this.drawClippedQuad(ctx, cam, [
+                cam.projectRaw(centerRefX - hw, 0, s0),
+                cam.projectRaw(centerRefX - hw, 0, s1),
+                cam.projectRaw(centerRefX - hw, hWall, s1),
+                cam.projectRaw(centerRefX - hw, hWall, s0),
+              ], wallCol, 'rgba(51,65,85,0.45)', 1);
+              // Paroi droite
+              this.drawClippedQuad(ctx, cam, [
+                cam.projectRaw(centerRefX + hw, 0, s0),
+                cam.projectRaw(centerRefX + hw, 0, s1),
+                cam.projectRaw(centerRefX + hw, hWall, s1),
+                cam.projectRaw(centerRefX + hw, hWall, s0),
+              ], wallCol, 'rgba(51,65,85,0.45)', 1);
+              // Plafond / voûte sombre
+              this.drawClippedQuad(ctx, cam, [
+                cam.projectRaw(centerRefX - hw, hWall, s0),
+                cam.projectRaw(centerRefX + hw, hWall, s0),
+                cam.projectRaw(centerRefX + hw, hWall, s1),
+                cam.projectRaw(centerRefX - hw, hWall, s1),
+              ], roofCol);
+              // Linteau béton aux portails d'entrée / sortie
+              if (isPortalStart || isPortalEnd) {
+                const pS = isPortalStart ? s0 : s1;
+                this.drawClippedQuad(ctx, cam, [
+                  cam.projectRaw(centerRefX - hw - 1.2, hWall - 0.1, pS),
+                  cam.projectRaw(centerRefX + hw + 1.2, hWall - 0.1, pS),
+                  cam.projectRaw(centerRefX + hw + 1.2, roofH + 0.9, pS),
+                  cam.projectRaw(centerRefX - hw - 1.2, roofH + 0.9, pS),
+                ], '#334155', '#475569', 1.4);
+                // Bande jaune/noire de gabarit tunnel
+                this.drawClippedQuad(ctx, cam, [
+                  cam.projectRaw(centerRefX - hw, hWall - 0.32, pS),
+                  cam.projectRaw(centerRefX + hw, hWall - 0.32, pS),
+                  cam.projectRaw(centerRefX + hw, hWall + 0.04, pS),
+                  cam.projectRaw(centerRefX - hw, hWall + 0.04, pS),
+                ], '#D97706');
+              }
+              // Plafonnier d'éclairage sodium/LED avec halo coloré
+              if (hasLamp) {
+                const lampS = Math.min(visEnd, s0 + sliceStep * 0.45);
+                const lampP = cam.projectRaw(centerRefX, hWall - 0.16, lampS);
+                if (lampP && lampP.rz > 1.2) {
+                  const rad = Math.max(4, Math.min(44, (cam.focal * 0.48) / lampP.rz));
+                  this.drawLightBloom(
+                    ctx,
+                    lampP.x,
+                    lampP.y,
+                    rad * 2.2,
+                    tz.kind === 'TUNNEL' ? 'amber' : 'warm',
+                    0.78,
+                    1.8,
+                    0.8
+                  );
+                  ctx.fillStyle = tz.kind === 'TUNNEL' ? '#FDE68A' : '#FFFBEB';
+                  ctx.fillRect(lampP.x - rad * 0.95, lampP.y - Math.max(1.5, rad * 0.14), rad * 1.9, Math.max(3, rad * 0.28));
+                }
+              }
+            },
+          });
+        }
+      }
     }
 
     items.sort((a, b) => b.dist - a.dist);
@@ -2915,13 +3011,19 @@ export class CabViewRenderer {
       this.drawGroundRainSplashes(ctx, cam, weather.rainIntensity, timeMs, tod.dayFactor);
     }
 
-    // 8. Précipitations
-    if (weather.rainIntensity > 0.08) {
+    // 7c. Assombrissement franc à l'intérieur des tunnels et voûtes (laisse les phares et signaux ressortir)
+    if (tunnelFactor > 0.04) {
+      ctx.fillStyle = `rgba(3, 7, 14, ${(tunnelFactor * 0.46).toFixed(3)})`;
+      ctx.fillRect(-260, -260, width + 520, height + 520);
+    }
+
+    // 8. Précipitations (coupées en plein tunnel couvert)
+    if (weather.rainIntensity > 0.08 && tunnelFactor < 0.78) {
       this.drawPrecipitation(
         ctx,
         width,
         height,
-        weather.rainIntensity,
+        weather.rainIntensity * (1 - tunnelFactor * 0.85),
         weather.active === 'ICE',
         isMirrorView ? tram.speedKmh : tram.controlMode === 'WALKING' ? 2 : tram.speedKmh,
         timeMs,
@@ -2938,15 +3040,20 @@ export class CabViewRenderer {
     if (isDriving) {
       const lookParallaxX = -engine.cabLookYaw * width * 0.24;
       const lookParallaxY = engine.cabLookPitch * height * 0.34;
-      const swayX = engine.cabMotion.cabSwayX + lookParallaxX;
-      const swayY = engine.cabMotion.cabSwayY + lookParallaxY;
+      const micro = computeDriverMicroMotion({
+        timeSec: timeMs * 0.001,
+        throttleAbs: Math.abs(tram.throttleCommand),
+        speedKmh: Math.abs(tram.speedKmh),
+      });
+      const swayX = engine.cabMotion.cabSwayX + lookParallaxX + micro.swayX * 0.85;
+      const swayY = engine.cabMotion.cabSwayY + lookParallaxY + micro.swayY * 0.85;
       ctx.save();
       try {
         this.drawWindshieldAndWipers(
           ctx,
           width,
           height,
-          weather.rainIntensity,
+          weather.rainIntensity * (1 - tunnelFactor * 0.88),
           tram.powered ? tram.wiperLevel : 0,
           tram.wiperAngle,
           swayX,
@@ -2974,9 +3081,11 @@ export class CabViewRenderer {
           tram.activeCab,
           swayX,
           swayY,
-          tod.daylight,
+          effDaylight,
           playerActiveCabDamaged,
-          engine.cabMotion.rollRad
+          engine.cabMotion.rollRad,
+          tunnelFactor,
+          timeMs
         );
       } finally {
         ctx.restore();
@@ -3541,9 +3650,11 @@ export class CabViewRenderer {
     swayY = 0,
     daylight = 1,
     damaged = false,
-    rollRad = 0
+    rollRad = 0,
+    tunnelFactor = 0,
+    timeMs = 0
   ) {
-    return drawCabFrameImpl(this, ctx, width, height, powered, activeCab, swayX, swayY, daylight, damaged, rollRad);
+    return drawCabFrameImpl(this, ctx, width, height, powered, activeCab, swayX, swayY, daylight, damaged, rollRad, tunnelFactor, timeMs);
   }
 
   public getVisiblePlatformPassengerCount(
