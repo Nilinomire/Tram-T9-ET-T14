@@ -6,6 +6,7 @@
  */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
+import { resolveParallelVehicleFace } from '../../sim/signalStateMachine';
 import {
   ROUNDABOUT_CENTER_X,
   RoundaboutRampSample,
@@ -2443,19 +2444,23 @@ export function drawParallelVehicleImpl(renderer: CabViewRenderer, ctx: CanvasRe
     const heightM = isBus ? 3.02 : isVan ? 2.08 : 1.48;
     const dayFactor = 0.28 + daylight * 0.72;
 
-    const sFront = pv.s + pv.dir * (len * 0.5);
-    const sRear = pv.s - pv.dir * (len * 0.5);
+    const { sFront, sRear, faceS, seeingFront } = resolveParallelVehicleFace(
+      pv.s,
+      pv.dir,
+      len,
+      cam.camS
+    );
     const xL = pv.laneX - widthM * 0.5;
     const xR = pv.laneX + widthM * 0.5;
 
-    const faceS = pv.s < cam.camS ? sFront : sRear;
     const fBL = cam.project(xL, 0.16, faceS);
     const fBR = cam.project(xR, 0.16, faceS);
     const fTL = cam.project(xL, heightM, faceS);
     const fTR = cam.project(xR, heightM, faceS);
 
     const bodyCol = isBus ? '#F1F5F9' : pv.color;
-    const innerX = pv.laneX < 0 ? xR : xL;
+    const innerX = cam.camX < pv.laneX ? xL : xR;
+    const roofSlopeX = innerX === xL ? -0.16 : 0.16;
 
     // Ombre sous le véhicule sur la chaussée
     renderer.drawClippedQuad(
@@ -2555,8 +2560,8 @@ export function drawParallelVehicleImpl(renderer: CabViewRenderer, ctx: CanvasRe
         cam,
         [
           cam.projectRaw(innerX, beltY, sRoofF),
-          cam.projectRaw(innerX - (pv.laneX < 0 ? 0.16 : -0.16), heightM - 0.04, sRoofF - pv.dir * 0.35),
-          cam.projectRaw(innerX - (pv.laneX < 0 ? 0.16 : -0.16), heightM - 0.04, sRoofR + pv.dir * 0.25),
+          cam.projectRaw(innerX - roofSlopeX, heightM - 0.04, sRoofF - pv.dir * 0.35),
+          cam.projectRaw(innerX - roofSlopeX, heightM - 0.04, sRoofR + pv.dir * 0.25),
           cam.projectRaw(innerX, beltY, sRoofR),
         ],
         '#0F172A',
@@ -2587,7 +2592,6 @@ export function drawParallelVehicleImpl(renderer: CabViewRenderer, ctx: CanvasRe
       const vw = Math.abs(fBR.x - fBL.x);
       const vh = fBL.y - fTL.y;
       if (vw < 2 || vh < 2) return;
-      const seeingFront = (pv.s > cam.camS && pv.dir < 0) || (pv.s < cam.camS && pv.dir > 0);
 
       // Pneus vus de face/arrière
       const tireW = Math.max(1, vw * 0.16);

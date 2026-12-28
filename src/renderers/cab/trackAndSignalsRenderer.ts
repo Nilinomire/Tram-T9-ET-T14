@@ -6,6 +6,7 @@
  */
 import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
+import { resolveScreenVehicleDir } from '../../sim/signalStateMachine';
 import {
   ROUNDABOUT_CENTER_X,
   RoundaboutRampSample,
@@ -1218,30 +1219,30 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
             ? ix.s + (v.roundaboutArmS ?? Math.sin(ang) * laneR)
             : ix.s + (v.lane === 0 ? -2.3 : 2.3);
         const headRad = v.roundaboutHeadingRad;
-        const faceSign: 1 | -1 =
-          ix.isRoundabout && headRad !== undefined
-            ? Math.cos(headRad) >= 0
-              ? 1
-              : -1
-            : isRoundaboutArm
-              ? v.roundaboutPhase === 'APPROACH'
-                ? v.roundaboutArmSide === 1
-                  ? -1
-                  : 1
-                : v.roundaboutArmSide === 1
-                  ? 1
-                  : -1
-              : isCirc
-                ? -Math.sin(ang) >= 0
-                  ? 1
-                  : -1
-                : v.lane === 0
-                  ? 1
-                  : -1;
-        const foreshorten =
-          ix.isRoundabout && headRad !== undefined
-            ? Math.max(0.45, Math.abs(Math.cos(headRad)))
-            : 1.0;
+        let worldDx: number;
+        let worldDs: number;
+        if (ix.isRoundabout && headRad !== undefined) {
+          worldDx = Math.cos(headRad);
+          worldDs = Math.sin(headRad);
+        } else if (isRoundaboutArm) {
+          worldDx = v.roundaboutPhase === 'APPROACH'
+            ? (v.roundaboutArmSide === 1 ? -1 : 1)
+            : (v.roundaboutArmSide === 1 ? 1 : -1);
+          worldDs = 0;
+        } else if (isCirc) {
+          worldDx = -Math.sin(ang);
+          worldDs = Math.cos(ang);
+        } else {
+          worldDx = v.lane === 0 ? 1 : -1;
+          worldDs = 0;
+        }
+        const { faceSign, foreshorten: rawForeshorten } = resolveScreenVehicleDir(
+          worldDx,
+          worldDs,
+          cam.cosYaw,
+          cam.sinYaw
+        );
+        const foreshorten = ix.isRoundabout ? rawForeshorten : 1.0;
         pushIxItem(sLane, vx, 0.8, () => {
           const pBase = cam.project(vx, 0.05, sLane);
           if (!pBase) return;
@@ -1290,6 +1291,8 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
 
       if (isEmergency) {
         const oscX = Math.sin(timeMs * 0.0022) * 5.2;
+        const emWorldDx = Math.cos(timeMs * 0.0022) >= 0 ? 1 : -1;
+        const { faceSign: emFaceSign } = resolveScreenVehicleDir(emWorldDx, 0, cam.cosYaw, cam.sinYaw);
         pushIxItem(ix.s + 0.3, oscX, 0.9, () => {
           const pEm = cam.project(oscX, 0.06, ix.s + 0.3);
           if (!pEm) return;
@@ -1298,7 +1301,7 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
           const hPx = eScale * 2.25;
           if (wPx >= 2.5) {
             const flashA = Math.floor(timeMs / 130) % 2 === 0;
-            renderer.drawDetailedSideProfileVehicle(ctx, pEm.x, pEm.y, wPx, hPx, 1, {
+            renderer.drawDetailedSideProfileVehicle(ctx, pEm.x, pEm.y, wPx, hPx, emFaceSign, {
               kind: 'SAMU',
               color: '#F8FAFC',
               braking: false,
@@ -1311,6 +1314,7 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
       }
 
       if (isBlocking) {
+        const { faceSign: blkFaceSign } = resolveScreenVehicleDir(1, 0, cam.cosYaw, cam.sinYaw);
         pushIxItem(ix.s - 0.8, -1.55, 0.8, () => {
           const pBlk = cam.project(-1.55, 0.06, ix.s - 0.8);
           if (!pBlk) return;
@@ -1318,7 +1322,7 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
           const wPx = bScale * 3.9;
           const hPx = bScale * 1.55;
           if (wPx >= 2.5) {
-            renderer.drawDetailedSideProfileVehicle(ctx, pBlk.x, pBlk.y, wPx, hPx, 1, {
+            renderer.drawDetailedSideProfileVehicle(ctx, pBlk.x, pBlk.y, wPx, hPx, blkFaceSign, {
               kind: 'SUV',
               color: '#475569',
               braking: true,

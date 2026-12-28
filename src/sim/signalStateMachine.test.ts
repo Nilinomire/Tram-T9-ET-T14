@@ -12,6 +12,9 @@ import {
   rollSignalOpenDurationSec,
   getAutoCloseStage,
   evaluateDisruptionLevel,
+  shouldResetSignalOnRearClear,
+  resolveParallelVehicleFace,
+  resolveScreenVehicleDir,
 } from './signalStateMachine';
 
 test('distance de détection aléatoire entre 70 et 100 m inclus', () => {
@@ -146,3 +149,75 @@ test('échelons de perturbation : écart +4/+5 min et retard cumulé >10/>20 min
   assert.equal(evaluateDisruptionLevel({ ...base, hasAccidentOrCollision: true }).level, 'VERY_DISRUPTED');
 });
 
+test('dégagement arrière : ne referme pas le signal au nez d un autre tram en approche', () => {
+  // Aucun autre tram en demande : fermeture directe à HORIZONTAL
+  assert.equal(
+    shouldResetSignalOnRearClear({
+      rearCleared: true,
+      anyTramInBox: false,
+      track1Demand: false,
+      track2Demand: false,
+      anyCloseMovingApproach: false,
+      timedOutAwaitingRedetect: false,
+    }),
+    true
+  );
+
+  // Un tram en face dégage, mais le joueur (voie 1) est déjà en approche dans la boucle : maintien ouvert
+  assert.equal(
+    shouldResetSignalOnRearClear({
+      rearCleared: true,
+      anyTramInBox: false,
+      track1Demand: true,
+      track2Demand: false,
+      anyCloseMovingApproach: false,
+      timedOutAwaitingRedetect: false,
+    }),
+    false
+  );
+
+  // Approche proche en mouvement : jamais de fermeture brutale
+  assert.equal(
+    shouldResetSignalOnRearClear({
+      rearCleared: true,
+      anyTramInBox: false,
+      track1Demand: false,
+      track2Demand: false,
+      anyCloseMovingApproach: true,
+      timedOutAwaitingRedetect: true,
+    }),
+    false
+  );
+});
+
+test('orientation des véhicules parallèles : face la plus proche et phares/feux rouges corrects dans les 2 sens', () => {
+  // Véhicule en sens +1 devant la caméra (camS=0, s=20) : on voit l'arrière (s=18)
+  const aheadSameDir = resolveParallelVehicleFace(20, 1, 4, 0);
+  assert.equal(aheadSameDir.faceS, 18);
+  assert.equal(aheadSameDir.seeingFront, false);
+
+  // Véhicule en sens -1 devant la caméra (camS=0, s=20) : on voit l'avant (s=18)
+  const aheadOppDir = resolveParallelVehicleFace(20, -1, 4, 0);
+  assert.equal(aheadOppDir.faceS, 18);
+  assert.equal(aheadOppDir.seeingFront, true);
+
+  // Véhicule en sens -1 derrière la caméra (camS=40, s=20) : on voit l'arrière (s=22)
+  const behindOppDir = resolveParallelVehicleFace(20, -1, 4, 40);
+  assert.equal(behindOppDir.faceS, 22);
+  assert.equal(behindOppDir.seeingFront, false);
+});
+
+test('orientation écran des véhicules transversaux : inversée correctement en Cabine B', () => {
+  // Voiture roulant vers +x : droite en Cabine A (cosYaw=1), gauche en Cabine B (cosYaw=-1)
+  assert.equal(resolveScreenVehicleDir(1, 0, 1, 0).faceSign, 1);
+  assert.equal(resolveScreenVehicleDir(1, 0, -1, 0).faceSign, -1);
+
+  // Voiture roulant vers -x : gauche en Cabine A, droite en Cabine B
+  assert.equal(resolveScreenVehicleDir(-1, 0, 1, 0).faceSign, -1);
+  assert.equal(resolveScreenVehicleDir(-1, 0, -1, 0).faceSign, 1);
+
+  // Giratoire : voiture roulant vers +s vue de profil en marchant vers +x (sinYaw=1, cosYaw=0)
+  const walkingRight = resolveScreenVehicleDir(0, 1, 0, 1);
+  assert.equal(walkingRight.faceSign, -1);
+  assert.equal(walkingRight.foreshorten, 1);
+});

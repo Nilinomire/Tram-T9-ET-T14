@@ -262,3 +262,70 @@ export function evaluateDisruptionLevel(input: DisruptionEvaluationInput): {
   };
 }
 
+/**
+ * Décide si le passage arrière d'un tramway doit refermer directement un signal ouvert
+ * à HORIZONTAL / ROAD_GREEN.
+ * Empêche un tramway en sens inverse (ou précédent) de refermer le signal au nez d'un
+ * autre tramway déjà en approche active ou proche dans la boucle de détection.
+ */
+export function shouldResetSignalOnRearClear(params: {
+  rearCleared: boolean;
+  anyTramInBox: boolean;
+  track1Demand: boolean;
+  track2Demand: boolean;
+  anyCloseMovingApproach: boolean;
+  timedOutAwaitingRedetect: boolean;
+}): boolean {
+  if (!params.rearCleared || params.anyTramInBox) {
+    return false;
+  }
+  if (params.anyCloseMovingApproach) {
+    return false;
+  }
+  if (!params.timedOutAwaitingRedetect && (params.track1Demand || params.track2Demand)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Retourne la coordonnée longitudinale de la face la plus proche de la caméra
+ * pour un véhicule parallèle et indique s'il s'agit de sa face avant (phares)
+ * ou de sa face arrière (feux rouges).
+ */
+export function resolveParallelVehicleFace(
+  s: number,
+  dir: 1 | -1,
+  len: number,
+  camS: number
+): { sFront: number; sRear: number; faceS: number; seeingFront: boolean } {
+  const half = len * 0.5;
+  const sFront = s + dir * half;
+  const sRear = s - dir * half;
+  const seeingFront = Math.abs(sFront - camS) < Math.abs(sRear - camS);
+  return {
+    sFront,
+    sRear,
+    faceS: seeingFront ? sFront : sRear,
+    seeingFront,
+  };
+}
+
+/**
+ * Projette un vecteur de direction monde (worldDx, worldDs) sur l'axe horizontal
+ * écran de la caméra (cosYaw, sinYaw) afin que les véhicules transversaux regardent
+ * toujours dans leur sens réel de marche, même en Cabine B (yaw = π) ou à pied.
+ */
+export function resolveScreenVehicleDir(
+  worldDx: number,
+  worldDs: number,
+  cosYaw: number,
+  sinYaw: number
+): { screenDx: number; faceSign: 1 | -1; foreshorten: number } {
+  const screenDx = worldDx * cosYaw - worldDs * sinYaw;
+  return {
+    screenDx,
+    faceSign: screenDx >= 0 ? 1 : -1,
+    foreshorten: Math.max(0.45, Math.abs(screenDx)),
+  };
+}

@@ -490,18 +490,21 @@ export function syncAggregateDoorStateImpl(engine: TramSimulationEngine, atStati
   }
 
 export function armStationExitSignalForPlatformImpl(engine: TramSimulationEngine, platform: RouteStation | null) {
+    const isCabA = engine.tram.activeCab === 'A';
+    const targetKind = isCabA ? 'STATION_EXIT' : 'STATION_ENTRY';
     let exitIx = platform
       ? engine.intersections.find(
-          (ix) => ix.kind === 'STATION_EXIT' && ix.stationId === platform.id
+          (ix) => ix.kind === targetKind && ix.stationId === platform.id
         )
       : undefined;
     // Fallback si la rame s'est arrêtée légèrement trop loin pour findPlatformAtTram()
-    if (!exitIx && engine.tram.activeCab === 'A' && !engine.tram.onDepartureTrack) {
+    if (!exitIx && !engine.tram.onDepartureTrack) {
       let bestDist = Infinity;
       for (const ix of engine.intersections) {
-        if (ix.kind !== 'STATION_EXIT') continue;
-        const d = ix.s - engine.tram.s;
-        if (d >= -2 && d <= 36 && d < bestDist) {
+        if (ix.kind !== targetKind) continue;
+        const d = isCabA ? ix.s - engine.tram.s : engine.tram.s - ix.s;
+        const maxLook = isCabA ? 36 : 72;
+        if (d >= -2 && d <= maxLook && d < bestDist) {
           bestDist = d;
           exitIx = ix;
         }
@@ -513,20 +516,35 @@ export function armStationExitSignalForPlatformImpl(engine: TramSimulationEngine
     if (engine.exitSigTimedOutId === exitIx.id) {
       engine.exitSigTimedOutId = null;
     }
-    exitIx.timedOutAwaitingRedetect = false;
-    // Si le signal est déjà armé et en cours de séquence (losange/!, ouvert ou disque),
-    // ne jamais le réinitialiser (notamment en cas de porte bloquée ou de fermeture forcée répétée).
-    if (
-      exitIx.loopTriggered ||
-      exitIx.phase === 'TRAM_ACTIVE' ||
-      exitIx.phase === 'TRAM_CLOSING'
-    ) {
-      return;
+    if (isCabA) {
+      exitIx.timedOutAwaitingRedetect = false;
+      // Si le signal est déjà armé et en cours de séquence (losange/!, ouvert ou disque),
+      // ne jamais le réinitialiser (notamment en cas de porte bloquée ou de fermeture forcée répétée).
+      if (
+        exitIx.loopTriggered ||
+        exitIx.phase === 'TRAM_ACTIVE' ||
+        exitIx.phase === 'TRAM_CLOSING'
+      ) {
+        return;
+      }
+      exitIx.loopTriggered = true;
+      exitIx.sacDiamond = true;
+      exitIx.diamondDuration = computeStationExitWaitTimeSec();
+      exitIx.diamondElapsed = 0;
+    } else {
+      exitIx.timedOutAwaitingRedetectRev = false;
+      if (
+        exitIx.sacDiamondRev ||
+        exitIx.r17Rev === 'VERTICAL' ||
+        exitIx.r17Rev === 'DISC'
+      ) {
+        return;
+      }
+      exitIx.loopTriggered = true;
+      exitIx.sacDiamondRev = true;
+      exitIx.diamondDurationRev = computeStationExitWaitTimeSec();
+      exitIx.diamondElapsedRev = 0;
     }
-    exitIx.loopTriggered = true;
-    exitIx.sacDiamond = true;
-    exitIx.diamondDuration = computeStationExitWaitTimeSec();
-    exitIx.diamondElapsed = 0;
   }
 
 export function beginSideClosingImpl(engine: TramSimulationEngine, side: DoorSide | 'BOTH', lockOnClose: boolean, forced = false) {

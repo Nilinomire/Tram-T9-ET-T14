@@ -57,6 +57,7 @@ import {
   rollR25Sequence,
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
+  shouldResetSignalOnRearClear,
 } from '../signalStateMachine';
 import {
   getPccNominalReply,
@@ -201,6 +202,16 @@ export function hasTramRearClearedCrossingImpl(engine: TramSimulationEngine, ix:
       return false;
     }
 
+    if (
+      ix.kind === 'STATION_ENTRY' &&
+      !engine.isSingleTrack &&
+      engine.exitSigArmedId === ix.id &&
+      !isCabA &&
+      engine.tram.s > ix.s - 2
+    ) {
+      return false;
+    }
+
     if (isCabA && !engine.tram.onDepartureTrack && Math.abs(cabPos.cabAX) < 1.8) {
       const exitLoopS = ix.s + ix.widthM * 0.5 + 2.0;
       const playerRearS = engine.tram.s - tramLen;
@@ -215,11 +226,11 @@ export function hasTramRearClearedCrossingImpl(engine: TramSimulationEngine, ix:
       }
     }
 
-    // Ne pas laisser un autre tram couper un signal tout juste ouvert pour le joueur en approche
+    // Ne pas laisser un autre tram couper un signal ouvert tant que le joueur est en approche active
     const playerWaitingBehind =
       (isCabA && engine.tram.s < ix.s && ix.s - engine.tram.s <= Math.max(40, ix.loopRangeM + 5)) ||
       (!isCabA && engine.tram.s > ix.s && engine.tram.s - ix.s <= Math.max(40, ix.loopRangeM + 5));
-    if (playerWaitingBehind && ix.tramActiveElapsed < 2.0) {
+    if (playerWaitingBehind && !ix.timedOutAwaitingRedetect) {
       return false;
     }
 
@@ -1169,6 +1180,8 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         }
 
         let oppDwellingAtExit = false;
+        let oppAtPlatDwelling = false;
+        let cabBReadyWaiting = false;
         let oppCrossingNow = oppInBox;
         let canOpenTrack2 = false;
         let waitIsEntryMinAllowed = false;
@@ -1176,26 +1189,70 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         if (ix.kind === 'STATION_ENTRY') {
           waitIsEntryMinAllowed = true;
           const cabBAtPlat =
-            cabBOnTrack2 && engine.tram.s >= ix.s - 2 && engine.tram.s <= ix.s + 42;
+            cabBOnTrack2 && engine.tram.s >= ix.s - 2 && engine.tram.s <= ix.s + 68;
+          if (!cabBAtPlat) {
+            if (engine.exitSigArmedId === ix.id && (!cabBOnTrack2 || engine.tram.s < ix.s - 2)) {
+              engine.exitSigArmedId = null;
+              engine.exitSigElapsedSec = 0;
+            }
+            if (engine.exitSigTimedOutId === ix.id && (!cabBOnTrack2 || engine.tram.s < ix.s - 2)) {
+              engine.exitSigTimedOutId = null;
+            }
+          } else {
+            if (engine.tram.speedKmh <= 0.25) {
+              engine.playerStoppedAtPlatformSec += dt;
+            } else if (engine.tram.speedKmh > 0.6) {
+              engine.playerStoppedAtPlatformSec = 0;
+            }
+          }
+          const playerNoPaxRev = engine.isPlayerNoPassengers();
+          const cabBDoorsOpenOrUnlocked =
+            engine.tram.doorState !== 'CLOSED' ||
+            !engine.tram.doorsLocked ||
+            engine.tram.authorizedSide !== null;
+          const cabBExitArmed =
+            (engine.exitSigArmedId === ix.id || (playerNoPaxRev && !playerUnattendedParked)) &&
+            engine.tram.powered;
+          const cabBReadyToDepart =
+            (cabBAtPlat && cabBExitArmed && !playerUnattendedParked) ||
+            (playerNoPaxRev &&
+              cabBOnTrack2 &&
+              !playerUnattendedParked &&
+              engine.tram.powered &&
+              engine.tram.s - ix.s >= -2 &&
+              engine.tram.s - ix.s <= 115);
           const cabBDwellingAtExit =
             cabBAtPlat &&
-            (engine.tram.doorState === 'OPEN' ||
-              engine.tram.doorState === 'OPENING' ||
-              playerUnattendedParked ||
-              !engine.tram.powered);
-          oppDwellingAtExit =
-            (oppAtPlatform !== undefined &&
-              (oppAtPlatform.doorState === 'OPEN' ||
-                oppAtPlatform.doorState === 'OPENING' ||
-                (oppAtPlatform.delayTimer ?? 0) > 0)) ||
-            cabBDwellingAtExit;
+            (playerUnattendedParked ||
+              !engine.tram.powered ||
+              shouldBlockStationExitR17({
+                playerAtExit: cabBAtPlat,
+                playerReadyToDepart: cabBReadyToDepart,
+                playerDoorsOpenOrUnlocked: cabBDoorsOpenOrUnlocked,
+                playerExitSigArmed: engine.exitSigArmedId === ix.id,
+                playerNoPax: playerNoPaxRev,
+                playerStoppedAtPlatformSec: engine.playerStoppedAtPlatformSec,
+                aheadAtExitExists: oppAtPlatform !== undefined,
+                aheadTakesPrecedence: Boolean(oppAtPlatform && engine.tram.s >= oppAtPlatform.s - 2),
+                aheadDwelling: Boolean(
+                  oppAtPlatform &&
+                    (oppAtPlatform.doorState === 'OPEN' ||
+                      oppAtPlatform.doorState === 'OPENING' ||
+                      (oppAtPlatform.delayTimer ?? 0) > 0)
+                ),
+              }));
+          oppAtPlatDwelling =
+            oppAtPlatform !== undefined &&
+            (oppAtPlatform.doorState === 'OPEN' ||
+              oppAtPlatform.doorState === 'OPENING' ||
+              (oppAtPlatform.delayTimer ?? 0) > 0);
+          cabBReadyWaiting = cabBAtPlat && cabBReadyToDepart;
+          oppDwellingAtExit = oppAtPlatDwelling || cabBDwellingAtExit;
           const oppReadyToLeave =
             (oppAtPlatform !== undefined &&
               (oppAtPlatform.delayTimer ?? 0) <= 0 &&
               (oppAtPlatform.doorState === 'CLOSING' || oppAtPlatform.doorState === 'CLOSED')) ||
-            (cabBAtPlat &&
-              !cabBDwellingAtExit &&
-              (engine.tram.doorState === 'CLOSED' || engine.tram.doorState === 'CLOSING'));
+            (cabBAtPlat && cabBReadyToDepart && !cabBDwellingAtExit);
           oppCrossingNow = oppInBox || (cabBOnTrack2 && Math.abs(engine.tram.s - ix.s) < ix.widthM * 0.5 + 3);
           canOpenTrack2 =
             !ixInterrupted &&
@@ -1313,7 +1370,10 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           ix.diamondElapsedRev = undefined;
           ix.preOpenRevTimer = 0;
           ix.phaseRev = 'ROAD_GREEN';
-          if (ix.kind === 'STATION_ENTRY' && (oppDwellingAtExit || (track2OppApproaching && !canOpenTrack2))) {
+          if (
+            ix.kind === 'STATION_ENTRY' &&
+            (oppAtPlatDwelling || cabBReadyWaiting || (track2OppApproaching && !canOpenTrack2))
+          ) {
             sacDiamond2 = true;
           } else if (ix.kind !== 'STATION_ENTRY' && track2DemandActive && !ix.timedOutAwaitingRedetectRev) {
             sacDiamond2 = true;
@@ -1837,9 +1897,17 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
               ix.tramActiveElapsed = Math.min(ix.tramActiveElapsed, 2.0);
             }
 
-            // Passage de l'arrière du tramway : retour DIRECT à l'horizontale (sans ! ni disque)
+            // Passage de l'arrière du tramway : retour DIRECT à l'horizontale uniquement si aucun autre tramway n'est en approche active
             const tramRearCleared = engine.hasTramRearClearedCrossing(ix);
-            if (tramRearCleared && !anyTramCrossingSignalOrBox) {
+            const resetOnRearClear = shouldResetSignalOnRearClear({
+              rearCleared: tramRearCleared,
+              anyTramInBox: anyTramCrossingSignalOrBox,
+              track1Demand,
+              track2Demand,
+              anyCloseMovingApproach,
+              timedOutAwaitingRedetect: Boolean(ix.timedOutAwaitingRedetect),
+            });
+            if (resetOnRearClear) {
               ix.phase = 'ROAD_GREEN';
               ix.r17 = 'HORIZONTAL';
               ix.r17Rev = 'HORIZONTAL';
@@ -1862,6 +1930,19 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
                 engine.exitSigArmedId = null;
               }
               break;
+            }
+            if (tramRearCleared && !anyTramCrossingSignalOrBox) {
+              // Un autre tramway est encore en approche : garder le signal ouvert avec une fenêtre propre
+              const openDurHold =
+                ix.openDurationSec && ix.openDurationSec >= 12 && ix.openDurationSec <= 14
+                  ? ix.openDurationSec
+                  : 13.0;
+              ix.tramActiveElapsed = Math.min(ix.tramActiveElapsed, Math.max(0, openDurHold - 8.2));
+              ix.phase = 'TRAM_ACTIVE';
+              ix.r17 = blockOccupiedByAhead ? 'HORIZONTAL' : 'VERTICAL';
+              if (isRoadOrPed) {
+                ix.r17Rev = track2BlockOccupied ? 'HORIZONTAL' : 'VERTICAL';
+              }
             }
 
             const openDur =

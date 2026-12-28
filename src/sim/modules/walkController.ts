@@ -531,6 +531,31 @@ export function takeControlOfRidingAiTramImpl(engine: TramSimulationEngine) {
     engine.tram.controlMode = 'DRIVING';
     engine.tram.powered = true;
     engine.tram.headlights = true;
+    engine.tram.hazardsOn = false;
+    engine.tram.highVisVest = false;
+    engine.walk.highVisVest = false;
+    engine.tram.damaged = false;
+    engine.tram.damagedWorldEnd = undefined;
+    engine.tram.damageSeverity = undefined;
+    engine.tram.damageDetails = undefined;
+    engine.tram.serviceMode = undefined;
+    engine.evacuatedEmptyRun = false;
+    engine.playerLockedToOrlyDepot = false;
+    engine.accidentRecovery = null;
+    if (
+      engine.activeIncident &&
+      (engine.activeIncident.startsWith('ACCIDENT') ||
+        engine.activeIncident.startsWith('COLLISION') ||
+        engine.activeIncident.startsWith('TRAFIC INTERROMPU'))
+    ) {
+      engine.activeIncident = null;
+    }
+    engine.pccOverrideSignalId = null;
+    engine.pccOverrideSignalMaxKmh = null;
+    engine.exitSigArmedId = null;
+    engine.exitSigElapsedSec = 0;
+    engine.exitSigTimedOutId = null;
+    engine.playerStoppedAtPlatformSec = 0;
     engine.tram.throttleCommand = 0;
     engine.tram.notch = 0;
     engine.tram.isEmergencyBrake = false;

@@ -420,6 +420,10 @@ export function applyCabSwitchGeometryAndScheduleImpl(engine: TramSimulationEngi
       engine.announcedArrivalSet.clear();
       engine.departedAnnouncedSet.clear();
       engine.passedSwitchIds.clear();
+      engine.exitSigArmedId = null;
+      engine.exitSigElapsedSec = 0;
+      engine.exitSigTimedOutId = null;
+      engine.playerStoppedAtPlatformSec = 0;
       engine.terminusApproachRolled = false;
       engine.terminusSwitchNotified = false;
       engine.originApproachRolled = false;
