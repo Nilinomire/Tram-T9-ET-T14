@@ -21,7 +21,10 @@ import {
   evaluateR17FaultPassageRule,
   computeSwitchSignalBarEndpoints,
   formatR17SignalPlaqueId,
+  canArmStationExitSignal,
+  evaluateStationExitDirection,
 } from './signalStateMachine';
+import { getTunnelGeometryMetrics } from './immersionPhysics';
 
 test('distance de détection aléatoire entre 70 et 100 m inclus', () => {
   assert.equal(rollSignalDetectionRangeM(() => 0), 70);
@@ -318,3 +321,100 @@ test('formatage déterministe des plaques d identification des mâts R17', () =>
   assert.match(formatR17SignalPlaqueId({ id: 'pn-1', kind: 'INTERSECTION', isLevelCrossing: true }), /^PN-\d{2}$/);
 });
 
+test('signaux de sortie de station : armement et mécanique strictement identiques dans les deux sens', () => {
+  assert.equal(canArmStationExitSignal({ diamondActive: false, aspect: 'HORIZONTAL' }), true);
+  assert.equal(canArmStationExitSignal({ diamondActive: true, aspect: 'HORIZONTAL' }), false);
+  assert.equal(canArmStationExitSignal({ diamondActive: false, aspect: 'VERTICAL' }), false);
+  assert.equal(canArmStationExitSignal({ diamondActive: false, aspect: 'DISC' }), false);
+
+  const base = {
+    playerAtExit: true,
+    playerPassedExit: false,
+    playerInActiveDirection: true,
+    playerDistAhead: 12,
+    playerSpeedKmh: 0,
+    playerPowered: true,
+    playerUnattendedParked: false,
+    playerNoPax: false,
+    playerNoPaxApproaching: false,
+    playerDoorsOpenOrUnlocked: true,
+    playerDoorClosingUnblocked: false,
+    playerDoorsClosedLockedUnblocked: false,
+    playerMovedSinceTimeout: false,
+    aiAtExitExists: false,
+    aiNoPaxApproaching: false,
+    aiDwelling: false,
+    aiReadyToDepart: false,
+    aiTakesPrecedence: false,
+    playerStoppedAtPlatformSec: 3,
+    exitSigArmedHere: false,
+    exitSigTimedOutHere: false,
+    exitSigElapsedSec: 0,
+    signalClosedAndIdle: true,
+    inBox: false,
+    ixInterrupted: false,
+    dt: 0.5,
+  };
+
+  // Portes ouvertes non armé : bloqué à l'arrêt et pas de demande
+  const dwelling = evaluateStationExitDirection(base);
+  assert.equal(dwelling.blockingDwelling, true);
+  assert.equal(dwelling.hasDemand, false);
+
+  // Portes en fermeture propre + signal armé : demande active et maintien de la fenêtre d'ouverture
+  const closing = evaluateStationExitDirection({
+    ...base,
+    exitSigArmedHere: true,
+    playerDoorClosingUnblocked: true,
+  });
+  assert.equal(closing.blockingDwelling, false);
+  assert.equal(closing.holdOpenWhileClosing, true);
+  assert.equal(closing.hasDemand, true);
+
+  // Expiration à 22 s puis réarmement automatique dès léger mouvement portes verrouillées
+  const timedOut = evaluateStationExitDirection({
+    ...base,
+    exitSigArmedHere: true,
+    playerDoorsOpenOrUnlocked: false,
+    playerDoorsClosedLockedUnblocked: true,
+    exitSigElapsedSec: 21.8,
+  });
+  assert.equal(timedOut.clearArmed, true);
+  assert.equal(timedOut.setTimedOut, true);
+
+  const rearmed = evaluateStationExitDirection({
+    ...base,
+    exitSigTimedOutHere: true,
+    playerDoorsOpenOrUnlocked: false,
+    playerDoorsClosedLockedUnblocked: true,
+    playerMovedSinceTimeout: true,
+  });
+  assert.equal(rearmed.clearTimedOut, true);
+  assert.equal(rearmed.setArmed, true);
+  assert.equal(rearmed.hasDemand, true);
+});
+
+test('tunnels 3D : épaisseur non nulle et hitboxes alignées pour voie unique et double voie', () => {
+  const tz = {
+    id: 'test-tun',
+    label: 'Tunnel test',
+    startS: 1000,
+    endS: 1200,
+    kind: 'TUNNEL' as const,
+    halfWidthM: 6.2,
+    heightM: 5.6,
+  };
+  const doubleG = getTunnelGeometryMetrics(tz, false);
+  assert.equal(doubleG.centerRefX, -1.8);
+  assert.ok(doubleG.wallThick > 0.5);
+  assert.ok(doubleG.roofThick > 0.5);
+  assert.ok(doubleG.portalDepth > 1.0);
+  assert.ok(doubleG.leftWall.maxX - doubleG.leftWall.minX > 0.5);
+  assert.ok(doubleG.rightWall.maxX - doubleG.rightWall.minX > 0.5);
+  assert.equal(doubleG.portalPiers.length, 4);
+
+  const singleG = getTunnelGeometryMetrics(tz, true);
+  assert.equal(singleG.centerRefX, 0);
+  assert.equal(singleG.leftWall.minS, tz.startS);
+  assert.equal(singleG.rightWall.maxS, tz.endS);
+});

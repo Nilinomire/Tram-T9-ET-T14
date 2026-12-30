@@ -2485,8 +2485,10 @@ export class TramSimulationEngine {
           if (distAhead < -3 || distAhead > gongRange) continue;
           const closedHere = isCabA ? ix.r17 === 'HORIZONTAL' : ix.r17Rev === 'HORIZONTAL';
           const diamondHere = isCabA ? ix.sacDiamond : (ix.sacDiamondRev ?? ix.sacDiamond);
-          const notArmedExit =
-            isCabA && ix.kind === 'STATION_EXIT' && this.exitSigArmedId !== ix.id;
+          const isPlayerExitSig = isCabA
+            ? ix.kind === 'STATION_EXIT'
+            : ix.kind === 'STATION_ENTRY';
+          const notArmedExit = isPlayerExitSig && this.exitSigArmedId !== ix.id;
           if (
             closedHere &&
             (!diamondHere || !ix.loopTriggered || notArmedExit || ix.timedOutAwaitingRedetect) &&

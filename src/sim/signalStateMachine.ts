@@ -1,3 +1,5 @@
+import { shouldBlockStationExitR17 } from './collisionProcedure';
+
 /**
  * Machine à états pure et calculs de temporisation pour la signalisation tramway (R17 / SAC / R25).
  * Conforme aux spécifications exactes :
@@ -495,3 +497,177 @@ export function formatR17SignalPlaqueId(ix: {
   return `${prefix}-${num}${ix.isLevelCrossing ? '' : `.${trackTag}`}`;
 }
 
+/**
+ * Détermine de façon strictement symétrique (Voie 1 / Cab A et Voie 2 / Cab B)
+ * si un signal de sortie de station peut être armé lors de la fermeture des portes,
+ * sans jamais dépendre d'un drapeau partagé entre les deux sens.
+ */
+export function canArmStationExitSignal(params: {
+  diamondActive: boolean;
+  aspect: 'HORIZONTAL' | 'DISC' | 'VERTICAL';
+}): boolean {
+  return !params.diamondActive && params.aspect !== 'VERTICAL' && params.aspect !== 'DISC';
+}
+
+export interface StationExitDirectionInput {
+  playerAtExit: boolean;
+  playerPassedExit: boolean;
+  playerInActiveDirection: boolean;
+  playerDistAhead: number;
+  playerSpeedKmh: number;
+  playerPowered: boolean;
+  playerUnattendedParked: boolean;
+  playerNoPax: boolean;
+  playerNoPaxApproaching: boolean;
+  playerDoorsOpenOrUnlocked: boolean;
+  playerDoorClosingUnblocked: boolean;
+  playerDoorsClosedLockedUnblocked: boolean;
+  playerMovedSinceTimeout: boolean;
+  aiAtExitExists: boolean;
+  aiNoPaxApproaching: boolean;
+  aiDwelling: boolean;
+  aiReadyToDepart: boolean;
+  aiTakesPrecedence: boolean;
+  playerStoppedAtPlatformSec: number;
+  exitSigArmedHere: boolean;
+  exitSigTimedOutHere: boolean;
+  exitSigElapsedSec: number;
+  signalClosedAndIdle: boolean;
+  inBox: boolean;
+  ixInterrupted: boolean;
+  dt: number;
+}
+
+export interface StationExitDirectionResult {
+  clearArmed: boolean;
+  clearTimedOut: boolean;
+  setArmed: boolean;
+  setTimedOut: boolean;
+  nextExitSigElapsedSec: number;
+  nextPlayerStoppedAtPlatformSec: number;
+  playerArmedForExit: boolean;
+  playerReadyToDepart: boolean;
+  blockingDwelling: boolean;
+  hasDemand: boolean;
+  holdOpenWhileClosing: boolean;
+  shouldResetIdle: boolean;
+}
+
+/**
+ * Évalue la mécanique complète d'un signal de sortie de station de façon
+ * STRICTEMENT IDENTIQUE pour les deux sens de circulation :
+ *  - Sens +s (Cabine A) sur un signal STATION_EXIT
+ *  - Sens -s (Cabine B) sur un signal STATION_ENTRY
+ */
+export function evaluateStationExitDirection(
+  input: StationExitDirectionInput
+): StationExitDirectionResult {
+  let clearArmed = false;
+  let clearTimedOut = false;
+  let setArmed = false;
+  let setTimedOut = false;
+  let nextExitSigElapsedSec = input.exitSigElapsedSec;
+  let nextPlayerStoppedAtPlatformSec = input.playerStoppedAtPlatformSec;
+
+  if (!input.playerAtExit) {
+    if (input.exitSigArmedHere && (!input.playerInActiveDirection || input.playerPassedExit)) {
+      clearArmed = true;
+      nextExitSigElapsedSec = 0;
+    }
+    if (input.exitSigTimedOutHere && (!input.playerInActiveDirection || input.playerPassedExit)) {
+      clearTimedOut = true;
+    }
+  }
+
+  let armedNow = input.exitSigArmedHere && !clearArmed;
+  let timedOutNow = input.exitSigTimedOutHere && !clearTimedOut;
+
+  // Réactivation automatique après expiration : portes fermées & verrouillées, sans blocage, légère avancée
+  if (
+    input.playerAtExit &&
+    timedOutNow &&
+    input.playerDoorsClosedLockedUnblocked &&
+    input.playerMovedSinceTimeout
+  ) {
+    clearTimedOut = true;
+    timedOutNow = false;
+    setArmed = true;
+    armedNow = true;
+    nextExitSigElapsedSec = 0;
+  }
+
+  // Timeout identique de 22 s si le feu reste fermé sans demande/losange actif
+  if (input.playerAtExit && armedNow) {
+    if (!input.inBox && input.playerSpeedKmh < 1.5 && input.signalClosedAndIdle) {
+      nextExitSigElapsedSec += input.dt;
+      if (nextExitSigElapsedSec >= 22) {
+        clearArmed = true;
+        armedNow = false;
+        nextExitSigElapsedSec = 0;
+        setTimedOut = true;
+        timedOutNow = true;
+      }
+    } else {
+      nextExitSigElapsedSec = 0;
+    }
+  }
+
+  if (input.playerAtExit) {
+    if (input.playerSpeedKmh <= 0.25) {
+      nextPlayerStoppedAtPlatformSec += input.dt;
+    } else if (input.playerSpeedKmh > 0.6) {
+      nextPlayerStoppedAtPlatformSec = 0;
+    }
+  } else if (!armedNow && Math.abs(input.playerDistAhead) > 18) {
+    nextPlayerStoppedAtPlatformSec = 0;
+  }
+
+  const playerArmedForExit =
+    (armedNow || (input.playerNoPax && !input.playerUnattendedParked)) &&
+    input.playerPowered;
+  const playerReadyToDepart =
+    (input.playerAtExit && playerArmedForExit) || input.playerNoPaxApproaching;
+
+  const blockingDwelling = shouldBlockStationExitR17({
+    playerAtExit: input.playerAtExit,
+    playerReadyToDepart,
+    playerDoorsOpenOrUnlocked: input.playerDoorsOpenOrUnlocked,
+    playerExitSigArmed: armedNow,
+    playerNoPax: input.playerNoPax,
+    playerStoppedAtPlatformSec: nextPlayerStoppedAtPlatformSec,
+    aheadAtExitExists: input.aiAtExitExists,
+    aheadTakesPrecedence: input.aiTakesPrecedence,
+    aheadDwelling: input.aiDwelling,
+  });
+
+  const holdOpenWhileClosing =
+    armedNow && input.playerInActiveDirection && input.playerDoorClosingUnblocked;
+
+  const shouldResetIdle =
+    !blockingDwelling &&
+    !(playerReadyToDepart || input.aiReadyToDepart) &&
+    !input.playerAtExit &&
+    !input.aiAtExitExists &&
+    !input.playerNoPaxApproaching &&
+    !input.aiNoPaxApproaching;
+
+  const hasDemand =
+    !input.ixInterrupted &&
+    !blockingDwelling &&
+    (playerReadyToDepart || input.aiReadyToDepart || input.inBox);
+
+  return {
+    clearArmed,
+    clearTimedOut,
+    setArmed,
+    setTimedOut,
+    nextExitSigElapsedSec,
+    nextPlayerStoppedAtPlatformSec,
+    playerArmedForExit,
+    playerReadyToDepart,
+    blockingDwelling,
+    hasDemand,
+    holdOpenWhileClosing,
+    shouldResetIdle,
+  };
+}

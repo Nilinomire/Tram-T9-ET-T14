@@ -344,6 +344,112 @@ export function findActiveTunnelZone(
   return null;
 }
 
+export interface TunnelBoxBounds {
+  minX: number;
+  maxX: number;
+  minS: number;
+  maxS: number;
+}
+
+export interface TunnelGeometryMetrics {
+  centerRefX: number;
+  innerHalfW: number;
+  wallThick: number;
+  outerHalfW: number;
+  hWall: number;
+  roofThick: number;
+  portalDepth: number;
+  portalPierW: number;
+  banquetteW: number;
+  banquetteH: number;
+  sliceStep: number;
+  lampSpacing: number;
+  leftWall: TunnelBoxBounds;
+  rightWall: TunnelBoxBounds;
+  portalPiers: TunnelBoxBounds[];
+}
+
+/**
+ * Source de vérité unique des dimensions, épaisseurs et positions fixes
+ * des tunnels et trémies couvertes (rendu 3D + hitboxes/collisions piéton).
+ */
+export function getTunnelGeometryMetrics(
+  tz: TunnelZone,
+  isSingleTrack: boolean
+): TunnelGeometryMetrics {
+  const centerRefX = isSingleTrack ? 0 : -1.8;
+  const innerHalfW = tz.halfWidthM;
+  const wallThick = 0.72;
+  const outerHalfW = innerHalfW + wallThick;
+  const hWall = tz.heightM;
+  const roofThick = 0.78;
+  const portalDepth = 1.25;
+  const portalPierW = 0.85;
+  const banquetteW = 0.48;
+  const banquetteH = 0.36;
+  const sliceStep = 28;
+  const lampSpacing = 28;
+
+  const leftWall: TunnelBoxBounds = {
+    minX: centerRefX - outerHalfW,
+    maxX: centerRefX - innerHalfW,
+    minS: tz.startS,
+    maxS: tz.endS,
+  };
+  const rightWall: TunnelBoxBounds = {
+    minX: centerRefX + innerHalfW,
+    maxX: centerRefX + outerHalfW,
+    minS: tz.startS,
+    maxS: tz.endS,
+  };
+  const portalPiers: TunnelBoxBounds[] = [
+    // Portail d'entrée (startS)
+    {
+      minX: centerRefX - outerHalfW - portalPierW,
+      maxX: centerRefX - innerHalfW,
+      minS: tz.startS - portalDepth * 0.5,
+      maxS: tz.startS + portalDepth * 0.5,
+    },
+    {
+      minX: centerRefX + innerHalfW,
+      maxX: centerRefX + outerHalfW + portalPierW,
+      minS: tz.startS - portalDepth * 0.5,
+      maxS: tz.startS + portalDepth * 0.5,
+    },
+    // Portail de sortie (endS)
+    {
+      minX: centerRefX - outerHalfW - portalPierW,
+      maxX: centerRefX - innerHalfW,
+      minS: tz.endS - portalDepth * 0.5,
+      maxS: tz.endS + portalDepth * 0.5,
+    },
+    {
+      minX: centerRefX + innerHalfW,
+      maxX: centerRefX + outerHalfW + portalPierW,
+      minS: tz.endS - portalDepth * 0.5,
+      maxS: tz.endS + portalDepth * 0.5,
+    },
+  ];
+
+  return {
+    centerRefX,
+    innerHalfW,
+    wallThick,
+    outerHalfW,
+    hWall,
+    roofThick,
+    portalDepth,
+    portalPierW,
+    banquetteW,
+    banquetteH,
+    sliceStep,
+    lampSpacing,
+    leftWall,
+    rightWall,
+    portalPiers,
+  };
+}
+
 /** Retourne 0 (plein air) .. 1 (plein tunnel) avec transition courte de 10 m aux têtes de tunnel. */
 export function computeTunnelFactor(
   zones: TunnelZone[],

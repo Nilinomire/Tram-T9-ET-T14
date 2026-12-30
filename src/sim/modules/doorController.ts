@@ -47,6 +47,7 @@ import {
   computeSpacingSwitchWaitTimeSec,
   computeStationEntryWaitTimeSec,
   computeStationExitWaitTimeSec,
+  canArmStationExitSignal,
   DISRUPTION_DELAY_THRESHOLD_SEC,
   type DisruptionLevel,
   evaluateDisruptionLevel,
@@ -518,13 +519,8 @@ export function armStationExitSignalForPlatformImpl(engine: TramSimulationEngine
     }
     if (isCabA) {
       exitIx.timedOutAwaitingRedetect = false;
-      // Si le signal est déjà armé et en cours de séquence (losange/!, ouvert ou disque),
-      // ne jamais le réinitialiser (notamment en cas de porte bloquée ou de fermeture forcée répétée).
-      if (
-        exitIx.loopTriggered ||
-        exitIx.phase === 'TRAM_ACTIVE' ||
-        exitIx.phase === 'TRAM_CLOSING'
-      ) {
+      // Si le signal est déjà armé et en cours de séquence dans ce sens, ne jamais le réinitialiser.
+      if (!canArmStationExitSignal({ diamondActive: Boolean(exitIx.sacDiamond), aspect: exitIx.r17 })) {
         return;
       }
       exitIx.loopTriggered = true;
@@ -534,9 +530,10 @@ export function armStationExitSignalForPlatformImpl(engine: TramSimulationEngine
     } else {
       exitIx.timedOutAwaitingRedetectRev = false;
       if (
-        exitIx.sacDiamondRev ||
-        exitIx.r17Rev === 'VERTICAL' ||
-        exitIx.r17Rev === 'DISC'
+        !canArmStationExitSignal({
+          diamondActive: Boolean(exitIx.sacDiamondRev),
+          aspect: exitIx.r17Rev ?? exitIx.r17,
+        })
       ) {
         return;
       }

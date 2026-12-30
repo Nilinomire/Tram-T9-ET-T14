@@ -13,6 +13,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
+import { audioEngine } from '../sim/audioEngine';
 import { formatServiceClock } from '../sim/t9LineData';
 import { PlayerServiceMode, SimulationSnapshot } from '../sim/types';
 
@@ -172,6 +173,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   const [activeTab, setActiveTab] = useState<SaeivTab>('MAP');
   const [incidentExpanded, setIncidentExpanded] = useState(false);
   const [lastPlayedId, setLastPlayedId] = useState<string | null>(null);
+  const playbackTimerRef = useRef<number | null>(null);
   const lastPaceNoticeIdRef = useRef<number | null>(null);
   const autoOpenedByPaceRef = useRef(false);
 
@@ -487,12 +489,51 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   // afin que les alertes, consignes et choix multiples occupent 100 % de la largeur du SAEIV.
   const isFullWidthView = activeTab !== 'MAP' || (Boolean(activeRadioIncident) && incidentExpanded);
 
+  useEffect(() => {
+    return () => {
+      if (playbackTimerRef.current !== null) {
+        window.clearInterval(playbackTimerRef.current);
+        playbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const triggerPreset = (id: string) => {
+    if (playbackTimerRef.current !== null) {
+      window.clearInterval(playbackTimerRef.current);
+      playbackTimerRef.current = null;
+    }
     onPlayAnnouncement(id);
     setLastPlayedId(id);
-    window.setTimeout(() => {
-      setLastPlayedId((prev) => (prev === id ? null : prev));
-    }, 1500);
+    const startedAt = performance.now();
+    let sawSpeaking = false;
+    let quietTicksAfterSpeak = 0;
+
+    playbackTimerRef.current = window.setInterval(() => {
+      const elapsed = performance.now() - startedAt;
+      const speech = audioEngine.getSpeechQueueSnapshot();
+      const activeNow = speech.isSpeaking || speech.pendingCount > 0;
+      if (activeNow) {
+        sawSpeaking = true;
+        quietTicksAfterSpeak = 0;
+      } else if (sawSpeaking) {
+        quietTicksAfterSpeak += 1;
+      }
+
+      // Arrête l'animation dès que l'annonce audio est réellement terminée (avec 2 cycles de grâce),
+      // ou après un délai de repli réaliste si la voix est coupée/muette.
+      const finishedAfterSpeech = sawSpeaking && quietTicksAfterSpeak >= 2 && elapsed >= 1200;
+      const finishedSilentFallback = !sawSpeaking && elapsed >= 4500;
+      const hitHardCap = elapsed >= 22000;
+
+      if (finishedAfterSpeech || finishedSilentFallback || hitHardCap) {
+        if (playbackTimerRef.current !== null) {
+          window.clearInterval(playbackTimerRef.current);
+          playbackTimerRef.current = null;
+        }
+        setLastPlayedId((prev) => (prev === id ? null : prev));
+      }
+    }, 150);
   };
 
   const renderStopRow = (

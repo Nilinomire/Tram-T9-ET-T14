@@ -51,6 +51,7 @@ import {
   DISRUPTION_DELAY_THRESHOLD_SEC,
   type DisruptionLevel,
   evaluateDisruptionLevel,
+  evaluateStationExitDirection,
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
@@ -1219,87 +1220,136 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           ix.timedOutAwaitingRedetectRev = false;
         }
 
-        let oppDwellingAtExit = false;
         let oppAtPlatDwelling = false;
         let cabBReadyWaiting = false;
         let oppCrossingNow = oppInBox;
         let canOpenTrack2 = false;
         let waitIsEntryMinAllowed = false;
+        let isTrack2StationExit = false;
+        let holdExitOpenWhileClosingRev = false;
 
         if (ix.kind === 'STATION_ENTRY') {
-          waitIsEntryMinAllowed = true;
+          isTrack2StationExit = true;
+          const stRev = ix.stationId ? engine.stationById.get(ix.stationId) : undefined;
           const cabBAtPlat =
-            cabBOnTrack2 && engine.tram.s >= ix.s - 2 && engine.tram.s <= ix.s + 68;
-          if (!cabBAtPlat) {
-            if (engine.exitSigArmedId === ix.id && (!cabBOnTrack2 || engine.tram.s < ix.s - 2)) {
-              engine.exitSigArmedId = null;
-              engine.exitSigElapsedSec = 0;
-            }
-            if (engine.exitSigTimedOutId === ix.id && (!cabBOnTrack2 || engine.tram.s < ix.s - 2)) {
-              engine.exitSigTimedOutId = null;
-            }
-          } else {
-            if (engine.tram.speedKmh <= 0.25) {
-              engine.playerStoppedAtPlatformSec += dt;
-            } else if (engine.tram.speedKmh > 0.6) {
-              engine.playerStoppedAtPlatformSec = 0;
+            cabBOnTrack2 &&
+            !engine.tram.onDepartureTrack &&
+            engine.tram.s >= ix.s - 2 &&
+            engine.tram.s <= ix.s + 68;
+          const playerNoPaxRev = engine.isPlayerNoPassengers();
+          const oppNoPax = oppAtPlatform !== undefined && engine.isAiTramNoPassengers(oppAtPlatform);
+          let oppNoPaxApproaching = false;
+          if (stRev) {
+            for (let oi = 0; oi < engine.oppositeTrams.length; oi++) {
+              const o = engine.oppositeTrams[oi];
+              if (!engine.isAiTramNoPassengers(o)) continue;
+              const od = o.s - ix.s;
+              if (od >= -2 && od <= 115 && engine.getOppositeTramCenterX(o, o.s) < -1.8) {
+                oppNoPaxApproaching = true;
+                break;
+              }
             }
           }
-          const playerNoPaxRev = engine.isPlayerNoPassengers();
-          const cabBDoorsOpenOrUnlocked =
-            engine.tram.doorState !== 'CLOSED' ||
-            !engine.tram.doorsLocked ||
-            engine.tram.authorizedSide !== null;
-          const cabBExitArmed =
-            (engine.exitSigArmedId === ix.id || (playerNoPaxRev && !playerUnattendedParked)) &&
-            engine.tram.powered;
-          const cabBReadyToDepart =
-            (cabBAtPlat && cabBExitArmed && !playerUnattendedParked) ||
-            (playerNoPaxRev &&
-              cabBOnTrack2 &&
-              !playerUnattendedParked &&
-              engine.tram.powered &&
-              engine.tram.s - ix.s >= -2 &&
-              engine.tram.s - ix.s <= 115);
-          const cabBDwellingAtExit =
-            cabBAtPlat &&
-            (playerUnattendedParked ||
-              !engine.tram.powered ||
-              shouldBlockStationExitR17({
-                playerAtExit: cabBAtPlat,
-                playerReadyToDepart: cabBReadyToDepart,
-                playerDoorsOpenOrUnlocked: cabBDoorsOpenOrUnlocked,
-                playerExitSigArmed: engine.exitSigArmedId === ix.id,
-                playerNoPax: playerNoPaxRev,
-                playerStoppedAtPlatformSec: engine.playerStoppedAtPlatformSec,
-                aheadAtExitExists: oppAtPlatform !== undefined,
-                aheadTakesPrecedence: Boolean(oppAtPlatform && engine.tram.s >= oppAtPlatform.s - 2),
-                aheadDwelling: Boolean(
-                  oppAtPlatform &&
-                    (oppAtPlatform.doorState === 'OPEN' ||
-                      oppAtPlatform.doorState === 'OPENING' ||
-                      (oppAtPlatform.delayTimer ?? 0) > 0)
-                ),
-              }));
+          const playerNoPaxApproachingRev =
+            playerNoPaxRev &&
+            cabBOnTrack2 &&
+            !playerUnattendedParked &&
+            engine.tram.powered &&
+            engine.tram.s - ix.s >= -2 &&
+            engine.tram.s - ix.s <= 115;
+          const oppWaitingReg =
+            oppAtPlatform !== undefined &&
+            !oppNoPax &&
+            oppAtPlatform.turnaroundPhase === 'AT_DEPARTURE_PLATFORM' &&
+            (oppAtPlatform.returnDepartureSimSec ?? 0) > engine.telemetry.simTimeSec + 2.5;
           oppAtPlatDwelling =
             oppAtPlatform !== undefined &&
+            !oppNoPax &&
             (oppAtPlatform.doorState === 'OPEN' ||
               oppAtPlatform.doorState === 'OPENING' ||
-              (oppAtPlatform.delayTimer ?? 0) > 0);
-          cabBReadyWaiting = cabBAtPlat && cabBReadyToDepart;
-          oppDwellingAtExit = oppAtPlatDwelling || cabBDwellingAtExit;
-          const oppReadyToLeave =
+              (oppAtPlatform.delayTimer ?? 0) > 0 ||
+              oppWaitingReg);
+          const oppReadyToDepart =
+            oppNoPaxApproaching ||
             (oppAtPlatform !== undefined &&
-              (oppAtPlatform.delayTimer ?? 0) <= 0 &&
-              (oppAtPlatform.doorState === 'CLOSING' || oppAtPlatform.doorState === 'CLOSED')) ||
-            (cabBAtPlat && cabBReadyToDepart && !cabBDwellingAtExit);
+              (oppNoPax ||
+                (!oppWaitingReg &&
+                  (oppAtPlatform.delayTimer ?? 0) <= 0 &&
+                  (oppAtPlatform.doorState === 'CLOSING' || oppAtPlatform.doorState === 'CLOSED'))));
+          const revEval = evaluateStationExitDirection({
+            playerAtExit: cabBAtPlat,
+            playerPassedExit: engine.tram.s < ix.s - 2,
+            playerInActiveDirection: cabBOnTrack2,
+            playerDistAhead: engine.tram.s - ix.s,
+            playerSpeedKmh: engine.tram.speedKmh,
+            playerPowered: engine.tram.powered,
+            playerUnattendedParked,
+            playerNoPax: playerNoPaxRev,
+            playerNoPaxApproaching: playerNoPaxApproachingRev,
+            playerDoorsOpenOrUnlocked:
+              engine.tram.doorState !== 'CLOSED' ||
+              !engine.tram.doorsLocked ||
+              engine.tram.authorizedSide !== null,
+            playerDoorClosingUnblocked:
+              engine.tram.doorState === 'CLOSING' && engine.tram.blockedDoorIndex === null,
+            playerDoorsClosedLockedUnblocked:
+              engine.tram.doorState === 'CLOSED' &&
+              engine.tram.doorsLocked &&
+              engine.tram.blockedDoorIndex === null,
+            playerMovedSinceTimeout:
+              engine.tram.speedKmh >= 0.8 || engine.exitSigTimeoutS - engine.tram.s >= 0.8,
+            aiAtExitExists: oppAtPlatform !== undefined,
+            aiNoPaxApproaching: oppNoPaxApproaching,
+            aiDwelling: oppAtPlatDwelling,
+            aiReadyToDepart: oppReadyToDepart,
+            aiTakesPrecedence: Boolean(oppAtPlatform && engine.tram.s >= oppAtPlatform.s - 2),
+            playerStoppedAtPlatformSec: engine.playerStoppedAtPlatformSec,
+            exitSigArmedHere: engine.exitSigArmedId === ix.id,
+            exitSigTimedOutHere: engine.exitSigTimedOutId === ix.id,
+            exitSigElapsedSec: engine.exitSigElapsedSec,
+            signalClosedAndIdle:
+              ix.r17Rev === 'HORIZONTAL' && !ix.sacDiamondRev && !ix.sacExclamationActiveRev,
+            inBox: oppInBox || (cabBOnTrack2 && Math.abs(engine.tram.s - ix.s) < ix.widthM * 0.5 + 3),
+            ixInterrupted,
+            dt,
+          });
+          if (revEval.clearArmed && engine.exitSigArmedId === ix.id) engine.exitSigArmedId = null;
+          if (revEval.clearTimedOut && engine.exitSigTimedOutId === ix.id) engine.exitSigTimedOutId = null;
+          if (revEval.setArmed) engine.exitSigArmedId = ix.id;
+          if (revEval.setTimedOut) {
+            engine.exitSigTimedOutId = ix.id;
+            engine.exitSigTimeoutS = engine.tram.s;
+          }
+          if (cabBAtPlat || engine.exitSigArmedId === ix.id) {
+            engine.exitSigElapsedSec = revEval.nextExitSigElapsedSec;
+            engine.playerStoppedAtPlatformSec = revEval.nextPlayerStoppedAtPlatformSec;
+          } else {
+            engine.playerStoppedAtPlatformSec = revEval.nextPlayerStoppedAtPlatformSec;
+          }
+          holdExitOpenWhileClosingRev = revEval.holdOpenWhileClosing;
+          cabBReadyWaiting = cabBAtPlat && revEval.playerReadyToDepart;
           oppCrossingNow = oppInBox || (cabBOnTrack2 && Math.abs(engine.tram.s - ix.s) < ix.widthM * 0.5 + 3);
           canOpenTrack2 =
             !ixInterrupted &&
             !hazardNearIx &&
             (!track2BlockOccupied || oppCrossingNow) &&
-            !oppDwellingAtExit &&
-            (oppReadyToLeave || oppCrossingNow);
+            !revEval.blockingDwelling &&
+            (revEval.hasDemand || oppCrossingNow);
+          if (revEval.blockingDwelling) {
+            sacDiamond2 = false;
+            sacExcl2 = false;
+            sacExclActive2 = false;
+            ix.diamondDurationRev = undefined;
+            ix.diamondElapsedRev = undefined;
+          } else if (revEval.playerReadyToDepart || oppReadyToDepart) {
+            sacDiamond2 = true;
+          } else if (revEval.shouldResetIdle) {
+            sacDiamond2 = false;
+            sacExcl2 = false;
+            sacExclActive2 = false;
+            ix.diamondDurationRev = undefined;
+            ix.diamondElapsedRev = undefined;
+          }
         } else {
           canOpenTrack2 =
             !hazardNearIx &&
@@ -1317,8 +1367,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         if (ix.r17Rev === 'VERTICAL' || ix.r17Rev === 'DISC') {
           const revMustDrop =
             hazardNearIx ||
-            (!oppCrossingNow && (track2BlockOccupied || oppDwellingAtExit)) ||
-            (!oppCrossingNow && ix.kind === 'STATION_ENTRY' && !canOpenTrack2);
+            (!oppCrossingNow && (track2BlockOccupied || (isTrack2StationExit && !canOpenTrack2)));
           if (revMustDrop) {
             ix.r17Rev = 'HORIZONTAL';
             ix.phaseRev = 'ROAD_GREEN';
@@ -1326,7 +1375,11 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.diamondDurationRev = undefined;
             ix.diamondElapsedRev = undefined;
           } else {
-            ix.tramActiveRevElapsed = (ix.tramActiveRevElapsed ?? 0) + dt;
+            if (holdExitOpenWhileClosingRev) {
+              ix.tramActiveRevElapsed = 0;
+            } else {
+              ix.tramActiveRevElapsed = (ix.tramActiveRevElapsed ?? 0) + dt;
+            }
             const openDur2 =
               ix.openDurationRevSec && ix.openDurationRevSec >= 12 && ix.openDurationRevSec <= 14
                 ? ix.openDurationRevSec
@@ -1371,9 +1424,11 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.diamondElapsedRev = undefined;
           } else {
             if (ix.diamondDurationRev == null || ix.diamondDurationRev <= 0) {
-              ix.diamondDurationRev = waitIsEntryMinAllowed
-                ? computeStationEntryWaitTimeSec()
-                : computeSpacingSwitchWaitTimeSec();
+              ix.diamondDurationRev = isTrack2StationExit
+                ? computeStationExitWaitTimeSec()
+                : waitIsEntryMinAllowed
+                  ? computeStationEntryWaitTimeSec()
+                  : computeSpacingSwitchWaitTimeSec();
               ix.diamondElapsedRev = 0;
               if (!wasDiamond2Prev && !sacDiamond1 && !sacExclActive1) {
                 ix.sacBlinkPhase = 0;
@@ -1396,6 +1451,10 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
               ix.tramActiveRevElapsed = 0;
               ix.diamondDurationRev = undefined;
               ix.diamondElapsedRev = undefined;
+              ix.timedOutAwaitingRedetectRev = false;
+              if (isTrack2StationExit && engine.exitSigTimedOutId === ix.id) {
+                engine.exitSigTimedOutId = null;
+              }
               sacDiamond2 = false;
               sacExcl2 = false;
               sacExclActive2 = false;
@@ -1410,10 +1469,9 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           ix.diamondElapsedRev = undefined;
           ix.preOpenRevTimer = 0;
           ix.phaseRev = 'ROAD_GREEN';
-          if (
-            ix.kind === 'STATION_ENTRY' &&
-            (oppAtPlatDwelling || cabBReadyWaiting || (track2OppApproaching && !canOpenTrack2))
-          ) {
+          if (ix.kind === 'STATION_ENTRY' && !isTrack2StationExit && track2OppApproaching) {
+            sacDiamond2 = true;
+          } else if (ix.kind === 'STATION_ENTRY' && cabBReadyWaiting) {
             sacDiamond2 = true;
           } else if (ix.kind !== 'STATION_ENTRY' && track2DemandActive && !ix.timedOutAwaitingRedetectRev) {
             sacDiamond2 = true;
@@ -1458,53 +1516,6 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             }
           }
 
-          // Nettoyage une fois la rame sortie de la station
-          if (!playerAtExit) {
-            if (engine.exitSigArmedId === ix.id && (!isCabA || engine.tram.s > ix.s + 2)) {
-              engine.exitSigArmedId = null;
-              engine.exitSigElapsedSec = 0;
-            }
-            if (engine.exitSigTimedOutId === ix.id && (!isCabA || engine.tram.s > ix.s + 2)) {
-              engine.exitSigTimedOutId = null;
-            }
-          }
-
-          // Réactivation automatique après expiration : si portes fermées & verrouillées et légère avancée du tram
-          if (
-            playerAtExit &&
-            engine.exitSigTimedOutId === ix.id &&
-            engine.tram.doorState === 'CLOSED' &&
-            engine.tram.doorsLocked &&
-            engine.tram.blockedDoorIndex === null &&
-            (engine.tram.speedKmh >= 0.8 || engine.tram.s - engine.exitSigTimeoutS >= 0.8)
-          ) {
-            engine.exitSigTimedOutId = null;
-            engine.exitSigArmedId = ix.id;
-            engine.exitSigElapsedSec = 0;
-          }
-
-          // Le délai d'ouverture auto est désormais géré par getAutoCloseStage (10 à 12 s) une fois le feu ouvert.
-          // Tant que le signal est armé et en attente d'ouverture ou ouvert, on ne le désarme pas prématurément.
-          if (playerAtExit && engine.exitSigArmedId === ix.id) {
-            if (
-              !playerInBox &&
-              engine.tram.speedKmh < 1.5 &&
-              ix.phase === 'ROAD_GREEN' &&
-              !ix.sacDiamond &&
-              !ix.sacExclamationActive
-            ) {
-              engine.exitSigElapsedSec += dt;
-              if (engine.exitSigElapsedSec >= 22) {
-                engine.exitSigArmedId = null;
-                engine.exitSigElapsedSec = 0;
-                engine.exitSigTimedOutId = ix.id;
-                engine.exitSigTimeoutS = engine.tram.s;
-              }
-            } else {
-              engine.exitSigElapsedSec = 0;
-            }
-          }
-
           const playerNoPax = engine.isPlayerNoPassengers();
           const aheadNoPax = aheadAtExit !== undefined && engine.isAiTramNoPassengers(aheadAtExit);
           let aheadNoPaxApproaching = false;
@@ -1527,23 +1538,10 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             engine.tram.powered &&
             dist >= -2 &&
             dist <= 115;
-
           const playerDoorsOpenOrUnlocked =
             engine.tram.doorState !== 'CLOSED' ||
             !engine.tram.doorsLocked ||
             engine.tram.authorizedSide !== null;
-
-          // Le signal de sortie s'active pour le joueur lorsqu'on a appuyé sur fermer les portes
-          // (et continue son cycle même si une porte reste bloquée ou si le conducteur sort dégager la porte),
-          // OU automatiquement dès l'approche si la rame circule sans voyageurs.
-          const playerArmedForExit =
-            (engine.exitSigArmedId === ix.id || (playerNoPax && !playerUnattendedParked)) &&
-            engine.tram.powered;
-
-          const playerReadyToDepart =
-            (playerAtExit && playerArmedForExit) ||
-            playerNoPaxApproaching;
-
           const aheadWaitingReg =
             aheadAtExit !== undefined &&
             !aheadNoPax &&
@@ -1564,32 +1562,53 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
                   aheadAtExit.delayTimer <= 0 &&
                   (aheadAtExit.doorState === 'CLOSING' || aheadAtExit.doorState === 'CLOSED'))));
 
-          if (playerAtExit) {
-            if (engine.tram.speedKmh <= 0.25) {
-              engine.playerStoppedAtPlatformSec += dt;
-            } else if (engine.tram.speedKmh > 0.6) {
-              engine.playerStoppedAtPlatformSec = 0;
-            }
-          } else if (engine.exitSigArmedId !== ix.id && Math.abs(dist) > 18) {
-            engine.playerStoppedAtPlatformSec = 0;
-          }
-
-          // Tant que la rame est réellement arrêtée à quai (> 2 s) ou portes ouvertes/déverrouillées
-          // sans commande de fermeture, le R17 reste bloqué à l'arrêt HORIZONTAL.
-          // En HLP / Hors Service / Dépôt sans arrêt (~20 km/h), le R17 s'ouvre normalement.
-          const blockingDwelling = shouldBlockStationExitR17({
+          const fwdEval = evaluateStationExitDirection({
             playerAtExit,
-            playerReadyToDepart,
-            playerDoorsOpenOrUnlocked,
-            playerExitSigArmed: engine.exitSigArmedId === ix.id,
+            playerPassedExit: engine.tram.s > ix.s + 2,
+            playerInActiveDirection: isCabA,
+            playerDistAhead: dist,
+            playerSpeedKmh: engine.tram.speedKmh,
+            playerPowered: engine.tram.powered,
+            playerUnattendedParked,
             playerNoPax,
+            playerNoPaxApproaching,
+            playerDoorsOpenOrUnlocked,
+            playerDoorClosingUnblocked:
+              engine.tram.doorState === 'CLOSING' && engine.tram.blockedDoorIndex === null,
+            playerDoorsClosedLockedUnblocked:
+              engine.tram.doorState === 'CLOSED' &&
+              engine.tram.doorsLocked &&
+              engine.tram.blockedDoorIndex === null,
+            playerMovedSinceTimeout:
+              engine.tram.speedKmh >= 0.8 || engine.tram.s - engine.exitSigTimeoutS >= 0.8,
+            aiAtExitExists: aheadAtExit !== undefined,
+            aiNoPaxApproaching: aheadNoPaxApproaching,
+            aiDwelling: aheadDwelling,
+            aiReadyToDepart: aheadReadyToDepart,
+            aiTakesPrecedence: Boolean(aheadAtExit && engine.tram.s <= aheadAtExit.s + 2),
             playerStoppedAtPlatformSec: engine.playerStoppedAtPlatformSec,
-            aheadAtExitExists: aheadAtExit !== undefined,
-            aheadTakesPrecedence: Boolean(aheadAtExit && engine.tram.s <= aheadAtExit.s + 2),
-            aheadDwelling,
+            exitSigArmedHere: engine.exitSigArmedId === ix.id,
+            exitSigTimedOutHere: engine.exitSigTimedOutId === ix.id,
+            exitSigElapsedSec: engine.exitSigElapsedSec,
+            signalClosedAndIdle:
+              ix.phase === 'ROAD_GREEN' && !ix.sacDiamond && !ix.sacExclamationActive,
+            inBox: playerInBox || aheadInBox,
+            ixInterrupted,
+            dt,
           });
+          if (fwdEval.clearArmed && engine.exitSigArmedId === ix.id) engine.exitSigArmedId = null;
+          if (fwdEval.clearTimedOut && engine.exitSigTimedOutId === ix.id) engine.exitSigTimedOutId = null;
+          if (fwdEval.setArmed) engine.exitSigArmedId = ix.id;
+          if (fwdEval.setTimedOut) {
+            engine.exitSigTimedOutId = ix.id;
+            engine.exitSigTimeoutS = engine.tram.s;
+          }
+          if (playerAtExit || engine.exitSigArmedId === ix.id) {
+            engine.exitSigElapsedSec = fwdEval.nextExitSigElapsedSec;
+          }
+          engine.playerStoppedAtPlatformSec = fwdEval.nextPlayerStoppedAtPlatformSec;
 
-          if (blockingDwelling) {
+          if (fwdEval.blockingDwelling) {
             ix.loopTriggered = false;
             ix.sacDiamond = false;
             ix.sacExclamation = false;
@@ -1602,12 +1621,12 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.diamondDuration = undefined;
             ix.diamondElapsed = undefined;
             ix.minRoadGreenLeft = 0.6 + Math.random() * 1.4;
-          } else if (playerReadyToDepart || aheadReadyToDepart) {
+          } else if (fwdEval.playerReadyToDepart || aheadReadyToDepart) {
             if (!ix.loopTriggered) {
               ix.loopTriggered = true;
               ix.sacDiamond = true;
             }
-          } else if (!playerAtExit && !aheadAtExit && !playerNoPaxApproaching && !aheadNoPaxApproaching) {
+          } else if (fwdEval.shouldResetIdle) {
             ix.loopTriggered = false;
             ix.sacDiamond = false;
             ix.sacExclamation = false;
@@ -1618,7 +1637,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           stationExitHasDemand =
             !ixInterrupted &&
             ix.loopTriggered &&
-            (playerReadyToDepart || aheadReadyToDepart || playerInBox || aheadInBox);
+            (fwdEval.playerReadyToDepart || aheadReadyToDepart || playerInBox || aheadInBox);
         } else {
           if (
             !ix.timedOutAwaitingRedetect &&

@@ -28,7 +28,11 @@ import {
 } from './t14Renderer';
 import { getSavedFovDeg } from '../sim/displaySettings';
 import { formatSaloonPisDepartureLabel } from '../sim/doorSideAndPis';
-import { computeDriverMicroMotion, computeTunnelFactor } from '../sim/immersionPhysics';
+import {
+  computeDriverMicroMotion,
+  computeTunnelFactor,
+  getTunnelGeometryMetrics,
+} from '../sim/immersionPhysics';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   AheadTram,
@@ -2887,88 +2891,257 @@ export class CabViewRenderer {
       this.pushAheadTramToItems(items, ctx, cam, ahead, engine, timeMs, effDaylight, maxDrawDist);
     }
 
-    // 6b. Tunnels et passages sous voûte (T14 & T9) : portails béton, voûte sombre & néons sodium/LED
+    // 6b. Tunnels et passages sous voûte (T14 & T9) : positions fixes, parois/dalles/portails 3D épais, banquettes et luminaires plafonniers 3D
     if (engine.tunnelZones && engine.tunnelZones.length > 0) {
-      const sliceStep = 14;
       for (const tz of engine.tunnelZones) {
         if (tz.endS < cam.camS - 40 || tz.startS > cam.camS + maxDrawDist) continue;
-        const visStart = Math.max(tz.startS, cam.camS - 28);
+        const g = getTunnelGeometryMetrics(tz, engine.isSingleTrack);
+        const totalLen = Math.max(g.sliceStep, tz.endS - tz.startS);
+        const totalSlices = Math.max(1, Math.ceil(totalLen / g.sliceStep));
+        const visStart = Math.max(tz.startS, cam.camS - 32);
         const visEnd = Math.min(tz.endS, cam.camS + maxDrawDist);
-        const hw = tz.halfWidthM;
-        const hWall = tz.heightM;
-        const roofH = hWall + 0.55;
-        const centerRefX = engine.lineId === 'T14' ? 0 : -1.8;
+        const firstIdx = Math.max(0, Math.floor((visStart - tz.startS) / g.sliceStep));
+        const lastIdx = Math.min(totalSlices - 1, Math.floor((visEnd - 0.01 - tz.startS) / g.sliceStep));
+        const wallFront = tz.kind === 'TUNNEL' ? '#172030' : '#243044';
+        const wallSide = tz.kind === 'TUNNEL' ? '#0F172A' : '#1E293B';
+        const wallTop = '#334155';
+        const roofFront = tz.kind === 'TUNNEL' ? '#0B1220' : '#151E2E';
+        const roofSide = tz.kind === 'TUNNEL' ? '#080D14' : '#111827';
+        const roofTop = '#475569';
+        const cx = g.centerRefX;
 
-        for (let s0 = visStart; s0 < visEnd; s0 += sliceStep) {
-          const s1 = Math.min(visEnd, s0 + sliceStep);
+        for (let idx = firstIdx; idx <= lastIdx; idx++) {
+          const s0 = tz.startS + idx * g.sliceStep;
+          const s1 = Math.min(tz.endS, s0 + g.sliceStep);
           const midS = (s0 + s1) * 0.5;
           const dist = Math.abs(midS - cam.camS);
-          const isPortalStart = Math.abs(s0 - tz.startS) < 0.5;
-          const isPortalEnd = Math.abs(s1 - tz.endS) < 0.5;
-          const hasLamp = Math.floor((s0 - tz.startS) / 28) !== Math.floor((s1 - tz.startS) / 28) || isPortalStart;
+          const hasPilaster = idx > 0 && idx < totalSlices && dist < 190;
+          const hasLamp = dist < 210;
           items.push({
             dist: dist - 0.5,
             draw: () => {
-              const wallCol = tz.kind === 'TUNNEL' ? '#0F172A' : '#1E293B';
-              const roofCol = tz.kind === 'TUNNEL' ? '#080D14' : '#111827';
-              // Paroi gauche
-              this.drawClippedQuad(ctx, cam, [
-                cam.projectRaw(centerRefX - hw, 0, s0),
-                cam.projectRaw(centerRefX - hw, 0, s1),
-                cam.projectRaw(centerRefX - hw, hWall, s1),
-                cam.projectRaw(centerRefX - hw, hWall, s0),
-              ], wallCol, 'rgba(51,65,85,0.45)', 1);
-              // Paroi droite
-              this.drawClippedQuad(ctx, cam, [
-                cam.projectRaw(centerRefX + hw, 0, s0),
-                cam.projectRaw(centerRefX + hw, 0, s1),
-                cam.projectRaw(centerRefX + hw, hWall, s1),
-                cam.projectRaw(centerRefX + hw, hWall, s0),
-              ], wallCol, 'rgba(51,65,85,0.45)', 1);
-              // Plafond / voûte sombre
-              this.drawClippedQuad(ctx, cam, [
-                cam.projectRaw(centerRefX - hw, hWall, s0),
-                cam.projectRaw(centerRefX + hw, hWall, s0),
-                cam.projectRaw(centerRefX + hw, hWall, s1),
-                cam.projectRaw(centerRefX - hw, hWall, s1),
-              ], roofCol);
-              // Linteau béton aux portails d'entrée / sortie
-              if (isPortalStart || isPortalEnd) {
-                const pS = isPortalStart ? s0 : s1;
-                this.drawClippedQuad(ctx, cam, [
-                  cam.projectRaw(centerRefX - hw - 1.2, hWall - 0.1, pS),
-                  cam.projectRaw(centerRefX + hw + 1.2, hWall - 0.1, pS),
-                  cam.projectRaw(centerRefX + hw + 1.2, roofH + 0.9, pS),
-                  cam.projectRaw(centerRefX - hw - 1.2, roofH + 0.9, pS),
-                ], '#334155', '#475569', 1.4);
-                // Bande jaune/noire de gabarit tunnel
-                this.drawClippedQuad(ctx, cam, [
-                  cam.projectRaw(centerRefX - hw, hWall - 0.32, pS),
-                  cam.projectRaw(centerRefX + hw, hWall - 0.32, pS),
-                  cam.projectRaw(centerRefX + hw, hWall + 0.04, pS),
-                  cam.projectRaw(centerRefX - hw, hWall + 0.04, pS),
-                ], '#D97706');
+              // Mur béton gauche (épaisseur réelle 0.72 m)
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx - g.outerHalfW,
+                cx - g.innerHalfW,
+                0,
+                g.hWall,
+                s0,
+                s1,
+                wallFront,
+                wallSide,
+                wallTop
+              );
+              // Mur béton droit (épaisseur réelle 0.72 m)
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx + g.innerHalfW,
+                cx + g.outerHalfW,
+                0,
+                g.hWall,
+                s0,
+                s1,
+                wallFront,
+                wallSide,
+                wallTop
+              );
+              // Banquette / trottoir technique intérieur (gauche & droite)
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx - g.innerHalfW,
+                cx - g.innerHalfW + g.banquetteW,
+                0,
+                g.banquetteH,
+                s0,
+                s1,
+                '#334155',
+                '#1E293B',
+                '#475569'
+              );
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx + g.innerHalfW - g.banquetteW,
+                cx + g.innerHalfW,
+                0,
+                g.banquetteH,
+                s0,
+                s1,
+                '#334155',
+                '#1E293B',
+                '#475569'
+              );
+              // Dalle de couverture / voûte épaisse (0.78 m)
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx - g.outerHalfW,
+                cx + g.outerHalfW,
+                g.hWall,
+                g.hWall + g.roofThick,
+                s0,
+                s1,
+                roofFront,
+                roofSide,
+                roofTop
+              );
+              // Nervures/pilastres béton fixes tous les 28 m pour donner du relief et un repère de vitesse
+              if (hasPilaster) {
+                this.drawWorldBox(
+                  ctx,
+                  cam,
+                  cx - g.innerHalfW,
+                  cx - g.innerHalfW + 0.28,
+                  g.banquetteH,
+                  g.hWall,
+                  s0 - 0.21,
+                  s0 + 0.21,
+                  '#1E293B',
+                  '#0F172A',
+                  '#334155'
+                );
+                this.drawWorldBox(
+                  ctx,
+                  cam,
+                  cx + g.innerHalfW - 0.28,
+                  cx + g.innerHalfW,
+                  g.banquetteH,
+                  g.hWall,
+                  s0 - 0.21,
+                  s0 + 0.21,
+                  '#1E293B',
+                  '#0F172A',
+                  '#334155'
+                );
               }
-              // Plafonnier d'éclairage sodium/LED avec halo coloré
+              // Luminaire plafonnier 3D fixe accroché sous la dalle (plus de rectangle 2D flottant)
               if (hasLamp) {
-                const lampS = Math.min(visEnd, s0 + sliceStep * 0.45);
-                const lampP = cam.projectRaw(centerRefX, hWall - 0.16, lampS);
+                const lampS = Math.min(s1 - 1.2, s0 + g.sliceStep * 0.5);
+                this.drawWorldBox(
+                  ctx,
+                  cam,
+                  cx - 0.55,
+                  cx + 0.55,
+                  g.hWall - 0.14,
+                  g.hWall,
+                  lampS - 0.24,
+                  lampS + 0.24,
+                  '#1E293B',
+                  '#0F172A',
+                  '#475569'
+                );
+                this.drawWorldBox(
+                  ctx,
+                  cam,
+                  cx - 0.44,
+                  cx + 0.44,
+                  g.hWall - 0.18,
+                  g.hWall - 0.13,
+                  lampS - 0.12,
+                  lampS + 0.12,
+                  tz.kind === 'TUNNEL' ? '#FDE68A' : '#FFFBEB',
+                  tz.kind === 'TUNNEL' ? '#FCD34D' : '#FEF3C7',
+                  '#FFFFFF'
+                );
+                const lampP = cam.projectRaw(cx, g.hWall - 0.16, lampS);
                 if (lampP && lampP.rz > 1.2) {
-                  const rad = Math.max(4, Math.min(44, (cam.focal * 0.48) / lampP.rz));
+                  const rad = Math.max(4, Math.min(44, (cam.focal * 0.44) / lampP.rz));
                   this.drawLightBloom(
                     ctx,
                     lampP.x,
                     lampP.y,
-                    rad * 2.2,
+                    rad * 2.0,
                     tz.kind === 'TUNNEL' ? 'amber' : 'warm',
-                    0.78,
-                    1.8,
-                    0.8
+                    0.72,
+                    1.7,
+                    0.75
                   );
-                  ctx.fillStyle = tz.kind === 'TUNNEL' ? '#FDE68A' : '#FFFBEB';
-                  ctx.fillRect(lampP.x - rad * 0.95, lampP.y - Math.max(1.5, rad * 0.14), rad * 1.9, Math.max(3, rad * 0.28));
                 }
               }
+            },
+          });
+        }
+
+        // Portails béton massifs 3D (linteau + piles latérales + poutre de gabarit jaune/noir) aux positions fixes startS et endS
+        const portalPositions = [tz.startS, tz.endS];
+        for (let pi = 0; pi < portalPositions.length; pi++) {
+          const pS = portalPositions[pi];
+          if (pS < cam.camS - 32 || pS > cam.camS + maxDrawDist) continue;
+          const pDist = Math.abs(pS - cam.camS);
+          const halfD = g.portalDepth * 0.5;
+          const beamFaceS0 = pi === 0 ? pS - halfD - 0.14 : pS + halfD;
+          const beamFaceS1 = pi === 0 ? pS - halfD : pS + halfD + 0.14;
+          items.push({
+            dist: pDist - 0.8,
+            draw: () => {
+              // Pile latérale gauche massive
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx - g.outerHalfW - g.portalPierW,
+                cx - g.innerHalfW,
+                0,
+                g.hWall + g.roofThick + 0.9,
+                pS - halfD,
+                pS + halfD,
+                '#334155',
+                '#1E293B',
+                '#64748B',
+                '#0F172A',
+                1.0
+              );
+              // Pile latérale droite massive
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx + g.innerHalfW,
+                cx + g.outerHalfW + g.portalPierW,
+                0,
+                g.hWall + g.roofThick + 0.9,
+                pS - halfD,
+                pS + halfD,
+                '#334155',
+                '#1E293B',
+                '#64748B',
+                '#0F172A',
+                1.0
+              );
+              // Linteau béton supérieur massif (épaisseur 1.25 m)
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx - g.outerHalfW - g.portalPierW,
+                cx + g.outerHalfW + g.portalPierW,
+                g.hWall - 0.1,
+                g.hWall + g.roofThick + 0.9,
+                pS - halfD,
+                pS + halfD,
+                '#334155',
+                '#1E293B',
+                '#64748B',
+                '#0F172A',
+                1.1
+              );
+              // Poutre de gabarit de sécurité ambre/noire en relief 3D (0.14 m)
+              this.drawWorldBox(
+                ctx,
+                cam,
+                cx - g.innerHalfW,
+                cx + g.innerHalfW,
+                g.hWall - 0.34,
+                g.hWall + 0.06,
+                beamFaceS0,
+                beamFaceS1,
+                '#D97706',
+                '#92400E',
+                '#F59E0B',
+                '#1E293B',
+                0.8
+              );
             },
           });
         }

@@ -57,6 +57,7 @@ import {
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
 } from '../signalStateMachine';
+import { getTunnelGeometryMetrics } from '../immersionPhysics';
 import {
   getPccNominalReply,
   getPccPassengerAlarmReply,
@@ -1631,8 +1632,15 @@ export function stepWalkingSimulationImpl(engine: TramSimulationEngine, dt: numb
               if (Math.abs(ix.s - engine.walk.s) > 36) continue;
               const sSignal = ix.s - ix.widthM * 0.5 - 2.5;
               const sSignalRev = ix.s + ix.widthM * 0.5 + 2.5;
-              pushCircle(2.25, sSignal, 0.24);
-              pushCircle(revMastX, sSignalRev, 0.24);
+              // Socles béton des mâts R17 (0.60 × 0.60 m) correspondant au rendu 3D
+              pushAABB(2.25 - 0.3, 2.25 + 0.3, sSignal - 0.3, sSignal + 0.3);
+              pushAABB(revMastX - 0.3, revMastX + 0.3, sSignalRev - 0.3, sSignalRev + 0.3);
+              // Armoire SLT de régulation carrefour à côté du mât R17 principal
+              if (ix.kind === 'INTERSECTION' && !ix.isLevelCrossing && !ix.isT3aCrossing) {
+                const cabX = 2.25 + 1.05;
+                const cabS = sSignal - 0.6;
+                pushAABB(cabX - 0.34, cabX + 0.34, cabS - 0.24, cabS + 0.24);
+              }
               if (engine.isSingleTrack && ix.isLevelCrossing) {
                 pushAABB(-4.82, -4.28, ix.s - 5.02, ix.s - 4.48);
                 pushAABB(4.28, 4.82, ix.s + 4.48, ix.s + 5.02);
@@ -1733,6 +1741,20 @@ export function stepWalkingSimulationImpl(engine: TramSimulationEngine, dt: numb
                 if (Math.abs(sC - engine.walk.s) < 3) {
                   pushCircle(-2.05, sC, 0.26);
                   pushCircle(2.05, sC, 0.26);
+                }
+              }
+            }
+
+            // Parois béton épaisses, piles de portails et banquettes des tunnels / trémies couvertes
+            if (engine.tunnelZones && engine.tunnelZones.length > 0) {
+              for (const tz of engine.tunnelZones) {
+                if (engine.walk.s < tz.startS - 6 || engine.walk.s > tz.endS + 6) continue;
+                const g = getTunnelGeometryMetrics(tz, engine.isSingleTrack);
+                pushAABB(g.leftWall.minX, g.leftWall.maxX, g.leftWall.minS, g.leftWall.maxS);
+                pushAABB(g.rightWall.minX, g.rightWall.maxX, g.rightWall.minS, g.rightWall.maxS);
+                for (let pi = 0; pi < g.portalPiers.length; pi++) {
+                  const pier = g.portalPiers[pi];
+                  pushAABB(pier.minX, pier.maxX, pier.minS, pier.maxS);
                 }
               }
             }

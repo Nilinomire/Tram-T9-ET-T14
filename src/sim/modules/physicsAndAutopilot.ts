@@ -2548,12 +2548,15 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
           depPlat
         ) {
           engine.toggleDoors(engine.getPlatformSideForActiveCab(depPlat), true);
-          engine.aiDriverDwellTimer = engine.playerPaceMode === 'CATCHUP' ? 4.5 : 7.0;
+          engine.aiDriverDwellTimer =
+            engine.playerPaceMode === 'CATCHUP' || engine.cachedPlayerDelaySec > 20 ? 3.0 : 4.8;
           return;
         }
 
+        const depMaxWaitSec =
+          engine.playerPaceMode === 'CATCHUP' || engine.cachedPlayerDelaySec > 20 ? 14 : 22;
         const depDemandActive =
-          engine.getDoorDemandActive(depPlat) && engine.doorOpenDurationAtStopSec < 55;
+          engine.getDoorDemandActive(depPlat) && engine.doorOpenDurationAtStopSec < depMaxWaitSec;
         if (
           engine.tram.doorState === 'OPEN' &&
           engine.activeStopAlightLeft <= 0 &&
@@ -2611,8 +2614,10 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
       if (isTermPlat) {
         engine.activeStopAlightLeft = Math.max(engine.activeStopAlightLeft, engine.tram.passengerCount);
       }
+      const stopMaxWaitSec =
+        engine.playerPaceMode === 'CATCHUP' || engine.cachedPlayerDelaySec > 20 ? 14 : 22;
       const stillBoardingHere =
-        engine.getDoorDemandActive(atPlat) && engine.doorOpenDurationAtStopSec < 55;
+        engine.getDoorDemandActive(atPlat) && engine.doorOpenDurationAtStopSec < stopMaxWaitSec;
       if (
         (engine.tram.doorState === 'OPEN' || engine.tram.doorState === 'OPENING') &&
         engine.aiDriverDwellTimer <= 0 &&
@@ -2835,12 +2840,14 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
             blockingObstacleIxId =
               engine.openSignalStrandedIxId === ix.id || engine.blockingCarIxId === ix.id ? ix.id : null;
             const revDiamond = ix.sacDiamondRev ?? ix.sacDiamond;
+            const notArmedExitRev =
+              ix.kind === 'STATION_ENTRY' && engine.exitSigArmedId !== ix.id;
             const undetectedHere =
               revAspect === 'HORIZONTAL' &&
               !hasFaultOverride &&
               !engine.isTrafficInterruptedAt(ix.s) &&
               (ix.faultTimer ?? 0) <= 0 &&
-              (!revDiamond || Boolean(ix.timedOutAwaitingRedetectRev));
+              (!revDiamond || notArmedExitRev || Boolean(ix.timedOutAwaitingRedetectRev));
             blockingUndetectedIx = undetectedHere ? ix : null;
           }
         }
@@ -2967,7 +2974,7 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
       Math.abs(engine.tram.speedKmh) < 1.0
     ) {
       engine.aiAutopilotSignalWaitSec += dt;
-      if (engine.aiAutopilotSignalWaitSec >= 2.2) {
+      if (engine.aiAutopilotSignalWaitSec >= 0.8) {
         engine.aiAutopilotSignalWaitSec = 0;
         if (engine.aiAutopilotHornCooldownSec <= 0) {
           engine.aiAutopilotHornCooldownSec = 2.0;
@@ -2991,8 +2998,8 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
     const gradeAccel = -GRAVITY * (smoothGradeNow / 1000) * (isCabA ? 1 : -1);
     const autoCanSand = engine.weather.adhesionMu < 0.145 && engine.tram.sandReservePct > 2;
     const expectedMu = Math.min(0.30, engine.weather.adhesionMu + (autoCanSand ? 0.068 : 0));
-    const rawSafeDecel = Math.max(0.38, Math.min(0.84, 0.25 + expectedMu * 2.5));
-    const effSafeDecel = Math.max(0.32, rawSafeDecel + Math.min(0, gradeAccel * 0.85));
+    const rawSafeDecel = Math.max(0.55, Math.min(1.28, 0.48 + expectedMu * 3.4));
+    const effSafeDecel = Math.max(0.45, rawSafeDecel + Math.min(0, gradeAccel * 0.85));
 
     // Limitation actuelle + anticipation zones de vitesse / chantier jusqu'à 400 m + allure PCC
     let limitKmh = getSpeedLimitAt(engine.speedZones, engine.tram.s);
@@ -3038,8 +3045,13 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
         );
       }
     }
+    const autoDelayed = engine.cachedPlayerDelaySec > 10;
     const paceFactor =
-      engine.playerPaceMode === 'SLOW' ? 0.96 : engine.playerPaceMode === 'CATCHUP' ? 1.0 : 0.95;
+      engine.playerPaceMode === 'SLOW'
+        ? 0.92
+        : engine.playerPaceMode === 'CATCHUP' || autoDelayed
+          ? 1.0
+          : 0.98;
     const maxCruiseMs = Math.min(
       engine.playerPaceMode === 'SLOW' ? 8.33 : 26.5,
       Math.min((limitKmh / 3.6) * paceFactor, upcomingLimitMs)
@@ -3070,7 +3082,8 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
           engine.tram.sandingActive = false;
           engine.tram.throttleCommand = 0;
           engine.tram.notch = 0;
-          engine.aiDriverDwellTimer = engine.playerPaceMode === 'CATCHUP' ? 4.8 : 7.5;
+          engine.aiDriverDwellTimer =
+            engine.playerPaceMode === 'CATCHUP' || engine.cachedPlayerDelaySec > 20 ? 3.2 : 5.0;
           if (engine.tram.doorState === 'CLOSED') {
             engine.toggleDoors(engine.getPlatformSideForActiveCab(nextStopSt), true);
           }
@@ -3103,27 +3116,38 @@ export function updatePlayerTramAutopilotImpl(engine: TramSimulationEngine, dt: 
           : -Math.min(0.75, Math.max(0.32, maxNoSlideBrakeCmd * (overspeedErr > 0.7 ? 0.96 : 0.72)));
         engine.tram.throttleCommand = desiredCmd;
         engine.tram.notch = urgentBrake ? -3 : -2;
-      } else if (engine.tram.speedMs < Math.min(maxCruiseMs, reqSpeed - 0.5)) {
+      } else if (engine.tram.speedMs < Math.min(maxCruiseMs, reqSpeed - 0.3)) {
         engine.tram.sandingActive = false;
-        const lowAdhScale = engine.weather.adhesionMu < 0.10 ? 0.38 : 0.52;
-        engine.tram.throttleCommand = lowAdhScale;
-        engine.tram.notch = 2;
+        const autoThrottle =
+          engine.weather.adhesionMu < 0.10
+            ? 0.56
+            : autoDelayed || engine.playerPaceMode === 'CATCHUP'
+              ? 0.94
+              : 0.84;
+        engine.tram.throttleCommand = autoThrottle;
+        engine.tram.notch = autoThrottle >= 0.9 ? 4 : 3;
       } else {
         engine.tram.sandingActive = false;
         engine.tram.throttleCommand = 0;
         engine.tram.notch = 0;
       }
-    } else if (engine.tram.speedMs > maxCruiseMs + 0.6) {
+    } else if (engine.tram.speedMs > maxCruiseMs + 0.4) {
       engine.tram.sandingActive =
         (engine.tram.isSliding || engine.weather.adhesionMu < 0.145) &&
         engine.tram.speedMs > 1.5 &&
         engine.tram.sandReservePct > 1;
-      engine.tram.throttleCommand = -Math.min(0.62, maxNoSlideBrakeCmd * 0.85);
+      engine.tram.throttleCommand = -Math.min(0.68, maxNoSlideBrakeCmd * 0.9);
       engine.tram.notch = -2;
-    } else if (engine.tram.speedMs < maxCruiseMs - 0.7) {
+    } else if (engine.tram.speedMs < maxCruiseMs - 0.35) {
       engine.tram.sandingActive = false;
-      engine.tram.throttleCommand = engine.weather.adhesionMu < 0.10 ? 0.42 : 0.54;
-      engine.tram.notch = 2;
+      const autoThrottle =
+        engine.weather.adhesionMu < 0.10
+          ? 0.56
+          : autoDelayed || engine.playerPaceMode === 'CATCHUP'
+            ? 0.94
+            : 0.84;
+      engine.tram.throttleCommand = autoThrottle;
+      engine.tram.notch = autoThrottle >= 0.9 ? 4 : 3;
     } else {
       engine.tram.sandingActive = false;
       engine.tram.throttleCommand = 0;

@@ -1641,12 +1641,23 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             )}
 
           {/* Live Automated Passenger Announcement Subtitle Bar */}
-          {!isWalking && announcement && performance.now() - announcement.timestamp < 7500 && (
-            <div className="pointer-events-none absolute inset-x-4 bottom-16 flex items-center gap-2 rounded-lg border border-blue-500/40 bg-[#0B1117]/88 px-3 py-1.5 text-xs text-slate-100 shadow-lg">
-              <Megaphone className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <span className="truncate font-medium">{announcement.text}</span>
-            </div>
-          )}
+          {!isWalking &&
+            announcement &&
+            (() => {
+              const annElapsed = performance.now() - announcement.timestamp;
+              const speechNow = audioEngine.getSpeechQueueSnapshot();
+              const speechRunning = speechNow.isSpeaking || speechNow.pendingCount > 0;
+              const estFallbackMs = Math.max(4500, Math.min(12000, announcement.text.length * 60 + 1800));
+              const showBar =
+                annElapsed < 22000 && (annElapsed < estFallbackMs || speechRunning);
+              if (!showBar) return null;
+              return (
+                <div className="pointer-events-none absolute inset-x-4 bottom-16 flex items-center gap-2 rounded-lg border border-blue-500/40 bg-[#0B1117]/88 px-3 py-1.5 text-xs text-slate-100 shadow-lg">
+                  <Megaphone className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span className="truncate font-medium">{announcement.text}</span>
+                </div>
+              );
+            })()}
         </div>
       </div>
 
