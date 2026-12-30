@@ -2481,10 +2481,10 @@ export class CabViewRenderer {
       const termB1SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 1, excludeSelfTermShunt);
       const termB2SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 2, excludeSelfTermShunt);
       pushIfVisible(physicalEndS + 90, 1.55, () =>
-        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1')
+        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1', 'STRAIGHT')
       );
       pushIfVisible(physicalEndS + 90, -5.15, () =>
-        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2')
+        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2', 'LEFT')
       );
 
       // Signaux 2 & 3 de manœuvre de sortie des 2 tiroirs parallèles (terminus origine)
@@ -2496,10 +2496,10 @@ export class CabViewRenderer {
       const originB1SignalOpen = engine.isOriginTiroirBranchExitOpen(1, excludeSelfOriginShunt);
       const originB2SignalOpen = engine.isOriginTiroirBranchExitOpen(2, excludeSelfOriginShunt);
       pushIfVisible(originS - 144, -5.15, () =>
-        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1')
+        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1', 'STRAIGHT')
       );
       pushIfVisible(originS - 144, 1.55, () =>
-        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2')
+        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2', 'LEFT')
       );
 
       // Heurtoirs de fin de voie au bout des tiroirs parallèles
@@ -3315,9 +3315,10 @@ export class CabViewRenderer {
     shuntOpen: boolean,
     xPos = -1.95,
     faceDir: 1 | -1 = 1,
-    branchTag = 'AIG'
+    branchTag = 'AIG',
+    routeKind: 'STRAIGHT' | 'LEFT' | 'RIGHT' = 'LEFT'
   ) {
-    return drawTiroirShuntSignalImpl(this, ctx, cam, sPos, shuntOpen, xPos, faceDir, branchTag);
+    return drawTiroirShuntSignalImpl(this, ctx, cam, sPos, shuntOpen, xPos, faceDir, branchTag, routeKind);
   }
 
   public drawTiroirEntrySignal(

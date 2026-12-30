@@ -13,6 +13,10 @@ import {
   getRoundaboutLaneRadius,
   getSceneryAt,
 } from '../sim/t9LineData';
+import {
+  R17_FLASHING_DISC_PERIOD_MS,
+  resolveR17DisplayAspect,
+} from '../sim/signalStateMachine';
 import { TramSimulationEngine } from '../sim/tramEngine';
 
 export class OverheadMapRenderer {
@@ -326,27 +330,51 @@ export class OverheadMapRenderer {
       ctx.fillRect(sigX - 7, sigY - 12, 14, 24);
       ctx.strokeRect(sigX - 7, sigY - 12, 14, 24);
 
-      const dispR17 = tram.activeCab === 'B' ? (ix.r17Rev ?? ix.r17) : ix.r17;
-      const dispDiamond = tram.activeCab === 'B' ? (ix.sacDiamondRev ?? ix.sacDiamond) : ix.sacDiamond;
-      const dispExcl = tram.activeCab === 'B' ? (ix.sacExclamationRev ?? ix.sacExclamation) : ix.sacExclamation;
+      const baseR17 = tram.activeCab === 'B' ? (ix.r17Rev ?? ix.r17) : ix.r17;
+      const dispAspect = resolveR17DisplayAspect(baseR17, ix.faultTimer, ix.faultMode);
+      const isDarkFault = dispAspect === 'DARK';
+      const isFlashingOn =
+        dispAspect === 'FLASHING_DISC' &&
+        Math.floor(performance.now() / (R17_FLASHING_DISC_PERIOD_MS * 0.5)) % 2 === 0;
+      const discLit = dispAspect === 'DISC' || isFlashingOn;
+      const dispDiamond =
+        !isDarkFault &&
+        (tram.activeCab === 'B' ? (ix.sacDiamondRev ?? ix.sacDiamond) : ix.sacDiamond);
+      const dispExcl =
+        !isDarkFault &&
+        (tram.activeCab === 'B' ? (ix.sacExclamationRev ?? ix.sacExclamation) : ix.sacExclamation);
 
-      ctx.fillStyle = dispR17 === 'HORIZONTAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      if (isDarkFault) {
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(sigX - 7, sigY - 12, 14, 24);
+      }
+
+      ctx.fillStyle = dispAspect === 'HORIZONTAL' ? '#FFFFFF' : 'rgba(255,255,255,0.12)';
       ctx.fillRect(sigX - 4.5, sigY - 9.5, 9, 2.5);
 
       ctx.beginPath();
       ctx.arc(sigX, sigY, 2.6, 0, Math.PI * 2);
-      ctx.fillStyle = dispR17 === 'DISC' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fillStyle = discLit ? '#FFFFFF' : 'rgba(255,255,255,0.12)';
       ctx.fill();
 
-      ctx.fillStyle = dispR17 === 'VERTICAL' ? '#FFFFFF' : 'rgba(255,255,255,0.16)';
+      ctx.fillStyle = dispAspect === 'VERTICAL' ? '#FFFFFF' : 'rgba(255,255,255,0.12)';
       ctx.fillRect(sigX - 1.25, sigY + 4, 2.5, 6);
 
+      // SAC authentique ÎDF : losange ORANGE (prise en compte) et ! BLEU (annonce)
       if (dispDiamond) {
-        ctx.fillStyle = '#38BDF8';
-        ctx.fillRect(sigX - 12, sigY - 2, 4, 4);
+        const dx = sigX - 11;
+        ctx.fillStyle = '#F97316';
+        ctx.beginPath();
+        ctx.moveTo(dx, sigY - 3.5);
+        ctx.lineTo(dx + 3.5, sigY);
+        ctx.lineTo(dx, sigY + 3.5);
+        ctx.lineTo(dx - 3.5, sigY);
+        ctx.closePath();
+        ctx.fill();
       }
       if (dispExcl) {
-        ctx.fillStyle = '#F59E0B';
+        ctx.fillStyle = '#60A5FA';
         ctx.font = '700 10px "JetBrains Mono", monospace';
         ctx.fillText('!', sigX + 9, sigY + 4);
       }

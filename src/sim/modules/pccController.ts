@@ -53,6 +53,7 @@ import {
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
+  rollR17FaultMode,
   rollR25Sequence,
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
@@ -3584,6 +3585,9 @@ export function pccDebugResetAllSignalsImpl(engine: TramSimulationEngine) {
     for (const ix of engine.intersections) {
       ix.faultTimer = 0;
       ix.faultReason = null;
+      ix.faultMode = null;
+      ix.faultRuleWarned = false;
+      ix.faultFullStopMade = false;
       ix.violationLogged = false;
       ix.preOpenTimer = 0;
       ix.preOpenRevTimer = 0;
@@ -4296,6 +4300,9 @@ export function pccStationIncidentActionImpl(engine: TramSimulationEngine, stati
         if (ix.stationId === stationId) {
           ix.faultTimer = 0;
           ix.faultReason = null;
+          ix.faultMode = null;
+          ix.faultRuleWarned = false;
+          ix.faultFullStopMade = false;
         }
       }
       if (engine.stationSignalOverrides.get(stationId) === 'HOLD_RED') {
@@ -4359,7 +4366,13 @@ export function pccStationIncidentActionImpl(engine: TramSimulationEngine, stati
       for (const ix of engine.intersections) {
         if (ix.stationId === stationId) {
           ix.faultTimer = 45;
-          ix.faultReason = `Défaut signalisation PCC (${st.name})`;
+          ix.faultMode = rollR17FaultMode();
+          ix.faultRuleWarned = false;
+          ix.faultFullStopMade = false;
+          ix.faultReason =
+            ix.faultMode === 'DARK'
+              ? `Signal R17 éteint PCC (${st.name})`
+              : `Disque clignotant PCC (${st.name})`;
         }
       }
       engine.pushToast(`Défaut de signalisation injecté à ${st.name} (45 s).`, 'WARNING');

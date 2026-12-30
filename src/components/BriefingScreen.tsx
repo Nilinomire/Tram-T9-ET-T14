@@ -815,10 +815,12 @@ export const BriefingScreen: React.FC<BriefingScreenProps> = ({
               </div>
               <div className="text-[11px] leading-relaxed text-slate-400">
                 Signal R17 (de haut en bas) : <strong className="text-white">Barre horizontale</strong> (arrêt),{' '}
-                <strong className="text-white">Disque</strong> (avertissement),{' '}
-                <strong className="text-white">Barre verticale</strong> (voie libre). Dessous :{' '}
+                <strong className="text-white">Disque</strong> (fixe : arrêt si possible · clignotant : ≤ 10 km/h + feux de détresse),{' '}
+                <strong className="text-white">Barre verticale</strong> (voie libre) ou{' '}
+                <strong className="text-white">oblique R18</strong> (aiguille déviée). Signal{' '}
+                <strong className="text-amber-300">éteint</strong> : arrêt strict, feux de détresse, ≤ 10 km/h. Dessous :{' '}
                 <strong className="text-orange-400">Losange (◊)</strong> prise en compte et{' '}
-                <strong className="text-blue-400">Point d’exclamation (!)</strong> changement imminent (clignote 3× avant fermeture).
+                <strong className="text-blue-400">Point d’exclamation (!)</strong> annonce (3× avant ouverture, 4× avant fermeture).
               </div>
             </div>
           </div>

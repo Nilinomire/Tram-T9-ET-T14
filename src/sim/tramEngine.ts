@@ -62,6 +62,7 @@ import {
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
+  resolveR17DisplayAspect,
   rollR25Sequence,
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
@@ -3660,6 +3661,8 @@ export class TramSimulationEngine {
             name: ix.name,
             distanceM: Math.max(0, Math.round(d)),
             r17: ix.r17,
+            displayAspect: resolveR17DisplayAspect(ix.r17, ix.faultTimer, ix.faultMode),
+            faultMode: (ix.faultTimer ?? 0) > 0 ? (ix.faultMode ?? 'FLASHING_DISC') : null,
             sacDiamond: ix.sacDiamond,
             sacDiamondLit: ix.sacDiamond && ix.sacBlinkPhase < 0.5,
             sacExclamation: ix.sacExclamation,
@@ -3686,10 +3689,13 @@ export class TramSimulationEngine {
         const d = this.tram.s - ix.s;
         if (d >= -4 && d < 420) {
           const revDiam = ix.sacDiamondRev ?? ix.sacDiamond;
+          const revR17 = ix.r17Rev ?? ix.r17;
           nextIx = {
             name: ix.name,
             distanceM: Math.max(0, Math.round(d)),
-            r17: ix.r17Rev ?? ix.r17,
+            r17: revR17,
+            displayAspect: resolveR17DisplayAspect(revR17, ix.faultTimer, ix.faultMode),
+            faultMode: (ix.faultTimer ?? 0) > 0 ? (ix.faultMode ?? 'FLASHING_DISC') : null,
             sacDiamond: revDiam,
             sacDiamondLit: revDiam && ix.sacBlinkPhase < 0.5,
             sacExclamation: ix.sacExclamationRev ?? ix.sacExclamation,
@@ -4491,6 +4497,9 @@ export class TramSimulationEngine {
     for (const ix of this.intersections) {
       ix.faultTimer = 0;
       ix.faultReason = null;
+      ix.faultMode = null;
+      ix.faultRuleWarned = false;
+      ix.faultFullStopMade = false;
       ix.vehicles = ix.vehicles.filter((v) => !v.strandedOnRails && !v.crashed);
     }
     for (const a of this.aheadTrams) {

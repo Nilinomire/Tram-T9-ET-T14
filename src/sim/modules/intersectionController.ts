@@ -54,6 +54,9 @@ import {
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
+  rollR17FaultMode,
+  resolveR17DisplayAspect,
+  evaluateR17FaultPassageRule,
   rollR25Sequence,
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
@@ -733,11 +736,19 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             engine.faultedSignalIds.add(ix.id);
             engine.signalFaultCooldownSec = engine.realismLevel === 'INTENSE' ? 180 : 280;
             ix.faultTimer = 5.5 + Math.random() * 4.0;
-            ix.faultReason = 'Perturbation signalisation (boucle SAC)';
-            ix.loopTriggered = true;
-            ix.sacDiamond = true;
+            ix.faultMode = rollR17FaultMode();
+            ix.faultRuleWarned = false;
+            ix.faultFullStopMade = false;
+            ix.faultReason =
+              ix.faultMode === 'DARK'
+                ? 'Signal R17 éteint (perte alimentation armoire SLT)'
+                : 'Signal R17 disque clignotant (dérangement carrefour)';
+            ix.loopTriggered = ix.faultMode !== 'DARK';
+            ix.sacDiamond = ix.faultMode !== 'DARK';
             engine.pushToast(
-              `Perturbation signalisation (${ix.name}) : priorité différée (~${Math.ceil(ix.faultTimer)} s) · Appel PCC (R) possible.`,
+              ix.faultMode === 'DARK'
+                ? `Signal R17 éteint (${ix.name}) : arrêt strict obligatoire, feux de détresse, ≤ 10 km/h.`
+                : `Signal R17 disque clignotant (${ix.name}) : marche à vue ≤ 10 km/h et feux de détresse.`,
               'WARNING'
             );
           } else if (
@@ -851,6 +862,9 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
       if (stSigOverride === 'FORCE_OPEN') {
         ix.faultTimer = 0;
         ix.faultReason = null;
+        ix.faultMode = null;
+        ix.faultRuleWarned = false;
+        ix.faultFullStopMade = false;
         ix.r17 = 'VERTICAL';
         ix.r17Rev = 'VERTICAL';
         ix.phase = 'TRAM_ACTIVE';
@@ -896,17 +910,43 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
       }
 
       if ((ix.faultTimer ?? 0) > 0) {
+        if (!ix.faultMode) {
+          ix.faultMode = 'FLASHING_DISC';
+        }
+        const activeFaultMode = ix.faultMode;
+        const playerApproachDist = isCabA ? dist : cabBOnTrack2 ? engine.tram.s - ix.s : Infinity;
+        if (
+          engine.tram.controlMode === 'DRIVING' &&
+          playerApproachDist > signalDist - 1.5 &&
+          playerApproachDist < signalDist + 95
+        ) {
+          if (Math.abs(engine.tram.speedKmh) < 0.8 && playerApproachDist <= signalDist + 24) {
+            ix.faultFullStopMade = true;
+          }
+          if (!ix.faultRuleWarned) {
+            ix.faultRuleWarned = true;
+            engine.pushToast(
+              activeFaultMode === 'DARK'
+                ? `Signal R17 éteint (${ix.name}) : arrêt strict obligatoire, feux de détresse, puis ≤ 10 km/h.`
+                : `Disque clignotant (${ix.name}) : marche à vue ≤ 10 km/h avec feux de détresse (sans arrêt obligatoire).`,
+              'WARNING'
+            );
+          }
+        }
         ix.faultTimer = Math.max(0, (ix.faultTimer ?? 0) - dt);
-        ix.sacBlinkPhase = (ix.sacBlinkPhase + dt / 0.9) % 1;
+        ix.sacBlinkPhase = (ix.sacBlinkPhase + dt / 0.84) % 1;
         ix.r17 = 'HORIZONTAL';
         ix.r17Rev = 'HORIZONTAL';
         ix.phase = 'ROAD_GREEN';
-        ix.sacDiamond = true;
-        ix.sacDiamondRev = true;
+        ix.sacDiamond = activeFaultMode !== 'DARK';
+        ix.sacDiamondRev = activeFaultMode !== 'DARK';
         ix.sacExclamation = false;
         ix.sacExclamationRev = false;
         if (ix.faultTimer <= 0) {
           ix.faultReason = null;
+          ix.faultMode = null;
+          ix.faultRuleWarned = false;
+          ix.faultFullStopMade = false;
           ix.minRoadGreenLeft = 0.25;
           if (engine.pccOverrideSignalId === ix.id) {
             engine.pccOverrideSignalId = null;
@@ -2232,6 +2272,29 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           }
           engine.pccOverrideSignalId = null;
           engine.pccOverrideSignalMaxKmh = null;
+        } else if (ix.r17 === 'HORIZONTAL' && (ix.faultTimer ?? 0) > 0 && engine.pccOverrideSignalId !== ix.id) {
+          ix.violationLogged = true;
+          const dispFault = resolveR17DisplayAspect(ix.r17, ix.faultTimer, ix.faultMode);
+          const check = evaluateR17FaultPassageRule({
+            displayAspect: dispFault,
+            speedKmh: engine.tram.speedKmh,
+            hazardsOn: Boolean(engine.tram.hazardsOn),
+            madeFullStop: Boolean(ix.faultFullStopMade),
+          });
+          if (!check.compliant) {
+            engine.telemetry.r17Infractions += 1;
+            engine.pushToast(
+              `Franchissement dégradé non conforme (${ix.name}) : ${check.reason}.`,
+              'WARNING'
+            );
+          } else {
+            engine.pushToast(
+              dispFault === 'DARK'
+                ? `Signal éteint franchi conformément (${ix.name}) : arrêt + feux de détresse + ≤ 10 km/h.`
+                : `Disque clignotant franchi conformément (${ix.name}) : feux de détresse + ≤ 10 km/h.`,
+              'INFO'
+            );
+          }
         } else if (
           ix.r17 === 'HORIZONTAL' &&
           engine.pccOverrideSignalId !== ix.id &&
@@ -2303,6 +2366,29 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             engine.pushToast(
               `Franchissement disque R17 voie 2 (${ix.name}) hors tolérance d'arrêt — infraction consignée.`,
               'WARNING'
+            );
+          }
+        } else if (justCrossedRev && ix.r17Rev === 'HORIZONTAL' && (ix.faultTimer ?? 0) > 0 && engine.pccOverrideSignalId !== ix.id) {
+          ix.violationLogged = true;
+          const dispFault = resolveR17DisplayAspect(ix.r17Rev, ix.faultTimer, ix.faultMode);
+          const check = evaluateR17FaultPassageRule({
+            displayAspect: dispFault,
+            speedKmh: engine.tram.speedKmh,
+            hazardsOn: Boolean(engine.tram.hazardsOn),
+            madeFullStop: Boolean(ix.faultFullStopMade),
+          });
+          if (!check.compliant) {
+            engine.telemetry.r17Infractions += 1;
+            engine.pushToast(
+              `Franchissement dégradé voie 2 non conforme (${ix.name}) : ${check.reason}.`,
+              'WARNING'
+            );
+          } else {
+            engine.pushToast(
+              dispFault === 'DARK'
+                ? `Signal éteint voie 2 franchi conformément (${ix.name}).`
+                : `Disque clignotant voie 2 franchi conformément (${ix.name}).`,
+              'INFO'
             );
           }
         } else if (justCrossedRev && ix.r17Rev === 'HORIZONTAL' && engine.pccOverrideSignalId !== ix.id) {

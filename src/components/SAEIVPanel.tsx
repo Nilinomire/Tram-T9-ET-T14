@@ -424,6 +424,22 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
         };
       }
       if (tram.doorState === 'CLOSED' && atPlatformStation.served) {
+        if (snapshot.nextIntersection?.displayAspect === 'DARK') {
+          return {
+            tone: 'amber',
+            header: 'R17 ÉTEINT',
+            value: 'STOP · ≤ 10',
+            sub: 'Détresse + arrêt',
+          };
+        }
+        if (snapshot.nextIntersection?.displayAspect === 'FLASHING_DISC') {
+          return {
+            tone: 'amber',
+            header: 'DISQUE CLIGN.',
+            value: '≤ 10 KM/H',
+            sub: 'Feux détresse',
+          };
+        }
         if (snapshot.nextIntersection?.r17 === 'HORIZONTAL') {
           return {
             tone: 'amber',

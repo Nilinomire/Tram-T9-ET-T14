@@ -285,3 +285,56 @@ Centralisés dans le module pur testable **`src/sim/immersionPhysics.ts`** (couv
 ### Rendu chromatique cabine & halos lumineux
 - Les halos (`drawLightBloom` / `getGlowSprite` dans `CabViewRenderer.ts`) conservent fidèlement la teinte émise (`blue`, `red`, `amber`, `orange`, `green`, `cyan`, `yellow`, `warm`, `white`) via composition `'source-over'` + cœur `'screen'` sans voile blanc en cabine.
 
+---
+
+## 11. Signalisation R17 / R18 / SAC / R25 (Île-de-France / T9)
+
+Référentiels réglementaires modélisés : **IISR 6e partie**, **Arrêté du 24 novembre 1967**, recommandations **CEREMA** et **STRMTG**, exploitation tramway **Île-de-France / T9**.
+
+### 11.1 Optiques et ordres d'allumage (de haut en bas)
+- **Tête R17** (`trackAndSignalsRenderer.ts`, `OverheadMapRenderer.ts`) :
+  1. **Haut — Barre horizontale blanche** : arrêt absolu (équivalent feu rouge).
+  2. **Milieu — Disque blanc** :
+     - **Fixe** : arrêt si possible (équivalent feu jaune, 4 s à la fermeture automatique dans `getAutoCloseStage`).
+     - **Clignotant (`FLASHING_DISC`, ~1,2 Hz)** : dérangement carrefour / armoire SLT — franchissement en marche à vue **≤ 10 km/h + feux de détresse**, **sans arrêt obligatoire**.
+  3. **Bas — Barre verticale blanche** : voie libre tout droit (équivalent feu vert).
+- **Signal éteint (`DARK`)** : perte d'alimentation générale (toutes optiques R17 et SAC éteintes) — **arrêt strict obligatoire (type Stop)**, **feux de détresse**, puis franchissement en marche à vue **≤ 10 km/h**.
+- **Tête R18 / aiguillage (`drawTerminusSwitchSignalImpl`, `drawTiroirEntrySignalImpl`, `drawTiroirShuntSignalImpl`, `drawOrlyDepotSignalImpl`)** : barre rouge horizontale (fermé), barre verte verticale (voie directe), barre orange oblique gauche `\` ou droite `/` (itinéraire dévié verrouillé).
+
+### 11.2 Caisson SAC (Système d'Aide à la Conduite)
+- **Losange orange (`◇`)** : *prise en compte (PEC)* — rame détectée sur boucle inductive, demande de priorité enregistrée auprès du contrôleur SLT.
+- **Point d'exclamation bleu (`!`)** : *annonce* — changement imminent (**3 s / 3× avant ouverture**, **4 s / 4× avant fermeture**).
+- Les couleurs du mini-indicateur sur `OverheadMapRenderer.ts` sont désormais strictement alignées avec la tête 3D et la norme réelle (losange `#F97316` orange, `!` `#60A5FA` bleu).
+
+### 11.3 Traversées piétonnes R25 et temps de dégagement STRMTG
+- **Signal R25** : deux feux rouges superposés (silhouette piéton rouge + mention `STOP` clignotante), **jamais de bonhomme vert** ; caisson éteint au repos et **balise sonore** (capot haut-parleur modélisé sur le mât).
+- **Temps de dégagement (`computeR17ClearanceSec`)** : basé sur la vitesse de référence **STRMTG = 10 m/s** (`(largeurCarrefour + longueurRame) / 10`).
+
+### 11.4 Matrice d'orientation vérifiée de TOUS les signaux d'aiguillage T9
+Les extrémités des barres obliques sont calculées par la fonction pure **`computeSwitchSignalBarEndpoints(faceDir, direction, barHalf)`** (`src/sim/signalStateMachine.ts`) :
+- `faceDir = -1` (Cabine A, regard `+s`) : `+x` monde = droite écran.
+- `faceDir = +1` (Cabine B, regard `-s`) : `+x` monde = gauche écran.
+
+| Signal | Position `s` | `faceDir` | Géométrie réelle devant le mât | Aspect ouvert affiché |
+| :--- | :--- | :---: | :--- | :--- |
+| `terminusSwitch` | `termS - 76` | `-1` | `x: 0 → -3,6` (gauche) | Orange **`\`** (`LEFT`) / Vert **`\|`** |
+| `originSwitch` | `origS + 54` | `+1` | `x: -3,6 → 0` (gauche vu Cab B) | Orange **`\`** (`LEFT`) / Vert **`\|`** |
+| Bretelle provisoire Vo1 | `co.vo1SignalS` | `-1` | `x: 0 → -3,6` | Orange **`\`** (`LEFT`) / Vert **`\|`** |
+| Bretelle provisoire Vo2 | `co.vo2SignalS` | `+1` | `x: -3,6 → 0` | Orange **`\`** (`LEFT`) / Vert **`\|`** |
+| Entrée tiroir terminus | `physEndS + 11` | `-1` | T1 `x=0` droit ; T2 `0 → -3,6` gauche | T1 Vert **`\|`** ; T2 Orange **`\`** |
+| Entrée tiroir origine | `origS - 57` | `+1` | T1 `x=-3,6` droit ; T2 `-3,6 → 0` gauche | T1 Vert **`\|`** ; T2 Orange **`\`** |
+| Sortie tiroir terminus T1 | `physEndS + 90` | `+1` | `s: +90 → +52` droit sur `x=0` | Vert **`\|`** (`STRAIGHT`) |
+| Sortie tiroir terminus T2 | `physEndS + 90` | `+1` | `s: +86 → +52` converge `-3,6 → 0` (gauche Cab B) | Orange **`\`** (`LEFT`) |
+| Sortie tiroir origine T1 | `origS - 144` | `-1` | `s: -144 → -106` droit sur `x=-3,6` | Vert **`\|`** (`STRAIGHT`) |
+| Sortie tiroir origine T2 | `origS - 144` | `-1` | `s: -140 → -106` converge `0 → -3,6` (gauche Cab A) | Orange **`\`** (`LEFT`) |
+| Dépôt d'Orly (Sud) | `orlyS + 168` | `-1` | Dépôt `0 → +4,0` (droite) ; Ligne droite | Dépôt Orange **`/`** ; Ligne Vert **`\|`** |
+| Dépôt d'Orly (Nord) | `orlyS - 220` | `+1` | Dépôt `-3,6 → -7,6` (droite Cab B) ; Ligne droite | Dépôt Orange **`/`** ; Ligne Vert **`\|`** |
+
+### 11.5 Détails d'immersion signalisation ajoutés
+- Socles béton et casquettes pare-soleil 3D sur les mâts R17 et signaux d'aiguillage.
+- Plaques d'identification déterministes style réseau T9 (`formatR17SignalPlaqueId` : `C-xx.1`, `S-xx.2`, `E-xx.1`, `G-xx.1`, `R25-xx.1`).
+- Lignes d'effet de signal blanches et boucles inductives de détection dessinées entre les rails devant les mâts R17/R25.
+- Armoires SLT de régulation carrefour avec voyant d'alimentation (vert nominal, ambre dérangement `FLASHING_DISC`, éteint en panne `DARK`).
+- Voyants bleus de contrôle de lame verrouillée sur les moteurs d'aiguillage au sol.
+- Capot de balise sonore piétonne sur les mâts R25.
+- Contrôle réglementaire automatique (`evaluateR17FaultPassageRule`) + rappel unique à l'approche + affichage dynamique sur `SAEIVPanel.tsx`.

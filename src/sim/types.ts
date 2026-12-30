@@ -79,6 +79,8 @@ export type DoorSide = 'LEFT' | 'RIGHT';
 export type DoorState = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING';
 
 export type R17Aspect = 'HORIZONTAL' | 'DISC' | 'VERTICAL';
+export type R17FaultMode = 'FLASHING_DISC' | 'DARK';
+export type R17DisplayAspect = R17Aspect | R17FaultMode;
 export type TerminusSwitchAspect =
   | 'RED_HORIZONTAL'
   | 'GREEN_VERTICAL'
@@ -302,6 +304,9 @@ export interface IntersectionState {
   violationLogged: boolean;
   faultTimer?: number;
   faultReason?: string | null;
+  faultMode?: R17FaultMode | null;
+  faultRuleWarned?: boolean;
+  faultFullStopMade?: boolean;
   openDurationSec?: number;
   sacExclamationActive?: boolean;
   preOpenTimer?: number;
@@ -954,6 +959,8 @@ export interface SimulationSnapshot {
     name: string;
     distanceM: number;
     r17: R17Aspect;
+    displayAspect?: R17DisplayAspect;
+    faultMode?: R17FaultMode | null;
     sacDiamond: boolean;
     sacDiamondLit: boolean;
     sacExclamation: boolean;

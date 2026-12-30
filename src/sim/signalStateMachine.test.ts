@@ -15,6 +15,12 @@ import {
   shouldResetSignalOnRearClear,
   resolveParallelVehicleFace,
   resolveScreenVehicleDir,
+  rollR17FaultMode,
+  resolveR17DisplayAspect,
+  computeR17ClearanceSec,
+  evaluateR17FaultPassageRule,
+  computeSwitchSignalBarEndpoints,
+  formatR17SignalPlaqueId,
 } from './signalStateMachine';
 
 test('distance de détection aléatoire entre 70 et 100 m inclus', () => {
@@ -221,3 +227,94 @@ test('orientation écran des véhicules transversaux : inversée correctement en
   assert.equal(walkingRight.faceSign, -1);
   assert.equal(walkingRight.foreshorten, 1);
 });
+
+test('modes dégradés R17 : disque clignotant et signal éteint + règles IISR/STRMTG', () => {
+  assert.equal(rollR17FaultMode(() => 0.1), 'FLASHING_DISC');
+  assert.equal(rollR17FaultMode(() => 0.8), 'DARK');
+
+  assert.equal(resolveR17DisplayAspect('HORIZONTAL', 0, 'DARK'), 'HORIZONTAL');
+  assert.equal(resolveR17DisplayAspect('HORIZONTAL', 10, 'FLASHING_DISC'), 'FLASHING_DISC');
+  assert.equal(resolveR17DisplayAspect('HORIZONTAL', 10, 'DARK'), 'DARK');
+  assert.equal(resolveR17DisplayAspect('HORIZONTAL', 10, null), 'FLASHING_DISC');
+
+  // Disque clignotant : <= 10 km/h (tolérance 12) + feux de détresse, sans arrêt obligatoire
+  assert.equal(
+    evaluateR17FaultPassageRule({
+      displayAspect: 'FLASHING_DISC',
+      speedKmh: 9,
+      hazardsOn: true,
+      madeFullStop: false,
+    }).compliant,
+    true
+  );
+  const discTooFast = evaluateR17FaultPassageRule({
+    displayAspect: 'FLASHING_DISC',
+    speedKmh: 22,
+    hazardsOn: false,
+    madeFullStop: false,
+  });
+  assert.equal(discTooFast.compliant, false);
+  assert.equal(discTooFast.requiresFullStop, false);
+  assert.ok(discTooFast.reason?.includes('feux de détresse'));
+
+  // Signal éteint : arrêt strict obligatoire + feux de détresse + <= 10 km/h
+  assert.equal(
+    evaluateR17FaultPassageRule({
+      displayAspect: 'DARK',
+      speedKmh: 8,
+      hazardsOn: true,
+      madeFullStop: true,
+    }).compliant,
+    true
+  );
+  const darkNoStop = evaluateR17FaultPassageRule({
+    displayAspect: 'DARK',
+    speedKmh: 8,
+    hazardsOn: true,
+    madeFullStop: false,
+  });
+  assert.equal(darkNoStop.compliant, false);
+  assert.equal(darkNoStop.requiresFullStop, true);
+  assert.ok(darkNoStop.reason?.includes('arrêt strict'));
+});
+
+test('temps de dégagement STRMTG à 10 m/s', () => {
+  assert.equal(computeR17ClearanceSec(15, 45), 6.0);
+  assert.equal(computeR17ClearanceSec(10, 42), 5.2);
+});
+
+test('orientation écran exacte des signaux d aiguillage T9 (Cabine A et Cabine B)', () => {
+  // En Cabine A (faceDir=-1), +x monde = droite écran -> LEFT (\) a x1 < x0 et y1 > y0
+  const cabALeft = computeSwitchSignalBarEndpoints(-1, 'LEFT', 1);
+  assert.ok(cabALeft.x1 < cabALeft.x0 && cabALeft.y1 > cabALeft.y0);
+
+  // En Cabine A (faceDir=-1), RIGHT (/) a x1 > x0 et y1 > y0
+  const cabARight = computeSwitchSignalBarEndpoints(-1, 'RIGHT', 1);
+  assert.ok(cabARight.x1 > cabARight.x0 && cabARight.y1 > cabARight.y0);
+
+  // En Cabine B (faceDir=+1), +x monde = gauche écran -> LEFT (\) a x1 > x0 et y1 > y0
+  const cabBLeft = computeSwitchSignalBarEndpoints(1, 'LEFT', 1);
+  assert.ok(cabBLeft.x1 > cabBLeft.x0 && cabBLeft.y1 > cabBLeft.y0);
+
+  // En Cabine B (faceDir=+1), RIGHT (/) a x1 < x0 et y1 > y0
+  const cabBRight = computeSwitchSignalBarEndpoints(1, 'RIGHT', 1);
+  assert.ok(cabBRight.x1 < cabBRight.x0 && cabBRight.y1 > cabBRight.y0);
+
+  // Barre droite (|) et arrêt (—) invariantes
+  assert.deepEqual(computeSwitchSignalBarEndpoints(-1, 'STRAIGHT', 1), { x0: 0, y0: -1, x1: 0, y1: 1 });
+  assert.deepEqual(computeSwitchSignalBarEndpoints(1, 'STRAIGHT', 1), { x0: 0, y0: -1, x1: 0, y1: 1 });
+  assert.deepEqual(computeSwitchSignalBarEndpoints(-1, 'STOP', 1), { x0: -1, y0: 0, x1: 1, y1: 0 });
+  assert.deepEqual(computeSwitchSignalBarEndpoints(1, 'STOP', 1), { x0: -1, y0: 0, x1: 1, y1: 0 });
+});
+
+test('formatage déterministe des plaques d identification des mâts R17', () => {
+  const c1 = formatR17SignalPlaqueId({ id: 'ix-test-1', kind: 'INTERSECTION' }, false);
+  const c2 = formatR17SignalPlaqueId({ id: 'ix-test-1', kind: 'INTERSECTION' }, true);
+  assert.match(c1, /^C-\d{2}\.1$/);
+  assert.match(c2, /^C-\d{2}\.2$/);
+  assert.match(formatR17SignalPlaqueId({ id: 'exit-1', kind: 'STATION_EXIT' }), /^S-\d{2}\.1$/);
+  assert.match(formatR17SignalPlaqueId({ id: 'ent-1', kind: 'STATION_ENTRY' }), /^E-\d{2}\.1$/);
+  assert.match(formatR17SignalPlaqueId({ id: 'r25-1', kind: 'PEDESTRIAN_R25' }), /^R25-\d{2}\.1$/);
+  assert.match(formatR17SignalPlaqueId({ id: 'pn-1', kind: 'INTERSECTION', isLevelCrossing: true }), /^PN-\d{2}$/);
+});
+

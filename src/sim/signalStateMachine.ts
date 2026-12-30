@@ -329,3 +329,169 @@ export function resolveScreenVehicleDir(
     foreshorten: Math.max(0.45, Math.abs(screenDx)),
   };
 }
+
+// --- Signalisation avancée R17 / R18 / SAC (IISR 6e partie, STRMTG, Île-de-France T9) ---
+
+export type R17FaultKind = 'FLASHING_DISC' | 'DARK';
+export type R17EffectiveAspect = 'HORIZONTAL' | 'DISC' | 'VERTICAL' | R17FaultKind;
+export type SwitchBarDirection = 'STOP' | 'STRAIGHT' | 'LEFT' | 'RIGHT';
+
+export const R17_DEGRADED_MAX_KMH = 10;
+export const R17_DEGRADED_TOLERANCE_KMH = 12;
+export const STRMTG_REF_SPEED_MS = 10.0;
+export const R17_FLASHING_DISC_PERIOD_MS = 840; // ~1,2 Hz (cycle 50 % allumé / 50 % éteint)
+
+/**
+ * Tire le mode de dérangement réaliste d'un signal R17 en panne :
+ *  - ~65 % : Disque clignotant (dérangement carrefour — franchissement ≤ 10 km/h + feux de détresse sans arrêt obligatoire).
+ *  - ~35 % : Signal éteint (panne d'alimentation — arrêt strict obligatoire type Stop, feux de détresse, ≤ 10 km/h).
+ */
+export function rollR17FaultMode(rng: () => number = Math.random): R17FaultKind {
+  return rng() < 0.65 ? 'FLASHING_DISC' : 'DARK';
+}
+
+/**
+ * Retourne l'aspect réellement affiché sur la tête R17 compte tenu d'une éventuelle panne active.
+ */
+export function resolveR17DisplayAspect(
+  baseAspect: 'HORIZONTAL' | 'DISC' | 'VERTICAL',
+  faultTimerSec: number | undefined,
+  faultMode?: R17FaultKind | null
+): R17EffectiveAspect {
+  if ((faultTimerSec ?? 0) > 0) {
+    return faultMode === 'DARK' ? 'DARK' : 'FLASHING_DISC';
+  }
+  return baseAspect;
+}
+
+/**
+ * Calcule le temps de dégagement réglementaire (Td) d'un carrefour tramway
+ * selon la vitesse de référence STRMTG de 10 m/s.
+ */
+export function computeR17ClearanceSec(crossingWidthM: number, tramLengthM = 45): number {
+  const safeWidth = Math.max(0, crossingWidthM);
+  const safeLen = Math.max(0, tramLengthM);
+  return (safeWidth + safeLen) / STRMTG_REF_SPEED_MS;
+}
+
+/**
+ * Vérifie le respect de la réglementation Île-de-France / IISR 6e partie lors du franchissement
+ * d'un signal R17 en mode dégradé (disque clignotant ou signal éteint).
+ */
+export function evaluateR17FaultPassageRule(params: {
+  displayAspect: R17EffectiveAspect;
+  speedKmh: number;
+  hazardsOn: boolean;
+  madeFullStop: boolean;
+}): {
+  isFaultMode: boolean;
+  compliant: boolean;
+  reason: string | null;
+  requiresFullStop: boolean;
+  maxSpeedKmh: number;
+} {
+  const { displayAspect, speedKmh, hazardsOn, madeFullStop } = params;
+  if (displayAspect !== 'FLASHING_DISC' && displayAspect !== 'DARK') {
+    return {
+      isFaultMode: false,
+      compliant: true,
+      reason: null,
+      requiresFullStop: false,
+      maxSpeedKmh: Infinity,
+    };
+  }
+  const requiresFullStop = displayAspect === 'DARK';
+  const issues: string[] = [];
+  if (requiresFullStop && !madeFullStop) {
+    issues.push('arrêt strict non marqué');
+  }
+  if (!hazardsOn) {
+    issues.push('feux de détresse éteints');
+  }
+  if (speedKmh > R17_DEGRADED_TOLERANCE_KMH) {
+    issues.push(`${Math.round(speedKmh)} km/h (max ${R17_DEGRADED_MAX_KMH} km/h)`);
+  }
+  return {
+    isFaultMode: true,
+    compliant: issues.length === 0,
+    reason: issues.length > 0 ? issues.join(' · ') : null,
+    requiresFullStop,
+    maxSpeedKmh: R17_DEGRADED_MAX_KMH,
+  };
+}
+
+/**
+ * Calcule les extrémités locales (x0, y0) -> (x1, y1) d'une barre lumineuse de signal d'aiguillage
+ * (R18 / manœuvre tiroir / dépôt) en tenant compte de l'orientation du mât :
+ *  - faceDir = -1 (vu en Cabine A, regard vers +s) : +x monde = DROITE écran.
+ *  - faceDir = +1 (vu en Cabine B, regard vers -s) : +x monde = GAUCHE écran.
+ * Ainsi :
+ *  - LEFT  (\) penche toujours en haut à GAUCHE à l'écran,
+ *  - RIGHT (/) penche toujours en haut à DROITE à l'écran.
+ */
+export function computeSwitchSignalBarEndpoints(
+  faceDir: 1 | -1,
+  direction: SwitchBarDirection,
+  barHalf = 0.21
+): { x0: number; y0: number; x1: number; y1: number } {
+  if (direction === 'STOP') {
+    return { x0: -barHalf, y0: 0, x1: barHalf, y1: 0 };
+  }
+  if (direction === 'STRAIGHT') {
+    return { x0: 0, y0: -barHalf, x1: 0, y1: barHalf };
+  }
+  const d = barHalf * 0.85;
+  const screenRightWorldSign = faceDir === -1 ? 1 : -1;
+  if (direction === 'RIGHT') {
+    // Barre oblique / : bas-gauche -> haut-droite à l'écran
+    return {
+      x0: -screenRightWorldSign * d,
+      y0: -d,
+      x1: screenRightWorldSign * d,
+      y1: d,
+    };
+  }
+  // LEFT : barre oblique \ : bas-droite -> haut-gauche à l'écran
+  return {
+    x0: screenRightWorldSign * d,
+    y0: -d,
+    x1: -screenRightWorldSign * d,
+    y1: d,
+  };
+}
+
+/**
+ * Formate un identifiant de plaque d'identification réaliste pour un mât R17 (style réseau T9 ÎDF).
+ */
+export function formatR17SignalPlaqueId(ix: {
+  id: string;
+  kind: string;
+  isRoundabout?: boolean;
+  isT3aCrossing?: boolean;
+  isLevelCrossing?: boolean;
+}, reverseTrack = false): string {
+  const prefix = ix.isT3aCrossing
+    ? 'J'
+    : ix.isLevelCrossing
+      ? 'PN'
+      : ix.isRoundabout
+        ? 'G'
+        : ix.kind === 'PEDESTRIAN_R25'
+          ? 'R25'
+          : ix.kind === 'STATION_EXIT'
+            ? 'S'
+            : ix.kind === 'STATION_ENTRY'
+              ? 'E'
+              : ix.kind === 'SPACING_SWITCH'
+                ? 'A'
+                : 'C';
+  // Extrait un hash numérique déterministe court (01..99) depuis l'identifiant
+  let hash = 0;
+  for (let i = 0; i < ix.id.length; i++) {
+    hash = (hash * 31 + ix.id.charCodeAt(i)) % 97;
+  }
+  const num = String((hash % 98) + 1).padStart(2, '0');
+  const trackTag = reverseTrack ? '2' : '1';
+  return `${prefix}-${num}${ix.isLevelCrossing ? '' : `.${trackTag}`}`;
+}
+

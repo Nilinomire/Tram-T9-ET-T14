@@ -59,6 +59,7 @@ import {
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
+  rollR17FaultMode,
   rollR25Sequence,
   rollSignalDetectionRangeM,
   rollSignalOpenDurationSec,
@@ -806,11 +807,17 @@ export function spawnBackgroundRadioIncidentImpl(engine: TramSimulationEngine, f
       if (targetIx) {
         engine.activeIncidentTargetIxId = targetIx.id;
         targetIx.faultTimer = 55;
-        targetIx.faultReason = 'Défaut armoire SLT / R17';
+        targetIx.faultMode = rollR17FaultMode();
+        targetIx.faultRuleWarned = false;
+        targetIx.faultFullStopMade = false;
+        targetIx.faultReason =
+          targetIx.faultMode === 'DARK'
+            ? 'Signal R17 éteint (défaut alimentation armoire SLT)'
+            : 'Signal R17 disque clignotant (défaut armoire SLT)';
         targetIx.r17 = 'HORIZONTAL';
         targetIx.phase = 'ROAD_GREEN';
-        targetIx.loopTriggered = true;
-        targetIx.sacDiamond = true;
+        targetIx.loopTriggered = targetIx.faultMode !== 'DARK';
+        targetIx.sacDiamond = targetIx.faultMode !== 'DARK';
         targetIxDistanceM = Math.max(10, Math.round(targetIx.s - engine.tram.s));
       }
     } else if (kind === 'DEFAUT_PORTE') {
