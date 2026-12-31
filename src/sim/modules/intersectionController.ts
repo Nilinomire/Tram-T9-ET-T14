@@ -55,6 +55,12 @@ import {
   getAutoCloseStage,
   getCarPhaseFromRemainingWait,
   isPreOpenExclamationActive,
+  shouldShowPreOpenExclamation,
+  SIGNAL_OPEN_MIN_SEC,
+  SIGNAL_OPEN_MAX_SEC,
+  SIGNAL_CLOSE_TOTAL_SEC,
+  STATION_ENTRY_DETECT_RANGE_M,
+  SPACING_SWITCH_DETECT_RANGE_M,
   rollR17FaultMode,
   resolveR17DisplayAspect,
   evaluateR17FaultPassageRule,
@@ -492,19 +498,25 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         (ix.kind === 'STATION_EXIT' || ix.kind === 'STATION_ENTRY' || ix.kind === 'SPACING_SWITCH') &&
         ix.s >= diagOrigAnchorS - 55 &&
         ix.s <= diagOrigAnchorS + 30;
+      const pureRailDetectRange =
+        ix.kind === 'STATION_ENTRY'
+          ? STATION_ENTRY_DETECT_RANGE_M
+          : SPACING_SWITCH_DETECT_RANGE_M;
       const closeTriggerRange =
         ix.kind === 'STATION_EXIT'
           ? 20
           : ix.isLevelCrossing
             ? Math.max(165, ix.loopRangeM * 0.92)
-            : ix.loopRangeM;
+            : isPureRailSignal
+              ? Math.max(ix.loopRangeM, pureRailDetectRange)
+              : ix.loopRangeM;
       const anticipatedRange =
         ix.kind === 'STATION_EXIT'
           ? 20
           : ix.isLevelCrossing
             ? Math.max(175, ix.loopRangeM)
             : isPureRailSignal
-              ? Math.max(ix.loopRangeM, 110)
+              ? Math.max(ix.loopRangeM, pureRailDetectRange)
               : ix.loopRangeM;
 
       const playerUnattendedParked =
@@ -558,7 +570,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         ix.kind === 'STATION_EXIT'
           ? 20
           : isPureRailSignal
-            ? Math.max(ix.loopRangeM, 110)
+            ? Math.max(ix.loopRangeM, pureRailDetectRange)
             : ix.loopRangeM;
       const aheadLowBound = loopLowBound;
       let aheadInApproach = false;
@@ -627,7 +639,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           : ix.isLevelCrossing
             ? Math.max(165, ix.loopRangeM * 0.92)
             : isPureRailSignal
-              ? Math.max(ix.loopRangeM, 110)
+              ? Math.max(ix.loopRangeM, pureRailDetectRange)
               : ix.loopRangeM;
       const cabBInOppApproach =
         cabBOnTrack2 &&
@@ -1061,8 +1073,8 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           !bypassTrack1ForDivertedPlayer &&
           !playerUnattendedParked &&
           !engine.tram.onDepartureTrack &&
-          Math.abs(cabPos.cabAX) < 1.8 &&
-          dist <= 125 &&
+          Math.abs(cabPos.cabAX) < 2.2 &&
+          dist <= pureRailDetectRange &&
           dist >= -6;
         const track1DemandActive = playerRequestingTrack1 || aheadRequestingTrack1;
         let singleTrackLocked = false;
@@ -1093,15 +1105,25 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             (engine.tram.speedMs > 1.0 || dist <= 22)) ||
           aheadCloseMoving;
 
-        if (!track1DemandActive && !crossingTrack1) {
+        // Réarmement automatique fiable (sans devoir sonner le gong sur un Canton/Aiguille ou à vitesse > x6)
+        if (
+          !track1DemandActive && !crossingTrack1 ||
+          (ix.timedOutAwaitingRedetect &&
+            !playerPassedEntryMast &&
+            ((playerRequestingTrack1 && (engine.tram.speedMs > 0.6 || dist <= 65 || engine.sandbox.timeScale > 6)) ||
+              aheadCloseMoving))
+        ) {
           ix.timedOutAwaitingRedetect = false;
         }
 
         let sacDiamond1 = false;
         let sacExcl1 = false;
         let sacExclActive1 = false;
+        const defaultOpenDur = (SIGNAL_OPEN_MIN_SEC + SIGNAL_OPEN_MAX_SEC) * 0.5;
+        const holdBeforeCloseOffset = SIGNAL_CLOSE_TOTAL_SEC + 0.1;
 
         if (ix.r17 === 'VERTICAL' || ix.r17 === 'DISC') {
+          sacDiamond1 = false;
           const forceCloseEntryOrHazard =
             playerPassedEntryMast ||
             hazardNearIx ||
@@ -1119,15 +1141,17 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           } else {
             ix.tramActiveElapsed += dt;
             const openDur1 =
-              ix.openDurationSec && ix.openDurationSec >= 12 && ix.openDurationSec <= 14
+              ix.openDurationSec &&
+              ix.openDurationSec >= SIGNAL_OPEN_MIN_SEC &&
+              ix.openDurationSec <= SIGNAL_OPEN_MAX_SEC
                 ? ix.openDurationSec
-                : 13.0;
+                : defaultOpenDur;
             if (
               (crossingTrack1 || closeMovingTrack1) &&
-              ix.tramActiveElapsed >= openDur1 - 8.1 &&
+              ix.tramActiveElapsed >= Math.max(0, openDur1 - holdBeforeCloseOffset) &&
               ix.r17 === 'VERTICAL'
             ) {
-              ix.tramActiveElapsed = openDur1 - 8.1;
+              ix.tramActiveElapsed = Math.max(0, openDur1 - holdBeforeCloseOffset);
             }
             const closeStage1 = getAutoCloseStage(ix.tramActiveElapsed, openDur1);
             if (closeStage1.stage === 'OPEN') {
@@ -1164,6 +1188,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.tramActiveElapsed = 0;
             ix.diamondDuration = undefined;
             ix.diamondElapsed = undefined;
+            sacDiamond1 = false;
           } else {
             if (ix.diamondDuration == null || ix.diamondDuration <= 0) {
               ix.diamondDuration =
@@ -1178,12 +1203,22 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
             const rem1 = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
             sacDiamond1 = true;
-            const inLast3s1 = isPreOpenExclamationActive(rem1);
-            if (inLast3s1 && !wasExcl1Prev && !wasExcl2Prev) {
+            // Entrée station : ◇ s'allume de loin (155 m), ! uniquement quand la rame se rapproche (<= 95 m)
+            const nearestTrack1Dist = playerRequestingTrack1
+              ? dist
+              : aheadCloseMoving
+                ? 40
+                : 120;
+            const showExcl1 = shouldShowPreOpenExclamation(
+              rem1,
+              nearestTrack1Dist,
+              ix.kind === 'STATION_ENTRY'
+            );
+            if (showExcl1 && !wasExcl1Prev && !wasExcl2Prev) {
               ix.sacBlinkPhase = 0;
             }
-            sacExclActive1 = inLast3s1;
-            sacExcl1 = inLast3s1 && ix.sacBlinkPhase < 0.5;
+            sacExclActive1 = showExcl1;
+            sacExcl1 = showExcl1 && ix.sacBlinkPhase < 0.5;
             ix.preOpenTimer = rem1;
             if (rem1 <= 0) {
               ix.r17 = 'VERTICAL';
@@ -1216,7 +1251,12 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         let sacExcl2 = false;
         let sacExclActive2 = false;
         const track2DemandActive = track2OppApproaching || cabBInOppApproach;
-        if (!track2DemandActive && !oppInBox) {
+        if (
+          (!track2DemandActive && !oppInBox) ||
+          (ix.timedOutAwaitingRedetectRev &&
+            ((cabBInOppApproach && (engine.tram.speedMs > 0.6 || engine.tram.s - ix.s <= 65 || engine.sandbox.timeScale > 6)) ||
+              oppCloseMoving))
+        ) {
           ix.timedOutAwaitingRedetectRev = false;
         }
 
@@ -1365,6 +1405,8 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             (engine.tram.speedMs > 1.0 || engine.tram.s - ix.s <= 22));
 
         if (ix.r17Rev === 'VERTICAL' || ix.r17Rev === 'DISC') {
+          // Règle réelle R17/SAC : le losange ◇ s'éteint IMMÉDIATEMENT dès l'ouverture (VERTICAL/DISC)
+          sacDiamond2 = false;
           const revMustDrop =
             hazardNearIx ||
             (!oppCrossingNow && (track2BlockOccupied || (isTrack2StationExit && !canOpenTrack2)));
@@ -1381,15 +1423,17 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
               ix.tramActiveRevElapsed = (ix.tramActiveRevElapsed ?? 0) + dt;
             }
             const openDur2 =
-              ix.openDurationRevSec && ix.openDurationRevSec >= 12 && ix.openDurationRevSec <= 14
+              ix.openDurationRevSec &&
+              ix.openDurationRevSec >= SIGNAL_OPEN_MIN_SEC &&
+              ix.openDurationRevSec <= SIGNAL_OPEN_MAX_SEC
                 ? ix.openDurationRevSec
-                : 13.0;
+                : defaultOpenDur;
             if (
               (oppCrossingNow || closeMovingTrack2) &&
-              ix.tramActiveRevElapsed >= openDur2 - 8.1 &&
+              ix.tramActiveRevElapsed >= Math.max(0, openDur2 - holdBeforeCloseOffset) &&
               ix.r17Rev === 'VERTICAL'
             ) {
-              ix.tramActiveRevElapsed = openDur2 - 8.1;
+              ix.tramActiveRevElapsed = Math.max(0, openDur2 - holdBeforeCloseOffset);
             }
             const closeStage2 = getAutoCloseStage(ix.tramActiveRevElapsed, openDur2);
             if (closeStage2.stage === 'OPEN') {
@@ -1422,6 +1466,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.tramActiveRevElapsed = 0;
             ix.diamondDurationRev = undefined;
             ix.diamondElapsedRev = undefined;
+            sacDiamond2 = false;
           } else {
             if (ix.diamondDurationRev == null || ix.diamondDurationRev <= 0) {
               ix.diamondDurationRev = isTrack2StationExit
@@ -1478,6 +1523,13 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
           }
         }
 
+        // Garantie stricte : aucun losange ◇ ne reste allumé une fois le signal ouvert (VERTICAL ou DISC)
+        if (ix.r17 !== 'HORIZONTAL') {
+          sacDiamond1 = false;
+        }
+        if (ix.r17Rev !== 'HORIZONTAL') {
+          sacDiamond2 = false;
+        }
         ix.loopTriggered = sacDiamond1 || sacDiamond2 || ix.r17 !== 'HORIZONTAL' || ix.r17Rev !== 'HORIZONTAL';
         ix.sacDiamond = sacDiamond1;
         ix.sacDiamondRev = sacDiamond2;
@@ -1639,6 +1691,13 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             ix.loopTriggered &&
             (fwdEval.playerReadyToDepart || aheadReadyToDepart || playerInBox || aheadInBox);
         } else {
+          if (
+            engine.sandbox.timeScale > 6 &&
+            ix.timedOutAwaitingRedetect &&
+            (playerCloseToTrigger || aheadInApproach || cabBInOppApproach)
+          ) {
+            ix.timedOutAwaitingRedetect = false;
+          }
           if (
             !ix.timedOutAwaitingRedetect &&
             (playerCloseToTrigger ||
@@ -1842,8 +1901,8 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
                 }
                 const barrierReadyForR17 = !ix.isLevelCrossing || (ix.barrierCloseFrac ?? 0) >= 0.9;
 
-                if (remainingWait <= 0 && !t3aBusy && barrierReadyForR17) {
-                  // Fin de waitTime : extinction immédiate ◇ et !, ouverture du R17 au VERTICAL (10 à 12 s)
+                if ((remainingWait <= 0 || (anyTramCrossingSignalOrBox && ix.kind !== 'STATION_EXIT')) && !t3aBusy && barrierReadyForR17) {
+                  // Fin de waitTime : extinction immédiate ◇ et !, ouverture du R17 au VERTICAL
                   ix.phase = 'TRAM_ACTIVE';
                   ix.r17 = 'VERTICAL';
                   if (isRoadOrPed) ix.r17Rev = 'VERTICAL';
@@ -1851,6 +1910,7 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
                   ix.phaseTimer = ix.openDurationSec;
                   ix.tramActiveElapsed = 0;
                   ix.sacDiamond = false;
+                  ix.sacDiamondRev = false;
                   ix.sacExclamation = false;
                   ix.sacExclamationActive = false;
                   ix.diamondDuration = undefined;
@@ -1993,10 +2053,15 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             if (tramRearCleared && !anyTramCrossingSignalOrBox) {
               // Un autre tramway est encore en approche : garder le signal ouvert avec une fenêtre propre
               const openDurHold =
-                ix.openDurationSec && ix.openDurationSec >= 12 && ix.openDurationSec <= 14
+                ix.openDurationSec &&
+                ix.openDurationSec >= SIGNAL_OPEN_MIN_SEC &&
+                ix.openDurationSec <= SIGNAL_OPEN_MAX_SEC
                   ? ix.openDurationSec
-                  : 13.0;
-              ix.tramActiveElapsed = Math.min(ix.tramActiveElapsed, Math.max(0, openDurHold - 8.2));
+                  : (SIGNAL_OPEN_MIN_SEC + SIGNAL_OPEN_MAX_SEC) * 0.5;
+              ix.tramActiveElapsed = Math.min(
+                ix.tramActiveElapsed,
+                Math.max(0, openDurHold - (SIGNAL_CLOSE_TOTAL_SEC + 0.2))
+              );
               ix.phase = 'TRAM_ACTIVE';
               ix.r17 = blockOccupiedByAhead ? 'HORIZONTAL' : 'VERTICAL';
               if (isRoadOrPed) {
@@ -2005,17 +2070,19 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
             }
 
             const openDur =
-              ix.openDurationSec && ix.openDurationSec >= 12 && ix.openDurationSec <= 14
+              ix.openDurationSec &&
+              ix.openDurationSec >= SIGNAL_OPEN_MIN_SEC &&
+              ix.openDurationSec <= SIGNAL_OPEN_MAX_SEC
                 ? ix.openDurationSec
-                : 13.0;
+                : (SIGNAL_OPEN_MIN_SEC + SIGNAL_OPEN_MAX_SEC) * 0.5;
 
             // Si un tram est en train de franchir activement le carrefour, maintien ouvert sans fermer dessus
             if (
               (anyTramCrossingSignalOrBox || anyCloseMovingApproach) &&
-              ix.tramActiveElapsed >= openDur - 8.1 &&
+              ix.tramActiveElapsed >= Math.max(0, openDur - (SIGNAL_CLOSE_TOTAL_SEC + 0.1)) &&
               ix.phase === 'TRAM_ACTIVE'
             ) {
-              ix.tramActiveElapsed = openDur - 8.1;
+              ix.tramActiveElapsed = Math.max(0, openDur - (SIGNAL_CLOSE_TOTAL_SEC + 0.1));
             }
 
             // Fermeture automatique : ! clignotant 4× (4 s) + disque (4 s) avant fermeture

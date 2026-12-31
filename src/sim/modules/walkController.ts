@@ -1663,6 +1663,9 @@ export function stepWalkingSimulationImpl(engine: TramSimulationEngine, dt: numb
               } else if (ix.kind === 'PEDESTRIAN') {
                 pushCircle(-2.4, sSignal, 0.2);
                 pushCircle(1.325, sSignalRev, 0.2);
+              } else if (ix.kind === 'SPACING_SWITCH' && !ix.hasSwitchIndicator && !engine.isSingleTrack) {
+                pushCircle(-7.6, sSignal, 0.22);
+                pushCircle(4.2, sSignalRev, 0.22);
               }
               for (const v of ix.vehicles) {
                 pushAABB(

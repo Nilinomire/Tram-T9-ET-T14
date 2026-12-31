@@ -23,8 +23,12 @@ import {
   formatR17SignalPlaqueId,
   canArmStationExitSignal,
   evaluateStationExitDirection,
+  shouldShowPreOpenExclamation,
+  STATION_ENTRY_EXCL_RANGE_M,
 } from './signalStateMachine';
 import { getTunnelGeometryMetrics } from './immersionPhysics';
+import { recalculateHeadwayDelaysForTrack } from './scheduleRecalc';
+import { getPlayerSaeivDirectionStatus } from './collisionProcedure';
 
 test('distance de détection aléatoire entre 70 et 100 m inclus', () => {
   assert.equal(rollSignalDetectionRangeM(() => 0), 70);
@@ -56,7 +60,7 @@ test('entrée de station : rare minimum de 3 s de losange ; espacement toujours 
 
   for (let i = 0; i < 100; i++) {
     const sw = computeSpacingSwitchWaitTimeSec();
-    assert.ok(sw >= 4.2 && sw <= 6.8, `espacement reçu ${sw}`);
+    assert.ok(sw >= 3.8 && sw <= 5.6, `espacement reçu ${sw}`);
   }
 });
 
@@ -94,24 +98,24 @@ test('séquence R25 : 85 % directe (2,5 s -> 3 s !) et 15 % différée (10 à 12
   assert.equal(delayedHigh.syncDelaySec, 12);
 });
 
-test('fermeture auto entre 12 et 14 s incluant 4 s de ! (4x) et 4 s de disque', () => {
-  assert.equal(rollSignalOpenDurationSec(() => 0), 12);
-  assert.equal(rollSignalOpenDurationSec(() => 1), 14);
+test('fermeture auto raccourcie entre 8 et 10 s incluant 2,5 s de ! et 2,0 s de disque', () => {
+  assert.equal(rollSignalOpenDurationSec(() => 0), 8);
+  assert.equal(rollSignalOpenDurationSec(() => 1), 10);
 
-  // T = 12 s : 0..4 OPEN, 4..8 WARN_EXCL (!), 8..12 DISC, >=12 CLOSED
-  assert.deepEqual(getAutoCloseStage(0, 12), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(3.99, 12), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(4.0, 12), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
-  assert.deepEqual(getAutoCloseStage(7.99, 12), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
-  assert.deepEqual(getAutoCloseStage(8.0, 12), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(11.99, 12), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(12.0, 12), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
+  // T = 8 s : 0..3.5 OPEN, 3.5..6 WARN_EXCL (!), 6..8 DISC, >=8 CLOSED
+  assert.deepEqual(getAutoCloseStage(0, 8), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(3.49, 8), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(3.5, 8), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
+  assert.deepEqual(getAutoCloseStage(5.99, 8), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
+  assert.deepEqual(getAutoCloseStage(6.0, 8), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(7.99, 8), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(8.0, 8), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
 
-  // T = 14 s : 0..6 OPEN, 6..10 WARN_EXCL, 10..14 DISC, >=14 CLOSED
-  assert.deepEqual(getAutoCloseStage(5.9, 14), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(6.0, 14), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
-  assert.deepEqual(getAutoCloseStage(10.0, 14), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
-  assert.deepEqual(getAutoCloseStage(14.0, 14), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
+  // T = 10 s : 0..5.5 OPEN, 5.5..8 WARN_EXCL, 8..10 DISC, >=10 CLOSED
+  assert.deepEqual(getAutoCloseStage(5.4, 10), { stage: 'OPEN', r17: 'VERTICAL', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(5.5, 10), { stage: 'WARN_EXCL', r17: 'VERTICAL', exclamationActive: true });
+  assert.deepEqual(getAutoCloseStage(8.0, 10), { stage: 'DISC', r17: 'DISC', exclamationActive: false });
+  assert.deepEqual(getAutoCloseStage(10.0, 10), { stage: 'CLOSED', r17: 'HORIZONTAL', exclamationActive: false });
 });
 
 test('temporisation dédiée signal de sortie de station (8 s dont 3 s avec !)', () => {
@@ -417,4 +421,46 @@ test('tunnels 3D : épaisseur non nulle et hitboxes alignées pour voie unique e
   assert.equal(singleG.centerRefX, 0);
   assert.equal(singleG.leftWall.minS, tz.startS);
   assert.equal(singleG.rightWall.maxS, tz.endS);
+});
+
+test('point d exclamation entrée de station : masqué tant que la rame est loin', () => {
+  assert.equal(shouldShowPreOpenExclamation(2.0, STATION_ENTRY_EXCL_RANGE_M + 20, true), false);
+  assert.equal(shouldShowPreOpenExclamation(2.0, STATION_ENTRY_EXCL_RANGE_M, true), true);
+  assert.equal(shouldShowPreOpenExclamation(2.0, STATION_ENTRY_EXCL_RANGE_M + 20, false), true);
+  assert.equal(shouldShowPreOpenExclamation(4.5, 40, true), false);
+});
+
+test('recalcul horaires SAEIV par intervalle : 3 min théoriques et trou de 5 min -> +2 min de retard', () => {
+  const results = recalculateHeadwayDelaysForTrack(
+    [
+      { id: 'leader', schedPosSec: 900, currentDelaySec: 0 },
+      { id: 'follower', schedPosSec: 600, currentDelaySec: 0 },
+    ],
+    180 // 3 min théoriques, écart constaté = 5 min (300 s) -> +120 s (+2 min)
+  );
+  const byId = new Map(results.map((r) => [r.id, r.newDelaySec]));
+  assert.equal(byId.get('leader'), 0);
+  assert.equal(byId.get('follower'), 120);
+
+  // Avec un leader déjà en avance (-120 s), ancrage sur le leader pour ne pas propager d'avance artificielle
+  const anchored = recalculateHeadwayDelaysForTrack(
+    [
+      { id: 'early', schedPosSec: 900, currentDelaySec: -120 },
+      { id: 'next', schedPosSec: 600, currentDelaySec: 0 },
+    ],
+    180
+  );
+  const byIdAnchored = new Map(anchored.map((r) => [r.id, r.newDelaySec]));
+  assert.equal(byIdAnchored.get('early'), -120);
+  assert.equal(byIdAnchored.get('next'), 0);
+});
+
+test('statut direction SAEIV manuel : OK, SANS_VOYAGEURS et WRONG_DIRECTION', () => {
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'COMMERCIAL_FWD', activeCab: 'A' }), 'OK');
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'COMMERCIAL_REV', activeCab: 'B' }), 'OK');
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'COMMERCIAL_FWD', activeCab: 'B' }), 'WRONG_DIRECTION');
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'COMMERCIAL_REV', activeCab: 'A' }), 'WRONG_DIRECTION');
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'SANS_VOYAGEURS', activeCab: 'A' }), 'NO_PASSENGERS');
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'COMMERCIAL_FWD', activeCab: 'B', evacuatedEmptyRun: true }), 'NO_PASSENGERS');
+  assert.equal(getPlayerSaeivDirectionStatus({ serviceMode: 'COMMERCIAL_FWD', activeCab: 'A', powered: false }), 'NO_PASSENGERS');
 });

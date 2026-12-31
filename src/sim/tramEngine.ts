@@ -12,6 +12,7 @@ import {
   getLineConfig,
   getOppositeTrackCenterOffsetForLine,
 } from './lineRegistry';
+import { getPlayerSaeivDirectionStatus } from './collisionProcedure';
 import {
   createInitialT14BranchFleet,
   stepT14BranchFleet,
@@ -95,7 +96,7 @@ import { standUpFromSeatImpl, sitBackInCabImpl, exitDriverSeatImpl, toggleSitWal
 import { computeHeadwayNeighborsImpl, roundDelayToMinuteSecImpl, computeEffectiveSpacingDelaySecImpl, computeRawPlayerScheduleDelaySecImpl, computeCurrentDelaySecondsImpl, isPlayerNoPassengersImpl, getPlayerNoPassengersDisplayImpl, isAiTramNoPassengersImpl, getAiNoPassengersDisplayImpl, getPlayerDestinationInfoImpl, findPlatformAtTramImpl, refreshStationDynamicMetaImpl, seedInitialStationPassengersImpl, serveStationArrivalImpl, updateStationVoiceAnnouncementsImpl, formatClockHhMmImpl, getCanonicalStationDestImpl, getCanonicalForwardDestImpl, getCanonicalReverseDestImpl, getOppScheduleElapsedAtImpl, getSielClockLabelImpl, computeRegulatedDepartureSecImpl, getLinePositionForRelTimeImpl, getTargetTotalFleetCountImpl, updateStationPassengersImpl, getStationSielInfoImpl } from './modules/scheduleSielController';
 import { getMaxTramAdvanceSecImpl, isTramAdvanceOver2MinImpl, hasTramRearClearedCrossingImpl, forceSignalDetectionAtCabImpl, updateIntersectionsImpl, updateIntersectionVehiclesImpl, updateTerminusSwitchImpl, updateOriginSwitchImpl, updateOrlyDepotSignalImpl, updateT3aCrossingImpl } from './modules/intersectionController';
 import { updateAntiBugWatchdogImpl, initParallelTrafficImpl, updateParallelTrafficImpl, initOppositeTramsImpl, notifyBotIncidentDecisionImpl, rollBotStationIncidentImpl, resolveBotBlockedSituationImpl, updateOppositeTramsImpl, initAheadTramsImpl, updateAheadTramsImpl } from './modules/aiTrafficController';
-import { callPccImpl, requestSignalPriorityFromPccImpl, reportCrowdToPccImpl, acknowledgePccHoldImpl, isTrafficInterruptedAtImpl, getLocalBoundingCrossoversImpl, clearLocalInterruptionStateImpl, maintainLocalParcelleTurnbacksImpl, triggerLocalParcelleInterruptionImpl, isTrack1StationPlatformOccupiedImpl, isTrack2StationPlatformOccupiedImpl, getInterruptionStationEntryStopSImpl, hasInterruptionPhysicalHazardNearImpl, getInterruptionTrackHazardStopSImpl, findNearestStationAheadForInterruptionImpl, updatePccRegulationImpl, checkTerminusSaturationReliefImpl, equalizeHeadwaysWithPccImpl, updateEndOfServicePolicyImpl, dispatchOrlyDepotTramIfNeededImpl, assignRareAiProvisionalTerminusIfNeededImpl, togglePccAutoRegulationImpl, logPccDecisionImpl, pccManualDispatchOrlyImpl, pccManualSetProvisionalTerminusImpl, pccManualForceEqualizeImpl, pccManualHoldOrReleaseTramImpl, dismissSaeivPaceNoticeImpl, scheduleOrApplyPlayerPaceImpl, pccManualSendToOrlyDepotImpl, pccManualSetTramPaceImpl, pccDebugTramActionImpl, pccDebugResetAllSignalsImpl, pccManualSkipNextStopImpl, pccManualSetTramProvisionalTerminusImpl, pccManualToggleLocalInterruptionImpl, pccToggleStationSectionInterruptionImpl, pccSetStationClosedImpl, pccStationHoldActionImpl, pccStationSignalControlImpl, pccStationCrowdActionImpl, pccStationAnnouncementImpl, pccStationIncidentActionImpl, pccTramExtraActionImpl, pccManualToggleTrafficInterruptionImpl, pccManualClearDisruptionsImpl } from './modules/pccController';
+import { callPccImpl, requestSignalPriorityFromPccImpl, reportCrowdToPccImpl, acknowledgePccHoldImpl, isTrafficInterruptedAtImpl, getLocalBoundingCrossoversImpl, clearLocalInterruptionStateImpl, maintainLocalParcelleTurnbacksImpl, triggerLocalParcelleInterruptionImpl, isTrack1StationPlatformOccupiedImpl, isTrack2StationPlatformOccupiedImpl, getInterruptionStationEntryStopSImpl, hasInterruptionPhysicalHazardNearImpl, getInterruptionTrackHazardStopSImpl, findNearestStationAheadForInterruptionImpl, updatePccRegulationImpl, checkTerminusSaturationReliefImpl, equalizeHeadwaysWithPccImpl, updateEndOfServicePolicyImpl, dispatchOrlyDepotTramIfNeededImpl, assignRareAiProvisionalTerminusIfNeededImpl, togglePccAutoRegulationImpl, logPccDecisionImpl, pccManualDispatchOrlyImpl, pccManualSetProvisionalTerminusImpl, pccManualForceEqualizeImpl, pccManualHoldOrReleaseTramImpl, dismissSaeivPaceNoticeImpl, scheduleOrApplyPlayerPaceImpl, pccManualSendToOrlyDepotImpl, pccManualSetTramPaceImpl, pccDebugTramActionImpl, pccDebugResetAllSignalsImpl, pccDebugRecalculateAllSchedulesImpl, pccManualSkipNextStopImpl, pccManualSetTramProvisionalTerminusImpl, pccManualToggleLocalInterruptionImpl, pccToggleStationSectionInterruptionImpl, pccSetStationClosedImpl, pccStationHoldActionImpl, pccStationSignalControlImpl, pccStationCrowdActionImpl, pccStationAnnouncementImpl, pccStationIncidentActionImpl, pccTramExtraActionImpl, pccManualToggleTrafficInterruptionImpl, pccManualClearDisruptionsImpl } from './modules/pccController';
 import { resolveRadioIncidentImpl, spawnBackgroundRadioIncidentImpl, checkTramCollisionsImpl, checkRoadVehicleCollisionsImpl, triggerVehicleAccidentImpl, startAccidentEvacuationImpl, chooseAccidentRemovalImpl, cancelAccidentHlpModeImpl, completeAccidentClearanceImpl, finalizeAccidentRecoveryImpl, updateAccidentRecoveryImpl, updateVisibleIncidentsImpl, callPccForCollisionImpl, announceCollisionImpl, cut750vForCollisionImpl, completeCollisionInspectionImpl, finishCollisionMissionImpl } from './modules/incidentController';
 import { stepDrivingSimulationImpl, updatePlayerTramAutopilotImpl, triggerTrackJoltImpl, updateCabMotionPhysicsImpl, initWorkZoneImpl, preparePlayerTramForAutopilotImpl } from './modules/physicsAndAutopilot';
 import {
@@ -1338,7 +1339,7 @@ export class TramSimulationEngine {
 
     const preset = PRESET_ANNOUNCEMENTS[presetId];
     if (preset) {
-      this.triggerAnnouncement(preset.text, preset.type);
+      this.triggerAnnouncement(preset.text, preset.type, 1.0, true);
       return;
     }
 
@@ -1378,7 +1379,7 @@ export class TramSimulationEngine {
       provTarget,
       skipName,
     });
-    this.triggerAnnouncement(dyn.text, dyn.type);
+    this.triggerAnnouncement(dyn.text, dyn.type, 1.0, true);
   }
 
   public requestSignalPriorityFromPcc() {
@@ -2624,8 +2625,20 @@ export class TramSimulationEngine {
   public triggerAnnouncement(
     text: string,
     type: AnnouncementBanner['type'],
-    volumeScale = 1.0
+    volumeScale = 1.0,
+    forceManual = false
   ) {
+    if (!forceManual && type !== 'ALERT' && !this.sandbox.aiPlayerTramAutopilot) {
+      const saeivStatus = getPlayerSaeivDirectionStatus({
+        serviceMode: this.tram.serviceMode,
+        activeCab: this.tram.activeCab,
+        evacuatedEmptyRun: this.evacuatedEmptyRun,
+        powered: this.tram.powered,
+      });
+      if (saeivStatus !== 'OK') {
+        return;
+      }
+    }
     this.lastAnnouncementSimSec = this.telemetry.simTimeSec;
     if (isClosingWarningAnnouncement(text)) {
       this.doorClosingWarningSimSec = this.telemetry.simTimeSec;
@@ -2693,19 +2706,20 @@ export class TramSimulationEngine {
 
     const timeScale = this.sandbox.timeScale;
     audioEngine.setTimeScale(timeScale);
-    const isFastScale = timeScale >= 12;
+    const isFastScale = timeScale > 6;
 
     if (isFastScale) {
-      // Pour les vitesses élevées (x12, x16, x20) : sous-pas fins synchronisés entre physique, signaux et IA pour éviter tout blocage
-      const totalSimDt = Math.min(0.55, Math.max(0.001, dtRaw * timeScale));
-      const subSteps = Math.min(10, Math.max(1, Math.ceil(totalSimDt / 0.055)));
+      // Pour toutes les vitesses élevées (> x6 : x8, x12, x16, x20) : sous-pas fins synchronisés
+      // entre physique, signaux et IA pour garantir le passage ◇ -> ! -> VERTICAL sans saut de boucle.
+      const totalSimDt = Math.min(0.64, Math.max(0.001, dtRaw * timeScale));
+      const subSteps = Math.min(16, Math.max(2, Math.ceil(totalSimDt / 0.04)));
       const subDt = totalSimDt / subSteps;
       for (let s = 0; s < subSteps; s++) {
         this.stepSimulation(subDt, subDt, subDt);
       }
     } else {
       const baseDt = Math.min(0.04, Math.max(0.001, dtRaw));
-      const steps = Math.max(1, Math.min(8, timeScale));
+      const steps = Math.max(1, Math.min(6, timeScale));
       for (let s = 0; s < steps; s++) {
         this.stepSimulation(baseDt, baseDt, baseDt);
       }
@@ -4600,6 +4614,10 @@ export class TramSimulationEngine {
 
   public pccDebugResetAllSignals() {
     return pccDebugResetAllSignalsImpl(this);
+  }
+
+  public pccDebugRecalculateAllSchedules() {
+    return pccDebugRecalculateAllSchedulesImpl(this);
   }
 
   public pccManualSkipNextStop(tramId: string) {

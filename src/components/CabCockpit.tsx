@@ -2689,6 +2689,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             engine.pccDebugResetAllSignals();
             requestUiSync();
           }}
+          onDebugRecalculateSchedules={() => {
+            engine.pccDebugRecalculateAllSchedules();
+            requestUiSync();
+          }}
           onSetPlayerServiceMode={(mode) => {
             audioEngine.init();
             engine.setPlayerServiceMode(mode);

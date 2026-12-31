@@ -9,6 +9,11 @@ import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop
 import { drawStandingPassenger3D } from './passenger3D';
 import { drawT9SielBoard } from '../CabViewRenderer';
 import {
+  getFullLineVerticalMapTexture,
+  getStationInfoPosterTexture,
+  getStationSafetyPosterTexture,
+} from './lineMapsAndPosters';
+import {
   ROUNDABOUT_CENTER_X,
   RoundaboutRampSample,
   evaluateDiagonalTurnoutX,
@@ -197,6 +202,19 @@ export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { d
           '#475569',
           0.9
         );
+        // Plan complet T14 et affiche infos voyageurs fixés sur la paroi arrière de l'abri
+        const t14Eng = renderer.lastEngine;
+        const t14Stations = t14Eng?.stations ?? [];
+        const t14CurIdx = Math.max(0, t14Stations.findIndex((x) => x.id === st.id));
+        const shMidS = (shelterStart + shelterEnd) * 0.5;
+        const posterFaceX = shelterOuterX - dirSign * 0.055;
+        if (t14Stations.length > 0 && Math.abs(shMidS - cam.camS) < 85) {
+          const mapTex = getFullLineVerticalMapTexture(renderer, 'T14', t14Stations, t14CurIdx, 256, 384);
+          const infoTex = getStationInfoPosterTexture(renderer, 'T14');
+          const slices = Math.abs(shMidS - cam.camS) > 40 ? 1 : 2;
+          renderer.drawTexturedQuadVertical(ctx, cam, mapTex, posterFaceX, shelterStart + 1.1, shMidS - 0.7, 0.92, 2.38, slices);
+          renderer.drawTexturedQuadVertical(ctx, cam, infoTex, posterFaceX, shMidS + 0.7, shelterEnd - 1.1, 0.92, 2.38, slices);
+        }
         // Poteaux porteurs 3D
         for (const supportS of [shelterStart, (shelterStart + shelterEnd) * 0.5, shelterEnd]) {
           for (const px of [shelterInnerX, shelterOuterX]) {
@@ -931,17 +949,42 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
         ],
         '#11161C'
       );
-      renderer.drawClippedQuad(
-        ctx,
-        cam,
-        [
-          cam.projectRaw(faceX - dirSign * 0.045, 1.06, planB - 0.2),
-          cam.projectRaw(faceX - dirSign * 0.045, 2.24, planB - 0.2),
-          cam.projectRaw(faceX - dirSign * 0.045, 2.24, planA + 0.25),
-          cam.projectRaw(faceX - dirSign * 0.045, 1.06, planA + 0.25),
-        ],
-        '#EFECE9'
-      );
+      const kEng = renderer.lastEngine;
+      const kStations = kEng?.stations ?? [];
+      const kCurIdx = Math.max(0, kStations.findIndex((x) => x.id === st.id));
+      if (kStations.length > 0 && Math.abs((planA + planB) * 0.5 - cam.camS) < 95) {
+        const kMapTex = getFullLineVerticalMapTexture(
+          renderer,
+          kEng?.lineId ?? 'T9',
+          kStations,
+          kCurIdx,
+          256,
+          384
+        );
+        renderer.drawTexturedQuadVertical(
+          ctx,
+          cam,
+          kMapTex,
+          faceX - dirSign * 0.048,
+          planA + 0.25,
+          planB - 0.2,
+          1.06,
+          2.24,
+          Math.abs((planA + planB) * 0.5 - cam.camS) > 45 ? 1 : 2
+        );
+      } else {
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(faceX - dirSign * 0.045, 1.06, planB - 0.2),
+            cam.projectRaw(faceX - dirSign * 0.045, 2.24, planB - 0.2),
+            cam.projectRaw(faceX - dirSign * 0.045, 2.24, planA + 0.25),
+            cam.projectRaw(faceX - dirSign * 0.045, 1.06, planA + 0.25),
+          ],
+          '#EFECE9'
+        );
+      }
 
       renderer.drawClippedQuad(
         ctx,
@@ -1091,21 +1134,42 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
               Math.abs(gMid - cam.camS) > 45 ? 1 : 2
             );
           }
-          // Plan de quartier sous le bandeau supérieur (0.90..2.32, sans aucun chevauchement)
+          // Affiches informatives voyageurs (horaires, tarifs, correspondances, sécurité) sous le bandeau supérieur
           if (symK === 1 || symK === 2) {
-            renderer.drawClippedQuad(
-              ctx,
-              cam,
-              [
-                cam.projectRaw(shBackX - dirSign * 0.05, 0.9, g1 - 0.8),
-                cam.projectRaw(shBackX - dirSign * 0.05, 2.32, g1 - 0.8),
-                cam.projectRaw(shBackX - dirSign * 0.05, 2.32, g0 + 0.8),
-                cam.projectRaw(shBackX - dirSign * 0.05, 0.9, g0 + 0.8),
-              ],
-              'rgba(241, 245, 249, 0.94)',
-              '#1E293B',
-              1.2
-            );
+            const pEng = renderer.lastEngine;
+            const pLineId = pEng?.lineId ?? 'T9';
+            const posterMidS = (g0 + g1) * 0.5;
+            const posterTex =
+              symK === 1
+                ? getStationInfoPosterTexture(renderer, pLineId)
+                : getStationSafetyPosterTexture(renderer, pLineId);
+            if (Math.abs(posterMidS - cam.camS) < 95) {
+              renderer.drawTexturedQuadVertical(
+                ctx,
+                cam,
+                posterTex,
+                shBackX - dirSign * 0.055,
+                g0 + 0.8,
+                g1 - 0.8,
+                0.9,
+                2.32,
+                Math.abs(posterMidS - cam.camS) > 45 ? 1 : 2
+              );
+            } else {
+              renderer.drawClippedQuad(
+                ctx,
+                cam,
+                [
+                  cam.projectRaw(shBackX - dirSign * 0.05, 0.9, g1 - 0.8),
+                  cam.projectRaw(shBackX - dirSign * 0.05, 2.32, g1 - 0.8),
+                  cam.projectRaw(shBackX - dirSign * 0.05, 2.32, g0 + 0.8),
+                  cam.projectRaw(shBackX - dirSign * 0.05, 0.9, g0 + 0.8),
+                ],
+                'rgba(241, 245, 249, 0.94)',
+                '#1E293B',
+                1.2
+              );
+            }
           }
         }
       },
@@ -1391,40 +1455,17 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
         '#64748B',
         0.9
       );
-      const mupiTex = renderer.getWorldSignTexture('IDFM_MUPI:T9', 192, 256, (c, cw, ch) => {
-        c.fillStyle = '#F8FAFC';
-        c.fillRect(0, 0, cw, ch);
-        c.fillStyle = '#0055A4';
-        c.fillRect(0, 0, cw, 44);
-        c.fillStyle = '#FFFFFF';
-        c.font = '800 20px "Outfit", sans-serif';
-        c.textAlign = 'center';
-        c.fillText('PLAN T9 · QUARTIER', cw * 0.5, 29);
-        // Ligne T9 stylisée
-        c.strokeStyle = '#0099D5';
-        c.lineWidth = 8;
-        c.beginPath();
-        c.moveTo(32, 72);
-        c.lineTo(156, 178);
-        c.stroke();
-        c.fillStyle = '#FFFFFF';
-        c.strokeStyle = '#0055A4';
-        c.lineWidth = 3;
-        for (let i = 0; i < 6; i++) {
-          const t = i / 5;
-          const sx = 32 + t * 124;
-          const sy = 72 + t * 106;
-          c.beginPath();
-          c.arc(sx, sy, 6.5, 0, Math.PI * 2);
-          c.fill();
-          c.stroke();
-        }
-        c.fillStyle = '#0F172A';
-        c.fillRect(18, 200, cw - 36, 36);
-        c.fillStyle = '#38BDF8';
-        c.font = '700 13px "JetBrains Mono", monospace';
-        c.fillText('1er 05:30 · Der 00:30', cw * 0.5, 223);
-      });
+      const mEng = renderer.lastEngine;
+      const mStations = mEng?.stations ?? [];
+      const mCurIdx = Math.max(0, mStations.findIndex((x) => x.id === st.id));
+      const mupiTex = getFullLineVerticalMapTexture(
+        renderer,
+        mEng?.lineId ?? 'T9',
+        mStations.length > 0 ? mStations : [st],
+        mCurIdx,
+        256,
+        384
+      );
       const mfS = cam.camS < mupiS ? mupiS - 0.146 : mupiS + 0.146;
       renderer.drawTexturedQuadCross(ctx, cam, mupiTex, mfS, mupiX - 0.56, mupiX + 0.56, 0.72, 2.48, 1);
     });

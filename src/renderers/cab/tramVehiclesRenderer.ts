@@ -8,6 +8,8 @@ import type { CabViewRenderer } from '../CabViewRenderer';
 import { Camera3D, CameraOverride, CLOUD_PUFFS, NEAR_Z, ProjectedPoint, RainDrop } from './cabTypes';
 import type { SaloonPisInfo } from './cabPrimitives';
 import { drawSeatedPassenger3D, drawStandingPassenger3D } from './passenger3D';
+import { getFullLineStripMapTexture } from './lineMapsAndPosters';
+import { getPlayerSaeivDirectionStatus } from '../../sim/collisionProcedure';
 import {
   CAB_DEPTH_M,
   CAB_DESK_HALF_DEPTH_M,
@@ -174,8 +176,32 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
       const segSpan = prevStObj && nextStObj ? Math.max(80, Math.abs(nextStObj.s - prevStObj.s)) : 500;
       const progressFrac = Math.max(0.05, Math.min(0.98, 1 - distToNextM / segSpan));
       const playerNoPaxDisp = engine.getPlayerNoPassengersDisplay();
+      const saeivDirStatus = getPlayerSaeivDirectionStatus({
+        serviceMode: tram.serviceMode,
+        activeCab: tram.activeCab,
+        evacuatedEmptyRun: engine.evacuatedEmptyRun,
+        powered: tram.powered,
+      });
+      const isWrongDir = saeivDirStatus === 'WRONG_DIRECTION';
+      const displayRev =
+        tram.serviceMode === 'COMMERCIAL_REV'
+          ? true
+          : tram.serviceMode === 'COMMERCIAL_FWD'
+            ? false
+            : isCabB;
+      const wrongTermName = (displayRev ? stations[0]?.name : stations[stations.length - 1]?.name) ?? destStation?.name ?? `Ligne ${engine.lineId}`;
+      const pisDestName = playerNoPaxDisp ?? (isWrongDir ? wrongTermName : destStation?.name ?? 'Orly');
+      const pisNextName = playerNoPaxDisp ?? (isWrongDir ? wrongTermName : nextStationName);
+      const pisStopName = playerNoPaxDisp ?? (isWrongDir ? wrongTermName : atPlat?.name ?? nextStationName);
+      const pisUpcoming = playerNoPaxDisp
+        ? [playerNoPaxDisp]
+        : isWrongDir
+          ? [wrongTermName]
+          : upcomingStops;
+      const pisUpcomingConns = isWrongDir ? [[]] : upcomingStopsConnections;
       const isStoppingOrAtStop =
         !playerNoPaxDisp &&
+        !isWrongDir &&
         (tram.doorState !== 'CLOSED' ||
           Boolean(atPlat) ||
           (distToNextM <= 135 &&
@@ -217,26 +243,26 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
         tram.powered,
         tram.passengerCount,
         engine.getCurrentHourDecimal(),
-        playerNoPaxDisp ?? destStation?.name ?? 'Orly',
-        playerNoPaxDisp ?? nextStationName,
+        pisDestName,
+        pisNextName,
         timeMs,
         worldNegXDoors,
         worldPosXDoors,
         {
-          upcomingStops: playerNoPaxDisp ? [playerNoPaxDisp] : upcomingStops,
-          upcomingStopsConnections,
+          upcomingStops: pisUpcoming,
+          upcomingStopsConnections: pisUpcomingConns,
           isStoppingOrAtStop,
-          stopDisplayName: playerNoPaxDisp ?? atPlat?.name ?? nextStationName,
-          distToNextM,
-          progressFrac,
-          nextConnections: nextStObj?.connections ?? [],
+          stopDisplayName: pisStopName,
+          distToNextM: isWrongDir ? 0 : distToNextM,
+          progressFrac: isWrongDir ? 0.05 : progressFrac,
+          nextConnections: isWrongDir ? [] : nextStObj?.connections ?? [],
           doorSide: activeDoorSide,
           paxRatio: tram.passengerCount / Math.max(1, tram.maxPassengers),
           speedKmh: tram.speedKmh,
-          serviceModeLabel: playerNoPaxDisp ?? null,
+          serviceModeLabel: playerNoPaxDisp ?? (isWrongDir ? 'DIR. INVERSÉE' : null),
           timeMs,
           departureCountdownLabel,
-          travelDir: tram.activeCab === 'B' ? -1 : 1,
+          travelDir: displayRev ? -1 : 1,
         }
       );
       return;
@@ -3102,33 +3128,55 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
               );
             }
 
-            // Bandeau plan de ligne IDFM au-dessus des vitres latérales
-            const mapS0 = dS - 1.55;
-            const mapS1 = dS - 0.88;
+            // Bandeau plan de ligne papier complet IDFM au-dessus des vitres latérales
+            const mapS0 = dS - 1.62;
+            const mapS1 = dS - 0.80;
             if (mapS0 > rearS + 1.4 && mapS1 < frontS - 1.4) {
               const mc0 = getCenterX(mapS0);
-              const mc1 = getCenterX(mapS1);
-              renderer.drawClippedQuad(
-                ctx,
-                cam,
-                [
-                  cam.projectRaw(mc1 + side * 1.245, 2.42, mapS1),
-                  cam.projectRaw(mc1 + side * 1.245, 2.53, mapS1),
-                  cam.projectRaw(mc0 + side * 1.245, 2.53, mapS0),
-                  cam.projectRaw(mc0 + side * 1.245, 2.42, mapS0),
-                ],
-                '#F8FAFC',
-                '#94A3B8',
-                0.55
-              );
-              renderer.drawClippedLine(
-                ctx,
-                cam,
-                cam.projectRaw(mc0 + side * 1.24, 2.475, mapS0 + 0.06),
-                cam.projectRaw(mc1 + side * 1.24, 2.475, mapS1 - 0.06),
-                idfmRibbon,
-                2.2
-              );
+              const mcMid = (mc0 + getCenterX(mapS1)) * 0.5;
+              const eng = renderer.lastEngine;
+              const lineStations = eng?.stations ?? [];
+              const curIdx = eng ? Math.max(0, Math.min(lineStations.length - 1, eng.nextStationIndex)) : 0;
+              const stripTex =
+                lineStations.length > 0
+                  ? getFullLineStripMapTexture(renderer, eng?.lineId ?? 'T9', lineStations, curIdx)
+                  : null;
+              if (stripTex && Math.abs((mapS0 + mapS1) * 0.5 - cam.camS) < 26) {
+                renderer.drawTexturedQuadVertical(
+                  ctx,
+                  cam,
+                  stripTex,
+                  mcMid + side * 1.242,
+                  mapS0,
+                  mapS1,
+                  2.40,
+                  2.56,
+                  2
+                );
+              } else {
+                const mc1 = getCenterX(mapS1);
+                renderer.drawClippedQuad(
+                  ctx,
+                  cam,
+                  [
+                    cam.projectRaw(mc1 + side * 1.245, 2.40, mapS1),
+                    cam.projectRaw(mc1 + side * 1.245, 2.56, mapS1),
+                    cam.projectRaw(mc0 + side * 1.245, 2.56, mapS0),
+                    cam.projectRaw(mc0 + side * 1.245, 2.40, mapS0),
+                  ],
+                  '#F8FAFC',
+                  '#94A3B8',
+                  0.55
+                );
+                renderer.drawClippedLine(
+                  ctx,
+                  cam,
+                  cam.projectRaw(mc0 + side * 1.24, 2.48, mapS0 + 0.06),
+                  cam.projectRaw(mc1 + side * 1.24, 2.48, mapS1 - 0.06),
+                  idfmRibbon,
+                  2.4
+                );
+              }
             }
 
             // Appuis ischiatiques & marquage espace PMR dans les modules centraux

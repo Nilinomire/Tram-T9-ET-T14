@@ -43,6 +43,10 @@ import {
   getSpeedLimitAt,
 } from '../t9LineData';
 import {
+  recalculateHeadwayDelaysForTrack,
+  type TramScheduleSample,
+} from '../scheduleRecalc';
+import {
   computeIntersectionWaitTimeSec,
   computeSpacingSwitchWaitTimeSec,
   computeStationEntryWaitTimeSec,
@@ -3662,6 +3666,107 @@ export function pccDebugResetAllSignalsImpl(engine: TramSimulationEngine) {
     engine.pushToast('Debug : tous les signaux ont été réinitialisés et recalculés.', 'INFO');
     audioEngine.playRadioChirp(false);
   }
+
+export function pccDebugRecalculateAllSchedulesImpl(engine: TramSimulationEngine) {
+  const hwSec = Math.max(60, engine.getEffectiveHeadwayPhysicalSec());
+  const cabPos = engine.getCabWorldPositions();
+
+  // --- Voie 1 (+s) ---
+  const t1Samples: TramScheduleSample[] = [];
+  for (const a of engine.aheadTrams) {
+    if ((a.turnaroundPhase ?? 'NONE') !== 'NONE' && a.turnaroundPhase !== 'RETURN_READY') continue;
+    t1Samples.push({
+      id: a.id,
+      schedPosSec: getScheduledTimeAtPosition(engine.stations, a.s),
+      currentDelaySec: a.scheduleDelaySec ?? 0,
+    });
+  }
+  const playerOnT1 =
+    !engine.evacuatedEmptyRun &&
+    engine.tram.activeCab === 'A' &&
+    Math.abs(cabPos.cabAX) < 2.2 &&
+    (engine.tram.terminusPhase === 'NONE' || engine.tram.terminusPhase === 'RETURN_READY');
+  if (playerOnT1) {
+    t1Samples.push({
+      id: 'PLAYER',
+      schedPosSec: getScheduledTimeAtPosition(engine.stations, engine.tram.s),
+      currentDelaySec: engine.computeRawPlayerScheduleDelaySec(),
+    });
+  }
+
+  // --- Voie 2 (-s) ---
+  const t2Samples: TramScheduleSample[] = [];
+  for (const o of engine.oppositeTrams) {
+    if ((o.turnaroundPhase ?? 'NONE') !== 'NONE' && o.turnaroundPhase !== 'RETURN_READY') continue;
+    t2Samples.push({
+      id: o.id,
+      schedPosSec: -engine.getOppScheduleElapsedAt(o.s),
+      currentDelaySec: o.scheduleDelaySec ?? 0,
+    });
+  }
+  const playerOnT2 =
+    !engine.evacuatedEmptyRun &&
+    engine.tram.activeCab === 'B' &&
+    (engine.isSingleTrack || cabPos.cabBX < -1.8) &&
+    (engine.tram.terminusPhase === 'NONE' || engine.tram.terminusPhase === 'RETURN_READY');
+  if (playerOnT2) {
+    t2Samples.push({
+      id: 'PLAYER',
+      schedPosSec: -engine.getOppScheduleElapsedAt(engine.tram.s),
+      currentDelaySec: engine.computeRawPlayerScheduleDelaySec(),
+    });
+  }
+
+  const t1Res = recalculateHeadwayDelaysForTrack(t1Samples, hwSec);
+  const t2Res = recalculateHeadwayDelaysForTrack(t2Samples, hwSec);
+
+  let updatedCount = 0;
+  let adjustedCount = 0;
+  const applyResults = (results: typeof t1Res, track: 1 | 2) => {
+    for (const r of results) {
+      updatedCount += 1;
+      if (Math.abs(r.deltaFromOldSec) >= 60) adjustedCount += 1;
+      if (r.id === 'PLAYER') {
+        const rawPlayer = engine.computeRawPlayerScheduleDelaySec();
+        if (track === 1) {
+          engine.playerScheduleShiftSec += r.newDelaySec - rawPlayer;
+        } else if (engine.tram.returnDepartureSimSec !== null) {
+          engine.tram.returnDepartureSimSec -= r.newDelaySec - rawPlayer;
+        }
+        engine.cachedPlayerDelaySec = r.newDelaySec;
+        engine.cachedPlayerDelaySimSec = engine.telemetry.simTimeSec;
+        engine.cachedPlayerDelayS = engine.tram.s;
+        engine.cachedPlayerDelayCab = engine.tram.activeCab;
+      } else if (track === 1) {
+        const tram = engine.aheadTrams.find((a) => a.id === r.id);
+        if (tram) {
+          tram.scheduleDelaySec = r.newDelaySec;
+        }
+      } else {
+        const tram = engine.oppositeTrams.find((o) => o.id === r.id);
+        if (tram) {
+          tram.scheduleDelaySec = r.newDelaySec;
+        }
+      }
+    }
+  };
+
+  applyResults(t1Res, 1);
+  applyResults(t2Res, 2);
+  engine.sielCache.clear();
+
+  const hwMin = Math.round(hwSec / 60);
+  engine.logPccDecision(
+    'MANUAL',
+    'Debug · Recalcul horaires SAEIV',
+    `${updatedCount} rames recalculées sur fréquence ${hwMin} min (${adjustedCount} ajustées).`
+  );
+  engine.pushToast(
+    `Horaires SAEIV recalculés : ${updatedCount} rames analysées (${adjustedCount} ajustées, fréq. ${hwMin} min).`,
+    'INFO'
+  );
+  audioEngine.playRadioChirp(false);
+}
 
 export function pccManualSkipNextStopImpl(engine: TramSimulationEngine, tramId: string) {
     if (tramId === 'PLAYER') {

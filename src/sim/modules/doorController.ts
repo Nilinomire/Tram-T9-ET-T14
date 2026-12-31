@@ -183,17 +183,17 @@ export function handleStationPlatformDoorArrivalImpl(engine: TramSimulationEngin
         if (engine.tram.activeCab === 'A') {
           if (engine.playerShortTurnStationId && platform.id === engine.playerShortTurnStationId) {
             engine.pushToast(
-              'Quai de départ (TP) : descente puis embarquement sur place avant inversion en Cabine B.',
+              'Quai de départ (TP) : réglez manuellement la direction / le mode sur le SAEIV avant de repartir.',
               'INFO'
             );
           } else {
             engine.pushToast(
-              'Quai de départ (diagonale) : descente puis embarquement sur place — inversez de cabine pour repartir à l’heure.',
+              'Quai de départ (diagonale) : inversez de cabine et réglez manuellement la direction / le mode sur le SAEIV.',
               'INFO'
             );
           }
         } else {
-          engine.pushToast('Embarquement au quai de départ — suivez l’horaire SAEIV.', 'INFO');
+          engine.pushToast('Terminus : pensez à régler manuellement la direction / le mode sur le SAEIV.', 'INFO');
         }
       } else {
         engine.tram.terminusPhase = engine.isSingleTrack ? 'AT_DEPARTURE_PLATFORM' : 'AT_ARRIVAL_PLATFORM';
@@ -203,6 +203,7 @@ export function handleStationPlatformDoorArrivalImpl(engine: TramSimulationEngin
               ? engine.telemetry.simTimeSec + 18
               : engine.computePlayerReturnDepartureSec(!engine.isSingleTrack);
         }
+        engine.pushToast('Terminus : pensez à régler manuellement la direction / le mode sur le SAEIV.', 'INFO');
       }
     }
   }

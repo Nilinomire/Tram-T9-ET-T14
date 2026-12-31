@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { audioEngine } from '../sim/audioEngine';
 import { formatServiceClock } from '../sim/t9LineData';
+import { getPlayerSaeivDirectionStatus } from '../sim/collisionProcedure';
 import { PlayerServiceMode, SimulationSnapshot } from '../sim/types';
 
 type SaeivTab = 'MAP' | 'TCMS' | 'DOORS' | 'ANNOUNCEMENTS' | 'PCC';
@@ -256,36 +257,62 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
       ? stations[0]
       : stations[stations.length - 1]);
 
+  const saeivDirStatus = getPlayerSaeivDirectionStatus({
+    serviceMode: tram.serviceMode,
+    activeCab: tram.activeCab,
+    evacuatedEmptyRun,
+    powered: tram.powered,
+  });
+  const isWrongSaeivDirection = saeivDirStatus === 'WRONG_DIRECTION';
+
   // Calcul des arrêts affichés sur la carte thermomètre verticale centrée (de bas en haut)
   const isCabB = tram.activeCab === 'B';
-  const anchorIdx = atPlatformStation
-    ? Math.max(0, stations.findIndex((s) => s.id === atPlatformStation.id))
-    : isCabB
-      ? Math.max(0, Math.min(stations.length - 1, nextStationIndex + 1))
-      : Math.max(0, Math.min(stations.length - 2, nextStationIndex - 1));
+  const displayRev =
+    tram.serviceMode === 'COMMERCIAL_REV'
+      ? true
+      : tram.serviceMode === 'COMMERCIAL_FWD'
+        ? false
+        : isCabB;
+  const wrongTermStation = displayRev ? stations[0] : stations[stations.length - 1];
+  const anchorIdx = isWrongSaeivDirection
+    ? displayRev
+      ? 0
+      : Math.max(0, stations.length - 1)
+    : atPlatformStation
+      ? Math.max(0, stations.findIndex((s) => s.id === atPlatformStation.id))
+      : isCabB
+        ? Math.max(0, Math.min(stations.length - 1, nextStationIndex + 1))
+        : Math.max(0, Math.min(stations.length - 2, nextStationIndex - 1));
   const anchorSt = stations[anchorIdx];
-  const nextSt = atPlatformStation
-    ? isCabB
-      ? anchorIdx - 1 >= 0
-        ? stations[anchorIdx - 1]
-        : stations[0]
-      : anchorIdx + 1 < stations.length
-        ? stations[anchorIdx + 1]
-        : stations[stations.length - 1]
-    : stations[Math.max(0, Math.min(stations.length - 1, nextStationIndex))];
-  const thirdSt = isCabB
-    ? nextSt && nextSt.order > 1
-      ? stations[Math.max(0, anchorIdx - 2)]
-      : null
-    : nextSt && nextSt.order < stations.length
-      ? stations[Math.min(stations.length - 1, anchorIdx + 2)]
-      : null;
+  const nextSt = isWrongSaeivDirection
+    ? wrongTermStation
+    : atPlatformStation
+      ? isCabB
+        ? anchorIdx - 1 >= 0
+          ? stations[anchorIdx - 1]
+          : stations[0]
+        : anchorIdx + 1 < stations.length
+          ? stations[anchorIdx + 1]
+          : stations[stations.length - 1]
+      : stations[Math.max(0, Math.min(stations.length - 1, nextStationIndex))];
+  const thirdSt = isWrongSaeivDirection
+    ? null
+    : isCabB
+      ? nextSt && nextSt.order > 1
+        ? stations[Math.max(0, anchorIdx - 2)]
+        : null
+      : nextSt && nextSt.order < stations.length
+        ? stations[Math.min(stations.length - 1, anchorIdx + 2)]
+        : null;
 
   // Progression dynamique (0 = sur le point du bas à quai, 1 = arrivé sur le point suivant)
   let segmentProgress = 0;
   const targetStopS = nextSt ? (isCabB ? nextSt.s - 45 : nextSt.s) : tram.s;
   let distToNextM = nextSt ? Math.max(0, Math.round(Math.abs(targetStopS - tram.s))) : 0;
-  if (atPlatformStation) {
+  if (isWrongSaeivDirection) {
+    segmentProgress = 0;
+    distToNextM = 0;
+  } else if (atPlatformStation) {
     segmentProgress = 0;
     distToNextM = 0;
   } else if (anchorSt && nextSt && nextSt.id !== anchorSt.id) {
@@ -695,6 +722,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                     : 'SANS VOYAGEURS'}
               </span>
             )}
+            {isWrongSaeivDirection && (
+              <span className="shrink-0 rounded border border-amber-400/50 bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
+                Direction SAEIV inversée
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 font-mono-tabular text-[10px]">
@@ -802,6 +834,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               </div>
             ) : (
             <div className="relative h-full w-full flex-1 select-none">
+              {isWrongSaeivDirection && (
+                <div className="pointer-events-none absolute top-1 left-1/2 z-10 -translate-x-1/2 rounded border border-amber-400/60 bg-amber-950/90 px-2 py-0.5 text-[9px] font-bold text-amber-200 shadow">
+                  Direction SAEIV inversée — écran figé
+                </div>
+              )}
               {/* Ligne thermomètre centrée (x ≈ 50%) avec points et flèche montante dynamique */}
               <svg
                 viewBox="0 0 100 100"

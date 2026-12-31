@@ -1061,33 +1061,53 @@ export function drawIntersectionSurfaceImpl(renderer: CabViewRenderer, ctx: Canv
         }
       }
     } else if (ix.kind === 'PEDESTRIAN' || ix.kind === 'PEDESTRIAN_R25') {
+      const isSinglePed = renderer.lastEngine?.isSingleTrack ?? false;
+      const trackL = isSinglePed ? -3.0 : -5.8;
+      const trackR = isSinglePed ? 3.0 : 2.2;
+      // Traversée piétonne tramway : enrobé noir uni sans zébra sur les voies
       renderer.drawClippedQuad(
         ctx,
         cam,
         [
-          cam.projectRaw(-9, 0.038, sFar),
-          cam.projectRaw(5, 0.038, sFar),
-          cam.projectRaw(5, 0.038, sNear),
-          cam.projectRaw(-9, 0.038, sNear),
+          cam.projectRaw(trackL, 0.038, sFar),
+          cam.projectRaw(trackR, 0.038, sFar),
+          cam.projectRaw(trackR, 0.038, sNear),
+          cam.projectRaw(trackL, 0.038, sNear),
         ],
-        '#333C47'
+        '#1F2937'
       );
-      for (let xStripe = -7.5; xStripe <= 3.5; xStripe += 1.6) {
-        renderer.drawClippedQuad(
-          ctx,
-          cam,
-          [
-            cam.projectRaw(xStripe, 0.044, sFar - 0.5),
-            cam.projectRaw(xStripe + 0.75, 0.044, sFar - 0.5),
-            cam.projectRaw(xStripe + 0.75, 0.044, sNear + 0.5),
-            cam.projectRaw(xStripe, 0.044, sNear + 0.5),
-          ],
-          'rgba(241, 245, 249, 0.74)'
-        );
+      // Passages piétons zébrés blancs alignés au même s sur les chaussées routières adjacentes
+      if (!isSinglePed) {
+        for (let xStripe = -13.6; xStripe <= -6.6; xStripe += 1.45) {
+          renderer.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(xStripe, 0.026, sFar - 0.35),
+              cam.projectRaw(xStripe + 0.68, 0.026, sFar - 0.35),
+              cam.projectRaw(xStripe + 0.68, 0.026, sNear + 0.35),
+              cam.projectRaw(xStripe, 0.026, sNear + 0.35),
+            ],
+            'rgba(241, 245, 249, 0.78)'
+          );
+        }
+        for (let xStripe = 2.8; xStripe <= 13.4; xStripe += 1.45) {
+          renderer.drawClippedQuad(
+            ctx,
+            cam,
+            [
+              cam.projectRaw(xStripe, 0.026, sFar - 0.35),
+              cam.projectRaw(xStripe + 0.68, 0.026, sFar - 0.35),
+              cam.projectRaw(xStripe + 0.68, 0.026, sNear + 0.35),
+              cam.projectRaw(xStripe, 0.026, sNear + 0.35),
+            ],
+            'rgba(241, 245, 249, 0.78)'
+          );
+        }
       }
       if (ix.kind === 'PEDESTRIAN_R25') {
         // Chicanes piétonnes blanches métalliques de part et d'autre de la plateforme
-        for (const bX of [-5.2, 2.5]) {
+        for (const bX of isSinglePed ? [-3.4, 3.4] : [-5.2, 2.5]) {
           for (const sOff of [-ix.widthM * 0.5 - 1.2, ix.widthM * 0.5 + 1.2]) {
             const bs = ix.s + sOff;
             renderer.drawWorldBox(
@@ -1105,6 +1125,45 @@ export function drawIntersectionSurfaceImpl(renderer: CabViewRenderer, ctx: Canv
             );
           }
         }
+      }
+    } else if (ix.kind === 'SPACING_SWITCH' && !ix.hasSwitchIndicator && !(renderer.lastEngine?.isSingleTrack ?? false)) {
+      // Traversée piétonne interstation associée aux feux routiers autonomes (enrobé noir uni sur les voies)
+      renderer.drawClippedQuad(
+        ctx,
+        cam,
+        [
+          cam.projectRaw(-5.8, 0.038, sFar),
+          cam.projectRaw(2.2, 0.038, sFar),
+          cam.projectRaw(2.2, 0.038, sNear),
+          cam.projectRaw(-5.8, 0.038, sNear),
+        ],
+        '#1F2937'
+      );
+      for (let xStripe = -13.6; xStripe <= -6.6; xStripe += 1.45) {
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xStripe, 0.026, sFar - 0.35),
+            cam.projectRaw(xStripe + 0.68, 0.026, sFar - 0.35),
+            cam.projectRaw(xStripe + 0.68, 0.026, sNear + 0.35),
+            cam.projectRaw(xStripe, 0.026, sNear + 0.35),
+          ],
+          'rgba(241, 245, 249, 0.78)'
+        );
+      }
+      for (let xStripe = 2.8; xStripe <= 13.4; xStripe += 1.45) {
+        renderer.drawClippedQuad(
+          ctx,
+          cam,
+          [
+            cam.projectRaw(xStripe, 0.026, sFar - 0.35),
+            cam.projectRaw(xStripe + 0.68, 0.026, sFar - 0.35),
+            cam.projectRaw(xStripe + 0.68, 0.026, sNear + 0.35),
+            cam.projectRaw(xStripe, 0.026, sNear + 0.35),
+          ],
+          'rgba(241, 245, 249, 0.78)'
+        );
       }
     }
 
@@ -1381,9 +1440,14 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
     const sSignal = ix.isRoundabout ? ix.s - rbSignalR - 3.5 : ix.s - ix.widthM * 0.5 - 2.5;
     const sSignalRev = ix.isRoundabout ? ix.s + rbSignalR + 3.5 : ix.s + ix.widthM * 0.5 + 2.5;
 
+    const isAutoRoadLightSpacing =
+      ix.kind === 'SPACING_SWITCH' &&
+      !ix.hasSwitchIndicator &&
+      !(renderer.lastEngine?.isSingleTrack ?? false);
+
     const drawRoadOrPedPost = (xPost: number, sPost: number, faceDir: 1 | -1) => {
       const frontFacing = renderer.isSignalFrontFacing(cam, sPost, faceDir);
-      if (ix.kind === 'INTERSECTION') {
+      if (ix.kind === 'INTERSECTION' || isAutoRoadLightSpacing) {
         const roadPoleTop = cam.project(xPost, 3.6, sPost);
         if (roadPoleTop && roadPoleTop.scale > 4.5) {
           renderer.drawWorldBox(
@@ -1418,9 +1482,20 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
           if (!frontFacing) return;
 
           const faceS = sPost + faceDir * (depthHalf + 0.006);
-          const roadRed = ix.phase !== 'ROAD_GREEN' && ix.phase !== 'ROAD_AMBER';
-          const roadAmber = ix.phase === 'ROAD_AMBER';
-          const roadGreen = ix.phase === 'ROAD_GREEN';
+          // Feux routiers autonomes (non impactés par le tram) sur les interstations SPACING_SWITCH
+          let roadRed: boolean;
+          let roadAmber: boolean;
+          let roadGreen: boolean;
+          if (isAutoRoadLightSpacing) {
+            const cycleSec = ((timeMs * 0.001 + Math.abs(ix.s) * 0.13) % 22 + 22) % 22;
+            roadGreen = cycleSec < 11;
+            roadAmber = cycleSec >= 11 && cycleSec < 14;
+            roadRed = cycleSec >= 14;
+          } else {
+            roadRed = ix.phase !== 'ROAD_GREEN' && ix.phase !== 'ROAD_AMBER';
+            roadAmber = ix.phase === 'ROAD_AMBER';
+            roadGreen = ix.phase === 'ROAD_GREEN';
+          }
           const lenses: [number, string, boolean, 'red' | 'amber' | 'green'][] = [
             [4.08, roadRed ? '#EF4444' : '#3F1D1D', roadRed, 'red'],
             [3.6, roadAmber ? '#F59E0B' : '#3B2F13', roadAmber, 'amber'],
@@ -2159,7 +2234,11 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
           pushIxItem(r25NearS, r25LeftX, 2.0, () => drawRoadOrPedPost(r25LeftX, r25NearS, -1));
           pushIxItem(r25FarS, r25RightX, 2.0, () => drawRoadOrPedPost(r25RightX, r25FarS, 1));
           pushIxItem(r25FarS, r25LeftX, 2.0, () => drawRoadOrPedPost(r25LeftX, r25FarS, 1));
-        } else {
+        } else if (isAutoRoadLightSpacing) {
+          // Feux routiers autonomes (rouge/orange/vert indépendants du tram) sur les chaussées latérales
+          pushIxItem(sSignal, -7.6, 2.0, () => drawRoadOrPedPost(-7.6, sSignal, -1));
+          pushIxItem(sSignalRev, 4.2, 2.0, () => drawRoadOrPedPost(4.2, sSignalRev, 1));
+        } else if (ix.kind !== 'SPACING_SWITCH') {
           pushIxItem(sSignal, -4.8, 2.0, () => drawRoadOrPedPost(-4.8, sSignal, -1));
           pushIxItem(sSignalRev, 2.65, 2.0, () => drawRoadOrPedPost(2.65, sSignalRev, 1));
         }

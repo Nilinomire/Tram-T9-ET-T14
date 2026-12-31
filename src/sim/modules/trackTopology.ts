@@ -404,6 +404,15 @@ export function applyCabSwitchGeometryAndScheduleImpl(engine: TramSimulationEngi
         personalTpSt !== null &&
         Math.abs(cabPos.cabBS - (personalTpSt.s - tramLen)) <= 45;
 
+      if (
+        !engine.sandbox.aiPlayerTramAutopilot &&
+        prevCab !== targetCab &&
+        !engine.tram.serviceMode &&
+        !engine.evacuatedEmptyRun
+      ) {
+        engine.tram.serviceMode = prevCab === 'A' ? 'COMMERCIAL_FWD' : 'COMMERCIAL_REV';
+      }
+
       engine.tram.activeCab = targetCab;
       if (targetCab === 'B') {
         engine.tram.s = cabPos.cabBS;
@@ -433,7 +442,9 @@ export function applyCabSwitchGeometryAndScheduleImpl(engine: TramSimulationEngi
       }
 
       if (targetCab === 'B') {
-        engine.evacuatedEmptyRun = false;
+        if (!engine.tram.serviceMode) {
+          engine.evacuatedEmptyRun = false;
+        }
         engine.returnServedIds.clear();
         const turnTerm =
           turningAtCabATp && personalTpSt ? personalTpSt : engine.getLineTerminusStation();

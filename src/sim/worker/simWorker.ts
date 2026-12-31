@@ -47,6 +47,7 @@ const FULL_SIEL_METHODS = new Set([
   'teleportWalkToStation',
   'setSandboxStartMinute',
   'recalculateAllSignals',
+  'pccDebugRecalculateAllSchedules',
   'setT14Mission',
   'triggerManualSwitchFault',
   'throwManualSwitch',
@@ -126,7 +127,7 @@ self.onmessage = (ev: MessageEvent<WorkerInboundMessage>) => {
         break;
       }
       case 'STEP': {
-        const isFastScale = engine.sandbox.timeScale >= 12;
+        const isFastScale = engine.sandbox.timeScale > 6;
         if (!isFastScale && msg.dt > 0.038) {
           engine.update(msg.dt * 0.5);
           engine.update(msg.dt * 0.5);

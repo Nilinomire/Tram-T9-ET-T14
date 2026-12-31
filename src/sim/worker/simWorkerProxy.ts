@@ -1273,6 +1273,7 @@ export class SimWorkerProxy {
   public pccManualSetTramPace(tramId: string, mode: 'CATCHUP' | 'SLOW' | 'NORMAL') { this.callRemote('pccManualSetTramPace', tramId, mode); }
   public pccDebugTramAction(tramId: string, action: PccTramDebugAction) { this.callRemote('pccDebugTramAction', tramId, action); }
   public pccDebugResetAllSignals() { this.callRemote('pccDebugResetAllSignals'); }
+  public pccDebugRecalculateAllSchedules() { this.callRemote('pccDebugRecalculateAllSchedules'); }
   public pccManualSkipNextStop(tramId: string) { this.callRemote('pccManualSkipNextStop', tramId); }
   public pccManualSetTramProvisionalTerminus(tramId: string, stationId: string | null) { this.callRemote('pccManualSetTramProvisionalTerminus', tramId, stationId); }
   public pccManualToggleLocalInterruption() { this.callRemote('pccManualToggleLocalInterruption'); }

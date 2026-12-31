@@ -1433,7 +1433,7 @@ export class CabViewRenderer {
 
     // 4. Surfaces d'intersection & passages piétons (au-dessus du gazon, sous les rails y=0.055)
     for (const ix of intersections) {
-      if (ix.kind === 'SPACING_SWITCH') continue;
+      if (ix.kind === 'SPACING_SWITCH' && (ix.hasSwitchIndicator || isT14Line)) continue;
       if (Math.abs(ix.s - cam.camS) > maxDrawDist) continue;
       this.drawIntersectionSurface(ctx, ix, cam);
     }
@@ -2485,7 +2485,7 @@ export class CabViewRenderer {
       const termB1SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 1, excludeSelfTermShunt);
       const termB2SignalOpen = engine.isTerminusTiroirBranchExitOpen(physicalEndS, 2, excludeSelfTermShunt);
       pushIfVisible(physicalEndS + 90, 1.55, () =>
-        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1', 'STRAIGHT')
+        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1', 'RIGHT')
       );
       pushIfVisible(physicalEndS + 90, -5.15, () =>
         this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2', 'LEFT')
@@ -2500,7 +2500,7 @@ export class CabViewRenderer {
       const originB1SignalOpen = engine.isOriginTiroirBranchExitOpen(1, excludeSelfOriginShunt);
       const originB2SignalOpen = engine.isOriginTiroirBranchExitOpen(2, excludeSelfOriginShunt);
       pushIfVisible(originS - 144, -5.15, () =>
-        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1', 'STRAIGHT')
+        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1', 'RIGHT')
       );
       pushIfVisible(originS - 144, 1.55, () =>
         this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2', 'LEFT')

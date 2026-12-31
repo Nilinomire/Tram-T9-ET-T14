@@ -62,6 +62,7 @@ interface PccControlModalProps {
   onUpdateSandbox?: (partial: Partial<SandboxSettings>) => void;
   onDebugTramAction?: (tramId: string, action: PccTramDebugAction) => void;
   onDebugResetAllSignals?: () => void;
+  onDebugRecalculateSchedules?: () => void;
   onToggleStationSectionInterruption?: (stationId: string) => void;
   onSetStationClosed?: (stationId: string, closed?: boolean) => void;
   onStationHoldAction?: (stationId: string, action: 'HOLD_60' | 'RELEASE') => void;
@@ -211,6 +212,7 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   onUpdateSandbox,
   onDebugTramAction,
   onDebugResetAllSignals,
+  onDebugRecalculateSchedules,
   onToggleStationSectionInterruption,
   onSetStationClosed,
   onStationHoldAction,
@@ -2037,20 +2039,35 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                     )}
                   </div>
 
-                  {onDebugResetAllSignals && (
+                  {(onDebugResetAllSignals || onDebugRecalculateSchedules) && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
                       <span className="text-[10px] font-semibold uppercase tracking-wide text-rose-300/90">
                         Débogage réseau
                       </span>
-                      <button
-                        type="button"
-                        onClick={onDebugResetAllSignals}
-                        title="Réinitialiser les pannes, feux R17, croisements bloqués et recalculer tous les signaux et aiguillages"
-                        className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-950/55 px-2.5 py-1 text-xs font-semibold text-rose-100 transition hover:bg-rose-900/70 whitespace-nowrap shrink-0"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5 text-rose-300" />
-                        <span>Réinit. & recalculer tous les signaux</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onDebugRecalculateSchedules && (
+                          <button
+                            type="button"
+                            onClick={onDebugRecalculateSchedules}
+                            title="Recalculer les retards et avances SAEIV (IA et joueur) à partir des écarts réels par rapport à la fréquence théorique"
+                            className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-950/55 px-2.5 py-1 text-xs font-semibold text-sky-100 transition hover:bg-sky-900/70 whitespace-nowrap shrink-0"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5 text-sky-300" />
+                            <span>Recalculer horaires SAEIV</span>
+                          </button>
+                        )}
+                        {onDebugResetAllSignals && (
+                          <button
+                            type="button"
+                            onClick={onDebugResetAllSignals}
+                            title="Réinitialiser les pannes, feux R17, croisements bloqués et recalculer tous les signaux et aiguillages"
+                            className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-950/55 px-2.5 py-1 text-xs font-semibold text-rose-100 transition hover:bg-rose-900/70 whitespace-nowrap shrink-0"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5 text-rose-300" />
+                            <span>Réinit. & recalculer tous les signaux</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

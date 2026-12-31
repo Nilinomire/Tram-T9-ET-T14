@@ -57,6 +57,34 @@ export function getServiceModeDisplayLabel(mode: PlayerServiceMode | undefined):
   }
 }
 
+export type PlayerSaeivDirectionStatus = 'OK' | 'NO_PASSENGERS' | 'WRONG_DIRECTION';
+
+/**
+ * Vérifie si le mode / sens réglé manuellement par le conducteur sur le SAEIV
+ * correspond à la cabine active :
+ * - NO_PASSENGERS : girouette Sans voyageurs / Hors service / Dépôt (pas d'embarquement, pas d'annonces auto).
+ * - WRONG_DIRECTION : sens opposé sélectionné manuellement (SAEIV figé / erroné, pas d'annonces auto,
+ *   mais les voyageurs continuent de monter normalement à quai).
+ * - OK : service commercial cohérent avec la cabine active.
+ */
+export function getPlayerSaeivDirectionStatus(input: {
+  serviceMode: PlayerServiceMode | undefined;
+  activeCab: 'A' | 'B';
+  evacuatedEmptyRun?: boolean;
+  powered?: boolean;
+}): PlayerSaeivDirectionStatus {
+  if (input.powered === false || input.evacuatedEmptyRun || isNoPassengersServiceMode(input.serviceMode)) {
+    return 'NO_PASSENGERS';
+  }
+  if (
+    (input.serviceMode === 'COMMERCIAL_FWD' && input.activeCab === 'B') ||
+    (input.serviceMode === 'COMMERCIAL_REV' && input.activeCab === 'A')
+  ) {
+    return 'WRONG_DIRECTION';
+  }
+  return 'OK';
+}
+
 export function classifyCollisionSeverity(input: {
   impactKmh: number;
   targetKind: CollisionTargetKind;

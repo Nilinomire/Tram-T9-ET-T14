@@ -26,18 +26,23 @@ export const R25_SYNC_PROBABILITY = 0.15;
 export const R25_SYNC_MIN_SEC = 10;
 export const R25_SYNC_MAX_SEC = 12;
 
-export const SIGNAL_OPEN_MIN_SEC = 12;
-export const SIGNAL_OPEN_MAX_SEC = 14;
-export const SIGNAL_CLOSE_EXCL_SEC = 4;
-export const SIGNAL_CLOSE_DISC_SEC = 4;
+export const SIGNAL_OPEN_MIN_SEC = 8;
+export const SIGNAL_OPEN_MAX_SEC = 10;
+export const SIGNAL_CLOSE_EXCL_SEC = 2.5;
+export const SIGNAL_CLOSE_DISC_SEC = 2.0;
+export const SIGNAL_CLOSE_TOTAL_SEC = SIGNAL_CLOSE_EXCL_SEC + SIGNAL_CLOSE_DISC_SEC;
+
+export const STATION_ENTRY_DETECT_RANGE_M = 155;
+export const STATION_ENTRY_EXCL_RANGE_M = 95;
+export const SPACING_SWITCH_DETECT_RANGE_M = 135;
 
 export const STATION_ENTRY_MIN_WAIT_SEC = 3.0;
 export const STATION_ENTRY_RARE_MIN_PROB = 0.12;
 export const STATION_ENTRY_NORMAL_MIN_SEC = 4.2;
 export const STATION_ENTRY_NORMAL_MAX_SEC = 6.8;
 
-export const SPACING_SWITCH_MIN_WAIT_SEC = 4.2;
-export const SPACING_SWITCH_MAX_WAIT_SEC = 6.8;
+export const SPACING_SWITCH_MIN_WAIT_SEC = 3.8;
+export const SPACING_SWITCH_MAX_WAIT_SEC = 5.6;
 
 /**
  * Tire une distance de détection entière aléatoire entre 70 m et 100 m inclus.
@@ -112,6 +117,21 @@ export function getCarPhaseFromRemainingWait(
  */
 export function isPreOpenExclamationActive(remainingWaitSec: number): boolean {
   return remainingWaitSec > 0 && remainingWaitSec <= PRE_OPEN_EXCLAMATION_SEC;
+}
+
+/**
+ * Pour les signaux d'entrée de station (STATION_ENTRY) détectés de loin (◇ dès 155 m),
+ * le point d'exclamation (!) n'apparaît que lorsque la rame est suffisamment proche
+ * (<= 95 m) et dans les dernières secondes avant l'ouverture.
+ */
+export function shouldShowPreOpenExclamation(
+  remainingWaitSec: number,
+  nearestApproachDistM: number,
+  isStationEntry: boolean
+): boolean {
+  if (!isPreOpenExclamationActive(remainingWaitSec)) return false;
+  if (!isStationEntry) return true;
+  return nearestApproachDistM <= STATION_ENTRY_EXCL_RANGE_M;
 }
 
 /**
