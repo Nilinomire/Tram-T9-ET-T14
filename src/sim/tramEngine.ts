@@ -792,7 +792,7 @@ export class TramSimulationEngine {
     this.originSwitch = built.originSwitch;
     this.orlyDepotSignal = built.orlyDepotSignal;
     this.routeLengthM = built.routeLengthM;
-    this.tunnelZones = buildTunnelZonesForLine(lineId, built.routeLengthM, this.t14MissionCode);
+    this.tunnelZones = buildTunnelZonesForLine(lineId, built.routeLengthM, this.t14MissionCode, this.direction);
     this.tunnelFactor = 0;
     this.activeTunnelLabel = null;
     this.trackSurface = 'BETON';

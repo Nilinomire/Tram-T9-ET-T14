@@ -60,7 +60,9 @@ import {
   SIGNAL_OPEN_MAX_SEC,
   SIGNAL_CLOSE_TOTAL_SEC,
   STATION_ENTRY_DETECT_RANGE_M,
+  STATION_ENTRY_EXCL_RANGE_M,
   SPACING_SWITCH_DETECT_RANGE_M,
+  PRE_OPEN_EXCLAMATION_SEC,
   rollR17FaultMode,
   resolveR17DisplayAspect,
   evaluateR17FaultPassageRule,
@@ -1201,14 +1203,25 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
               }
             }
             ix.diamondElapsed = (ix.diamondElapsed ?? 0) + dt;
-            const rem1 = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
-            sacDiamond1 = true;
-            // Entrée station : ◇ s'allume de loin (155 m), ! uniquement quand la rame se rapproche (<= 95 m)
+            // Entrée station : ◇ s'allume de loin (285 m), ! uniquement quand la rame se rapproche (<= 140 m)
             const nearestTrack1Dist = playerRequestingTrack1
               ? dist
               : aheadCloseMoving
                 ? 40
                 : 120;
+            const rawRem1 = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
+            const holdForExclApproach =
+              ix.kind === 'STATION_ENTRY' &&
+              nearestTrack1Dist > STATION_ENTRY_EXCL_RANGE_M &&
+              rawRem1 < PRE_OPEN_EXCLAMATION_SEC + 0.15;
+            if (holdForExclApproach) {
+              ix.diamondElapsed = Math.max(
+                0,
+                ix.diamondDuration - (PRE_OPEN_EXCLAMATION_SEC + 0.15)
+              );
+            }
+            const rem1 = Math.max(0, ix.diamondDuration - ix.diamondElapsed);
+            sacDiamond1 = true;
             const showExcl1 = shouldShowPreOpenExclamation(
               rem1,
               nearestTrack1Dist,

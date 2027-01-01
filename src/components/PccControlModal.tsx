@@ -232,8 +232,24 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   );
   const [tramTpSelection, setTramTpSelection] = useState<string>('');
   const [isMapSwiping, setIsMapSwiping] = useState(false);
+  const [mapZoom, setMapZoom] = useState(1);
 
   const mapScrollRef = useRef<HTMLDivElement | null>(null);
+  const mapZoomRef = useRef(1);
+  const pinchStateRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+    anchorFrac: number;
+    anchorClientX: number;
+  }>({
+    active: false,
+    startDist: 0,
+    startZoom: 1,
+    anchorFrac: 0.5,
+    anchorClientX: 0,
+  });
+  mapZoomRef.current = mapZoom;
   const dragStateRef = useRef<{
     active: boolean;
     pointerId: number | null;
@@ -314,11 +330,51 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     }
   }, []);
 
+  const applyMapZoom = useCallback((nextZoomRaw: number, focalClientX?: number) => {
+    const el = mapScrollRef.current;
+    const clamped = Math.max(0.55, Math.min(3.0, Math.round(nextZoomRaw * 100) / 100));
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      const fx = focalClientX !== undefined ? focalClientX - rect.left : rect.width * 0.5;
+      const oldW = Math.max(1, el.scrollWidth);
+      const frac = (el.scrollLeft + fx) / oldW;
+      setMapZoom(clamped);
+      window.requestAnimationFrame(() => {
+        const cur = mapScrollRef.current;
+        if (!cur) return;
+        const newW = cur.scrollWidth;
+        cur.scrollLeft = Math.max(0, frac * newW - fx);
+      });
+    } else {
+      setMapZoom(clamped);
+    }
+  }, []);
+
   const handleMapTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
-    const touch = e.touches[0];
     const el = mapScrollRef.current;
     if (!el) return;
+    if (e.touches.length === 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const midX = (t0.clientX + t1.clientX) * 0.5;
+      const rect = el.getBoundingClientRect();
+      const localX = midX - rect.left;
+      const anchorFrac = (el.scrollLeft + localX) / Math.max(1, el.scrollWidth);
+      dragStateRef.current.active = false;
+      pinchStateRef.current = {
+        active: true,
+        startDist: dist,
+        startZoom: mapZoomRef.current,
+        anchorFrac,
+        anchorClientX: localX,
+      };
+      suppressMapClickRef.current = true;
+      setIsMapSwiping(false);
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
     suppressMapClickRef.current = false;
     dragStateRef.current = {
       active: true,
@@ -334,6 +390,26 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
   }, []);
 
   const handleMapTouchMove = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    const el = mapScrollRef.current;
+    if (!el) return;
+    if (e.touches.length === 2 && pinchStateRef.current.active) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+      const ratio = dist / Math.max(1, pinchStateRef.current.startDist);
+      const nextZoom = Math.max(0.55, Math.min(3.0, pinchStateRef.current.startZoom * ratio));
+      const anchorFrac = pinchStateRef.current.anchorFrac;
+      const localX = (t0.clientX + t1.clientX) * 0.5 - el.getBoundingClientRect().left;
+      setMapZoom(nextZoom);
+      window.requestAnimationFrame(() => {
+        const cur = mapScrollRef.current;
+        if (!cur) return;
+        cur.scrollLeft = Math.max(0, anchorFrac * cur.scrollWidth - localX);
+      });
+      suppressMapClickRef.current = true;
+      e.stopPropagation();
+      return;
+    }
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     const st = dragStateRef.current;
@@ -348,9 +424,27 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
     e.stopPropagation();
   }, []);
 
-  const handleMapTouchEnd = useCallback(() => {
-    handleMapPointerEnd();
+  const handleMapTouchEnd = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2 && pinchStateRef.current.active) {
+      pinchStateRef.current.active = false;
+      window.setTimeout(() => {
+        suppressMapClickRef.current = false;
+      }, 90);
+    }
+    if (e.touches.length === 0) {
+      handleMapPointerEnd();
+    }
   }, [handleMapPointerEnd]);
+
+  const handleMapWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 1.12 : 0.89;
+      applyMapZoom(mapZoomRef.current * step, e.clientX);
+    },
+    [applyMapZoom]
+  );
 
   const {
     direction,
@@ -1044,6 +1138,34 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
                 >
                   Centrer sur ma position
                 </button>
+                {snapshot.lineId !== 'T14' && (
+                  <div className="flex items-center gap-0.5 rounded border border-slate-700/80 bg-slate-900/80 p-0.5 text-[10px] font-bold text-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => applyMapZoom(mapZoom - 0.25)}
+                      className="rounded px-1.5 py-0.5 hover:bg-slate-800"
+                      aria-label="Dézoomer la carte"
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyMapZoom(1)}
+                      className="min-w-[38px] rounded px-1 py-0.5 font-mono-tabular text-[9px] text-sky-200 hover:bg-slate-800"
+                      aria-label="Réinitialiser le zoom"
+                    >
+                      {Math.round(mapZoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyMapZoom(mapZoom + 0.25)}
+                      className="rounded px-1.5 py-0.5 hover:bg-slate-800"
+                      aria-label="Zoomer la carte"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
                 <span className="flex items-center gap-1.5">
@@ -1089,13 +1211,19 @@ export const PccControlModal: React.FC<PccControlModalProps> = ({
               onTouchMove={handleMapTouchMove}
               onTouchEnd={handleMapTouchEnd}
               onTouchCancel={handleMapTouchEnd}
+              onWheel={handleMapWheel}
+              style={{ touchAction: 'pan-x pan-y' }}
               className={`pcc-map-scroll overflow-x-auto overflow-y-hidden rounded-lg border border-slate-800/90 bg-[#090F17] ${
                 isMapSwiping ? 'cursor-grabbing' : 'cursor-grab'
               }`}
             >
               <svg
                 viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-                className="block h-[196px] w-[1680px] shrink-0 select-none"
+                style={{
+                  width: `${Math.round(1680 * mapZoom)}px`,
+                  height: `${Math.round(196 * Math.min(1.65, Math.max(0.82, mapZoom)))}px`,
+                }}
+                className="block shrink-0 select-none"
                 role="img"
                 aria-label={`Carte synoptique temps réel de la ligne ${snapshot.lineShortCode ?? 'T9'}`}
               >

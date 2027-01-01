@@ -784,7 +784,8 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       }
     }
 
-    // Animation indépendante de chacun des 12 vantaux doubles (3s signal sonore + 3s fermeture effective)
+    // Animation indépendante de chacun des 12 vantaux doubles (signal sonore + fermeture effective)
+    const prevDoorStateBeforeAnim = engine.tram.doorState;
     const doorStaggers = [0.0, 0.08, 0.14, 0.05, 0.18, 0.11];
     const animBlockedList =
       engine.tram.blockedDoorIndices && engine.tram.blockedDoorIndices.length > 0
@@ -922,6 +923,15 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     }
 
     engine.syncAggregateDoorState(atStation);
+    if (prevDoorStateBeforeAnim === 'CLOSING' && engine.tram.doorState === 'CLOSED') {
+      const doorBoomAudio = engine.getPlayerTramSpatialAudio(65);
+      if (doorBoomAudio.gain > 0.02 && !engine.isWorkerHost) {
+        audioEngine.playDoorCloseBoom(doorBoomAudio.gain, doorBoomAudio.pan);
+      }
+      engine.trackJoltTimer = Math.max(engine.trackJoltTimer, 0.16);
+      engine.trackJoltAmp = Math.max(engine.trackJoltAmp, 0.92);
+      engine.bounceVel -= 0.062;
+    }
     if (engine.tram.doorState === 'CLOSED') {
       engine.doorOpenDurationAtStopSec = 0;
     }
@@ -967,11 +977,30 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     if (!engine.tram.doorsLocked && cmd > 0) {
       cmd = 0;
     }
-    // Délai réaliste (~0,5 s) d'enclenchement contacteur UNIQUEMENT au démarrage de la traction (jamais au freinage ni en cours de traction)
+    // Délai réaliste de 1,5 s au départ d'une station uniquement (jamais au freinage ni en ligne)
     const prevEngaging = engine.tractionDelayState.engaging;
-    engine.tractionDelayState = stepTractionEngagementDelay(engine.tractionDelayState, cmd, dt);
-    if (prevEngaging && !engine.tractionDelayState.engaging && cmd > 0.02 && !engine.isWorkerHost) {
-      audioEngine.playSwitchClick();
+    const shouldApplyStationStartDelay =
+      engine.tractionDelayState.engaging ||
+      (atStation !== null && engine.tram.speedKmh < 1.2 && !engine.tractionDelayState.wasInTraction);
+    if (shouldApplyStationStartDelay || cmd <= 0.02) {
+      engine.tractionDelayState = stepTractionEngagementDelay(engine.tractionDelayState, cmd, dt);
+    } else {
+      engine.tractionDelayState = {
+        appliedThrottle: cmd,
+        delayRemainingSec: 0,
+        engaging: false,
+        wasInTraction: true,
+      };
+    }
+    if (prevEngaging && !engine.tractionDelayState.engaging && cmd > 0.02) {
+      const engageAudio = engine.getPlayerTramSpatialAudio(75);
+      if (!engine.isWorkerHost && engageAudio.gain > 0.02) {
+        audioEngine.playContactorEngage(engageAudio.gain, engageAudio.pan);
+      }
+      engine.trackJoltTimer = Math.max(engine.trackJoltTimer, 0.24);
+      engine.trackJoltAmp = Math.max(engine.trackJoltAmp, 1.65);
+      engine.pitchVel -= 26;
+      engine.bounceVel -= 0.095;
     }
     if (cmd > 0.02) {
       cmd = engine.tractionDelayState.appliedThrottle;
@@ -1106,7 +1135,10 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     }
 
     if (!engine.wasMoving && nextSpeed > 0.15 && engine.tram.powered) {
-      if (mechSfxScale > 0.02) audioEngine.playParkingBrakeRelease(mechSfxScale, mechAudio.pan);
+      if (mechSfxScale > 0.02) {
+        audioEngine.playParkingBrakeRelease(mechSfxScale, mechAudio.pan);
+        audioEngine.playBrakeAirRelease(mechSfxScale * 0.9, mechAudio.pan);
+      }
     } else if (engine.wasMoving && nextSpeed === 0 && v > 0.05) {
       if (mechSfxScale > 0.02) audioEngine.playBrakeStopSqueak(mechSfxScale, mechAudio.pan);
     }
@@ -3356,55 +3388,55 @@ export function updateCabMotionPhysicsImpl(engine: TramSimulationEngine, dt: num
     // 4. Micro-rebond vertical des bogies (joints rail 18m + irrégularités voie + roulage rapide)
     if (nextSpeed > 2.2 && Math.abs(engine.tram.s - engine.lastCamJointS) >= 18) {
       engine.lastCamJointS = engine.tram.s;
-      engine.bounceVel -= Math.min(0.145, 0.036 + speedRatio * 0.085);
+      engine.bounceVel -= Math.min(0.22, 0.058 + speedRatio * 0.13);
     }
     const trackIrregularityForce =
-      nextSpeed > 3 ? trackMicroWave * (0.032 + speedRatio * 0.065) : 0;
+      nextSpeed > 2.5 ? trackMicroWave * (0.055 + speedRatio * 0.105) : 0;
     const bounceSpring =
-      -engine.cabMotion.bounceY * 92 - engine.bounceVel * 11.2 + trackIrregularityForce;
+      -engine.cabMotion.bounceY * 92 - engine.bounceVel * 10.6 + trackIrregularityForce;
     engine.bounceVel += bounceSpring * motionDt;
-    engine.cabMotion.bounceY = Math.max(-0.105, Math.min(0.105, engine.cabMotion.bounceY + engine.bounceVel * motionDt));
+    engine.cabMotion.bounceY = Math.max(-0.145, Math.min(0.145, engine.cabMotion.bounceY + engine.bounceVel * motionDt));
 
-    // 5. Vibration cabine dynamique : roulage + légère vibration continue en virage + brefs à-coups secs sur aiguilles/croisements
-    const slideTremor = engine.tram.isSliding ? 2.8 : 0;
-    const slipTremor = engine.tram.isSlipping ? 2.1 : 0;
-    const trackBrakeTremor = engine.tram.trackBrakesActive && nextSpeed > 0.6 ? 2.4 : 0;
-    const turnoutTremor = Math.abs(turnoutSlope) > 0.015 && nextSpeed > 0.8 ? 1.65 : 0;
-    const passByTremor = engine.oppPassShakeTimer > 0 ? engine.oppPassShakeTimer * 4.5 : 0;
+    // 5. Vibration cabine dynamique : roulage + vibration continue en virage + à-coups francs sur aiguilles/croisements/démarrages
+    const slideTremor = engine.tram.isSliding ? 3.8 : 0;
+    const slipTremor = engine.tram.isSlipping ? 3.1 : 0;
+    const trackBrakeTremor = engine.tram.trackBrakesActive && nextSpeed > 0.6 ? 3.6 : 0;
+    const turnoutTremor = Math.abs(turnoutSlope) > 0.015 && nextSpeed > 0.8 ? 2.65 : 0;
+    const passByTremor = engine.oppPassShakeTimer > 0 ? engine.oppPassShakeTimer * 6.0 : 0;
     const absCurv = Math.abs(seg.curvature) + Math.abs(turnoutCurvature) * 0.45;
     const curveVib =
       absCurv > 0.0005 && nextSpeed > 1.2
         ? Math.min(1, (absCurv - 0.0005) / 0.003) * Math.min(1, nextSpeed / 13.5)
         : 0;
     const roadHarmonic =
-      speedRatio > 0.1
-        ? speedRatio * (1.1 + 0.3 * Math.sin(engine.tram.s * 0.35) + 0.2 * Math.abs(trackMicroWave))
+      speedRatio > 0.08
+        ? speedRatio * (1.75 + 0.48 * Math.sin(engine.tram.s * 0.35) + 0.32 * Math.abs(trackMicroWave))
         : 0;
     const shake =
       roadHarmonic +
-      curveVib * 1.35 +
+      curveVib * 2.1 +
       slideTremor +
       slipTremor +
       trackBrakeTremor +
       turnoutTremor +
       passByTremor +
-      (engine.tram.isEmergencyBrake && nextSpeed > 1 ? 1.9 : 0);
+      (engine.tram.isEmergencyBrake && nextSpeed > 1 ? 2.9 : 0);
     const tOsc = engine.telemetry.elapsedRunSec;
     const joltEnv = engine.trackJoltTimer > 0 ? engine.trackJoltTimer / 0.16 : 0;
-    const joltX = joltEnv * Math.sin(joltEnv * Math.PI * 2.1) * 4.8 * engine.trackJoltAmp * engine.trackJoltDir;
-    const joltY = -joltEnv * joltEnv * 4.4 * engine.trackJoltAmp;
+    const joltX = joltEnv * Math.sin(joltEnv * Math.PI * 2.2) * 7.2 * engine.trackJoltAmp * engine.trackJoltDir;
+    const joltY = -joltEnv * joltEnv * 6.8 * engine.trackJoltAmp;
     engine.cabMotion.shakeIntensity = Number.isFinite(shake) ? shake : 0;
     engine.cabMotion.cabSwayX =
-      -engine.cabMotion.rollRad * 210 -
-      engine.cabMotion.yawOffsetRad * 62 +
-      (Math.sin(tOsc * 11.7) * 0.72 + Math.sin(tOsc * 23.4) * 0.28) * shake * 1.12 +
-      Math.sin(tOsc * 27.5) * curveVib * 1.4 +
+      -engine.cabMotion.rollRad * 235 -
+      engine.cabMotion.yawOffsetRad * 72 +
+      (Math.sin(tOsc * 11.7) * 0.72 + Math.sin(tOsc * 23.4) * 0.28) * shake * 1.58 +
+      Math.sin(tOsc * 27.5) * curveVib * 2.15 +
       joltX;
     engine.cabMotion.cabSwayY =
-      engine.cabMotion.pitchOffsetPx * 0.34 +
-      engine.cabMotion.bounceY * 112 +
-      (Math.cos(tOsc * 14.9) * 0.74 + Math.sin(tOsc * 29.1) * 0.26) * shake * 0.86 +
-      Math.cos(tOsc * 31.8) * curveVib * 0.95 +
+      engine.cabMotion.pitchOffsetPx * 0.42 +
+      engine.cabMotion.bounceY * 138 +
+      (Math.cos(tOsc * 14.9) * 0.74 + Math.sin(tOsc * 29.1) * 0.26) * shake * 1.24 +
+      Math.cos(tOsc * 31.8) * curveVib * 1.48 +
       joltY;
 
     // Sécurité absolue contre NaN / infini pour empêcher tout écran noir ou blocage

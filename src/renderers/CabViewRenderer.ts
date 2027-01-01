@@ -2488,7 +2488,7 @@ export class CabViewRenderer {
         this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB1SignalOpen, 1.55, 1, 'T1', 'RIGHT')
       );
       pushIfVisible(physicalEndS + 90, -5.15, () =>
-        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2', 'LEFT')
+        this.drawTiroirShuntSignal(ctx, cam, physicalEndS + 90, termB2SignalOpen, -5.15, 1, 'T2', 'RIGHT')
       );
 
       // Signaux 2 & 3 de manœuvre de sortie des 2 tiroirs parallèles (terminus origine)
@@ -2503,7 +2503,7 @@ export class CabViewRenderer {
         this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB1SignalOpen, -5.15, -1, 'T1', 'RIGHT')
       );
       pushIfVisible(originS - 144, 1.55, () =>
-        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2', 'LEFT')
+        this.drawTiroirShuntSignal(ctx, cam, originS - 144, originB2SignalOpen, 1.55, -1, 'T2', 'RIGHT')
       );
 
       // Heurtoirs de fin de voie au bout des tiroirs parallèles
@@ -2893,13 +2893,14 @@ export class CabViewRenderer {
 
     // 6b. Tunnels et passages sous voûte (T14 & T9) : positions fixes, parois/dalles/portails 3D épais, banquettes et luminaires plafonniers 3D
     if (engine.tunnelZones && engine.tunnelZones.length > 0) {
+      const tunnelDrawDist = Math.max(maxDrawDist, 650);
       for (const tz of engine.tunnelZones) {
-        if (tz.endS < cam.camS - 40 || tz.startS > cam.camS + maxDrawDist) continue;
+        if (tz.endS < cam.camS - 40 || tz.startS > cam.camS + tunnelDrawDist) continue;
         const g = getTunnelGeometryMetrics(tz, engine.isSingleTrack);
         const totalLen = Math.max(g.sliceStep, tz.endS - tz.startS);
         const totalSlices = Math.max(1, Math.ceil(totalLen / g.sliceStep));
         const visStart = Math.max(tz.startS, cam.camS - 32);
-        const visEnd = Math.min(tz.endS, cam.camS + maxDrawDist);
+        const visEnd = Math.min(tz.endS, cam.camS + tunnelDrawDist);
         const firstIdx = Math.max(0, Math.floor((visStart - tz.startS) / g.sliceStep));
         const lastIdx = Math.min(totalSlices - 1, Math.floor((visEnd - 0.01 - tz.startS) / g.sliceStep));
         const wallFront = tz.kind === 'TUNNEL' ? '#172030' : '#243044';
@@ -2915,8 +2916,10 @@ export class CabViewRenderer {
           const s1 = Math.min(tz.endS, s0 + g.sliceStep);
           const midS = (s0 + s1) * 0.5;
           const dist = Math.abs(midS - cam.camS);
-          const hasPilaster = idx > 0 && idx < totalSlices && dist < 190;
-          const hasLamp = dist < 210;
+          const isNearSlice = dist < 240;
+          const hasPilaster = idx > 0 && idx < totalSlices && dist < 175;
+          const hasLamp = dist < 195;
+          const hasLampBloom = dist < 145;
           items.push({
             dist: dist - 0.5,
             draw: () => {
@@ -2948,33 +2951,35 @@ export class CabViewRenderer {
                 wallSide,
                 wallTop
               );
-              // Banquette / trottoir technique intérieur (gauche & droite)
-              this.drawWorldBox(
-                ctx,
-                cam,
-                cx - g.innerHalfW,
-                cx - g.innerHalfW + g.banquetteW,
-                0,
-                g.banquetteH,
-                s0,
-                s1,
-                '#334155',
-                '#1E293B',
-                '#475569'
-              );
-              this.drawWorldBox(
-                ctx,
-                cam,
-                cx + g.innerHalfW - g.banquetteW,
-                cx + g.innerHalfW,
-                0,
-                g.banquetteH,
-                s0,
-                s1,
-                '#334155',
-                '#1E293B',
-                '#475569'
-              );
+              // Banquette / trottoir technique intérieur (gauche & droite, détail proche uniquement)
+              if (isNearSlice) {
+                this.drawWorldBox(
+                  ctx,
+                  cam,
+                  cx - g.innerHalfW,
+                  cx - g.innerHalfW + g.banquetteW,
+                  0,
+                  g.banquetteH,
+                  s0,
+                  s1,
+                  '#334155',
+                  '#1E293B',
+                  '#475569'
+                );
+                this.drawWorldBox(
+                  ctx,
+                  cam,
+                  cx + g.innerHalfW - g.banquetteW,
+                  cx + g.innerHalfW,
+                  0,
+                  g.banquetteH,
+                  s0,
+                  s1,
+                  '#334155',
+                  '#1E293B',
+                  '#475569'
+                );
+              }
               // Dalle de couverture / voûte épaisse (0.78 m)
               this.drawWorldBox(
                 ctx,
@@ -3047,19 +3052,21 @@ export class CabViewRenderer {
                   tz.kind === 'TUNNEL' ? '#FCD34D' : '#FEF3C7',
                   '#FFFFFF'
                 );
-                const lampP = cam.projectRaw(cx, g.hWall - 0.16, lampS);
-                if (lampP && lampP.rz > 1.2) {
-                  const rad = Math.max(4, Math.min(44, (cam.focal * 0.44) / lampP.rz));
-                  this.drawLightBloom(
-                    ctx,
-                    lampP.x,
-                    lampP.y,
-                    rad * 2.0,
-                    tz.kind === 'TUNNEL' ? 'amber' : 'warm',
-                    0.72,
-                    1.7,
-                    0.75
-                  );
+                if (hasLampBloom) {
+                  const lampP = cam.projectRaw(cx, g.hWall - 0.16, lampS);
+                  if (lampP && lampP.rz > 1.2) {
+                    const rad = Math.max(4, Math.min(44, (cam.focal * 0.44) / lampP.rz));
+                    this.drawLightBloom(
+                      ctx,
+                      lampP.x,
+                      lampP.y,
+                      rad * 2.0,
+                      tz.kind === 'TUNNEL' ? 'amber' : 'warm',
+                      0.72,
+                      1.7,
+                      0.75
+                    );
+                  }
                 }
               }
             },
@@ -3070,7 +3077,7 @@ export class CabViewRenderer {
         const portalPositions = [tz.startS, tz.endS];
         for (let pi = 0; pi < portalPositions.length; pi++) {
           const pS = portalPositions[pi];
-          if (pS < cam.camS - 32 || pS > cam.camS + maxDrawDist) continue;
+          if (pS < cam.camS - 32 || pS > cam.camS + tunnelDrawDist) continue;
           const pDist = Math.abs(pS - cam.camS);
           const halfD = g.portalDepth * 0.5;
           const beamFaceS0 = pi === 0 ? pS - halfD - 0.14 : pS + halfD;

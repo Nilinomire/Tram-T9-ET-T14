@@ -581,7 +581,7 @@ export function beginSideClosingImpl(engine: TramSimulationEngine, side: DoorSid
     }
     engine.tram.doorCloseSlowed = !forced && crowdStress > 0.72;
     engine.tram.doorTimer = forced ? 2.2 : 6.0;
-    const signalDelaySec = forced ? 0.55 : 2.2;
+    const signalDelaySec = forced ? 0.55 : 2.0;
 
     let anyClosingStarted = false;
     const applySide = (s: DoorSide) => {

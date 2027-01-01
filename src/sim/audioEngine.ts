@@ -88,6 +88,9 @@ export interface AudioWorkerEvent {
     | 'playSwitchMotorThrow'
     | 'playManipulatorDetent'
     | 'playSwitchClick'
+    | 'playContactorEngage'
+    | 'playBrakeAirRelease'
+    | 'playDoorCloseBoom'
     | 'playWiperStroke'
     | 'playParkingBrakeRelease'
     | 'playBrakeStopSqueak'
@@ -2017,41 +2020,53 @@ class TramAudioEngine {
     if (this.emitWorkerEvent('playSwitchMotorThrow', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
-    const dest = this.acquireSpatialSlot('EXT', dur(0.14), 1, source, volumeScale, pan);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.22), 1, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const clack = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     clack.type = 'square';
-    clack.frequency.setValueAtTime(280, now);
-    clack.frequency.exponentialRampToValueAtTime(88, now + dur(0.09));
-    g.gain.setValueAtTime(0.11, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.11));
+    clack.frequency.setValueAtTime(320, now);
+    clack.frequency.exponentialRampToValueAtTime(78, now + dur(0.12));
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.14));
     clack.connect(g);
     g.connect(dest);
     clack.start(now);
-    clack.stop(now + dur(0.12));
+    clack.stop(now + dur(0.16));
     this.autoCleanup(clack, g);
+    const clunk = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    clunk.type = 'triangle';
+    clunk.frequency.setValueAtTime(115, now + dur(0.04));
+    clunk.frequency.exponentialRampToValueAtTime(42, now + dur(0.17));
+    cg.gain.setValueAtTime(0.16, now + dur(0.04));
+    cg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.19));
+    clunk.connect(cg);
+    cg.connect(dest);
+    clunk.start(now + dur(0.04));
+    clunk.stop(now + dur(0.2));
+    this.autoCleanup(clunk, cg);
   }
 
   public playManipulatorDetent(notch: number) {
     if (this.emitWorkerEvent('playManipulatorDetent', [notch])) return;
     this.init();
     const dest = this.getIntTarget(0);
-    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.04, 3)) return;
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.055, 3)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
     const isNeutral = notch === 0;
-    osc.frequency.setValueAtTime(isNeutral ? 520 : 340, now);
-    osc.frequency.exponentialRampToValueAtTime(isNeutral ? 160 : 120, now + 0.025);
-    gain.gain.setValueAtTime(isNeutral ? 0.14 : 0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    osc.frequency.setValueAtTime(isNeutral ? 560 : 380, now);
+    osc.frequency.exponentialRampToValueAtTime(isNeutral ? 145 : 115, now + 0.032);
+    gain.gain.setValueAtTime(isNeutral ? 0.22 : 0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.035);
+    osc.stop(now + 0.045);
     this.autoCleanup(osc, gain);
   }
 
@@ -2059,39 +2074,167 @@ class TramAudioEngine {
     if (this.emitWorkerEvent('playSwitchClick', [heavy])) return;
     this.init();
     const dest = this.getIntTarget(0);
-    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.035, 3)) return;
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(0.045, 3)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'square';
-    osc.frequency.setValueAtTime(heavy ? 680 : 1050, now);
-    osc.frequency.exponentialRampToValueAtTime(220, now + 0.022);
-    gain.gain.setValueAtTime(heavy ? 0.11 : 0.07, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.026);
+    osc.frequency.setValueAtTime(heavy ? 680 : 1080, now);
+    osc.frequency.exponentialRampToValueAtTime(195, now + 0.028);
+    gain.gain.setValueAtTime(heavy ? 0.17 : 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.034);
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + 0.03);
+    osc.stop(now + 0.038);
     this.autoCleanup(osc, gain);
+  }
+
+  public playContactorEngage(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playContactorEngage', [volumeScale, pan, source])) return;
+    this.init();
+    const dest = this.acquireSpatialSlot('INT', 0.32, 2, source, volumeScale, pan);
+    if (!this.ctx || !dest || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Double claquement électromécanique du contacteur de traction
+    const thud = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(165, now);
+    thud.frequency.exponentialRampToValueAtTime(46, now + 0.14);
+    tg.gain.setValueAtTime(0.28, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    thud.connect(tg);
+    tg.connect(dest);
+    thud.start(now);
+    thud.stop(now + 0.18);
+    this.autoCleanup(thud, tg);
+
+    const snap = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    snap.type = 'square';
+    snap.frequency.setValueAtTime(860, now + 0.01);
+    snap.frequency.exponentialRampToValueAtTime(210, now + 0.055);
+    sg.gain.setValueAtTime(0.11, now + 0.01);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    snap.connect(sg);
+    sg.connect(dest);
+    snap.start(now + 0.01);
+    snap.stop(now + 0.075);
+    this.autoCleanup(snap, sg);
+
+    // Brève montée d'amorce onduleur
+    const hum = this.ctx.createOscillator();
+    const hg = this.ctx.createGain();
+    hum.type = 'sine';
+    hum.frequency.setValueAtTime(190, now + 0.02);
+    hum.frequency.exponentialRampToValueAtTime(310, now + 0.24);
+    hg.gain.setValueAtTime(0.001, now + 0.02);
+    hg.gain.linearRampToValueAtTime(0.065, now + 0.08);
+    hg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    hum.connect(hg);
+    hg.connect(dest);
+    hum.start(now + 0.02);
+    hum.stop(now + 0.3);
+    this.autoCleanup(hum, hg);
+  }
+
+  public playBrakeAirRelease(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playBrakeAirRelease', [volumeScale, pan, source])) return;
+    this.init();
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.42), 2, source, volumeScale, pan);
+    if (!this.ctx || !dest || this.muted || !this.noiseBuf) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3100, now);
+    bp.frequency.exponentialRampToValueAtTime(1250, now + dur(0.36));
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + dur(0.03));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.38));
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(dest);
+    src.start(now);
+    src.stop(now + dur(0.4));
+    this.autoCleanup(src, bp, g);
+  }
+
+  public playDoorCloseBoom(volumeScale = 1.0, pan = 0, source?: AudioSourceSpec) {
+    if (this.emitWorkerEvent('playDoorCloseBoom', [volumeScale, pan, source])) return;
+    this.init();
+    const dur = (sec: number) => this.scaledDur(sec);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.38), 2, source, volumeScale, pan);
+    if (!this.ctx || !dest || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Petit boom sourd de verrouillage des vantaux
+    const boom = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(98, now);
+    boom.frequency.exponentialRampToValueAtTime(32, now + dur(0.24));
+    bg.gain.setValueAtTime(0.34, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.29));
+    boom.connect(bg);
+    bg.connect(dest);
+    boom.start(now);
+    boom.stop(now + dur(0.32));
+    this.autoCleanup(boom, bg);
+
+    // Clac mécanique de gâche
+    const latch = this.ctx.createOscillator();
+    const lg = this.ctx.createGain();
+    latch.type = 'triangle';
+    latch.frequency.setValueAtTime(260, now + dur(0.01));
+    latch.frequency.exponentialRampToValueAtTime(64, now + dur(0.09));
+    lg.gain.setValueAtTime(0.22, now + dur(0.01));
+    lg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.11));
+    latch.connect(lg);
+    lg.connect(dest);
+    latch.start(now + dur(0.01));
+    latch.stop(now + dur(0.13));
+    this.autoCleanup(latch, lg);
+
+    if (this.noiseBuf) {
+      const air = this.ctx.createBufferSource();
+      air.buffer = this.noiseBuf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 340;
+      const ag = this.ctx.createGain();
+      ag.gain.setValueAtTime(0.2, now);
+      ag.gain.exponentialRampToValueAtTime(0.001, now + dur(0.16));
+      air.connect(lp);
+      lp.connect(ag);
+      ag.connect(dest);
+      air.start(now);
+      air.stop(now + dur(0.18));
+      this.autoCleanup(air, lp, ag);
+    }
   }
 
   public playWiperStroke(fast: boolean) {
     if (this.emitWorkerEvent('playWiperStroke', [fast])) return;
     const dur = (sec: number) => this.scaledDur(sec);
     const dest = this.getIntTarget(0);
-    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(dur(0.1), 1)) return;
+    if (!this.ctx || !dest || this.muted || !this.canSpawnVoice(dur(0.12), 1)) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(fast ? 165 : 130, now);
-    osc.frequency.exponentialRampToValueAtTime(58, now + dur(0.08));
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.09));
+    osc.frequency.setValueAtTime(fast ? 175 : 138, now);
+    osc.frequency.exponentialRampToValueAtTime(56, now + dur(0.09));
+    gain.gain.setValueAtTime(0.10, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur(0.1));
     osc.connect(gain);
     gain.connect(dest);
     osc.start(now);
-    osc.stop(now + dur(0.1));
+    osc.stop(now + dur(0.11));
     this.autoCleanup(osc, gain);
   }
 
@@ -2099,7 +2242,7 @@ class TramAudioEngine {
     if (this.emitWorkerEvent('playParkingBrakeRelease', [volumeScale, pan, source])) return;
     this.init();
     const dur = (sec: number) => this.scaledDur(sec);
-    const dest = this.acquireSpatialSlot('EXT', dur(0.28), 2, source, volumeScale, pan);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.32), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     if (this.noiseBuf) {
@@ -2109,26 +2252,26 @@ class TramAudioEngine {
       filter.type = 'bandpass';
       filter.frequency.value = 2100;
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.14, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.24));
+      g.gain.setValueAtTime(0.22, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur(0.28));
       src.connect(filter);
       filter.connect(g);
       g.connect(dest);
       src.start(now);
-      src.stop(now + dur(0.26));
+      src.stop(now + dur(0.3));
       this.autoCleanup(src, filter, g);
     }
     const clunk = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
     clunk.type = 'triangle';
-    clunk.frequency.setValueAtTime(140, now);
-    clunk.frequency.exponentialRampToValueAtTime(52, now + dur(0.07));
-    cg.gain.setValueAtTime(0.14, now);
-    cg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.08));
+    clunk.frequency.setValueAtTime(145, now);
+    clunk.frequency.exponentialRampToValueAtTime(48, now + dur(0.09));
+    cg.gain.setValueAtTime(0.22, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.1));
     clunk.connect(cg);
     cg.connect(dest);
     clunk.start(now);
-    clunk.stop(now + dur(0.09));
+    clunk.stop(now + dur(0.11));
     this.autoCleanup(clunk, cg);
   }
 
@@ -2136,35 +2279,35 @@ class TramAudioEngine {
     if (this.emitWorkerEvent('playBrakeStopSqueak', [volumeScale, pan, source])) return;
     const inv = 1 / this.getSfxSpeedScale();
     const dur = (sec: number) => Math.max(0.014, sec * inv);
-    const dest = this.acquireSpatialSlot('EXT', dur(0.26), 2, source, volumeScale, pan);
+    const dest = this.acquireSpatialSlot('EXT', dur(0.28), 2, source, volumeScale, pan);
     if (!this.ctx || !dest || this.muted) return;
     const now = this.ctx.currentTime;
     const squeak = this.ctx.createOscillator();
     const sg = this.ctx.createGain();
     squeak.type = 'sine';
     squeak.frequency.setValueAtTime(1480, now);
-    squeak.frequency.exponentialRampToValueAtTime(1120, now + dur(0.16));
+    squeak.frequency.exponentialRampToValueAtTime(1080, now + dur(0.18));
     sg.gain.setValueAtTime(0.001, now);
-    sg.gain.linearRampToValueAtTime(0.032, now + dur(0.03));
-    sg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.18));
+    sg.gain.linearRampToValueAtTime(0.052, now + dur(0.03));
+    sg.gain.exponentialRampToValueAtTime(0.001, now + dur(0.2));
     squeak.connect(sg);
     sg.connect(dest);
     squeak.start(now);
-    squeak.stop(now + dur(0.2));
+    squeak.stop(now + dur(0.22));
     this.autoCleanup(squeak, sg);
 
     const lockAt = now + 0.14 * inv;
     const lock = this.ctx.createOscillator();
     const lg = this.ctx.createGain();
     lock.type = 'triangle';
-    lock.frequency.setValueAtTime(110, lockAt);
-    lock.frequency.exponentialRampToValueAtTime(42, lockAt + dur(0.07));
-    lg.gain.setValueAtTime(0.11, lockAt);
-    lg.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.08));
+    lock.frequency.setValueAtTime(115, lockAt);
+    lock.frequency.exponentialRampToValueAtTime(38, lockAt + dur(0.08));
+    lg.gain.setValueAtTime(0.18, lockAt);
+    lg.gain.exponentialRampToValueAtTime(0.001, lockAt + dur(0.1));
     lock.connect(lg);
     lg.connect(dest);
     lock.start(lockAt);
-    lock.stop(lockAt + dur(0.1));
+    lock.stop(lockAt + dur(0.11));
     this.autoCleanup(lock, lg);
   }
 

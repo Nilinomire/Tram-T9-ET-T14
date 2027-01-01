@@ -49,6 +49,12 @@ test('tunnel zones detect abrupt transition cleanly on both T14 and T9', () => {
   assert.equal(computeTunnelFactor(t14Zones, z.startS - 50), 0);
   const mid = computeTunnelFactor(t14Zones, z.startS - 5, 10);
   assert.ok(mid > 0.4 && mid < 0.6);
+  // Verify NORTHBOUND mirroring on T9
+  const sbT9 = buildTunnelZonesForLine('T9', 15190, 'T14-A', 'SOUTHBOUND');
+  const nbT9 = buildTunnelZonesForLine('T9', 15190, 'T14-A', 'NORTHBOUND');
+  assert.equal(sbT9.length, nbT9.length);
+  assert.equal(nbT9[0].startS, 15190 - sbT9[1].endS);
+  assert.equal(nbT9[0].endS, 15190 - sbT9[1].startS);
 });
 
 test('announcement acoustics adapt echo by tunnel, platform, empty tram, and full tram', () => {
@@ -94,17 +100,17 @@ test('standing passengers lean forward on hard braking and brace', () => {
   assert.ok(Math.abs(curve.leanX) > 0.03);
 });
 
-test('traction start delay holds ~0.5s only from neutral and never delays braking or mid-traction changes', () => {
+test('traction start delay holds 1.5s only from neutral and never delays braking or mid-traction changes', () => {
   let st = { appliedThrottle: 0, delayRemainingSec: 0, engaging: false, wasInTraction: false };
 
   // Start traction from neutral -> delayed
-  st = stepTractionEngagementDelay(st, 0.6, 0.2);
+  st = stepTractionEngagementDelay(st, 0.6, 0.1);
   assert.equal(st.engaging, true);
   assert.equal(st.appliedThrottle, 0);
-  assert.ok(st.delayRemainingSec > 0.25 && st.delayRemainingSec <= TRACTION_START_DELAY_SEC);
+  assert.ok(st.delayRemainingSec > 1.3 && st.delayRemainingSec <= TRACTION_START_DELAY_SEC);
 
   // Finish delay across realistic simulation ticks (safeDt clamps single ticks to 0.1s)
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 14; i++) {
     st = stepTractionEngagementDelay(st, 0.6, 0.1);
   }
   assert.equal(st.engaging, false);

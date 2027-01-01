@@ -92,8 +92,8 @@ export interface TractionDelayState {
   wasInTraction: boolean;
 }
 
-/** Délai électromécanique réaliste de début de traction (en secondes). */
-export const TRACTION_START_DELAY_SEC = 0.5;
+/** Délai électromécanique réaliste de début de traction au départ de station (en secondes). */
+export const TRACTION_START_DELAY_SEC = 1.5;
 
 /**
  * 1. Crissement en courbe serrée :
@@ -129,13 +129,13 @@ export function computeCurveSquealProfile(params: {
   const stickSlip = 0.62 + 0.38 * Math.sin(s * 0.78) * Math.cos(s * 0.34);
 
   const speedNorm = Math.min(1, speedKmh / 70);
-  const rumbleGain = (0.03 + curveRatio * 0.095) * Math.min(1, speedKmh / 14);
-  const rubGain = (0.018 + curveRatio * 0.068) * lowSpeedPeak * stickSlip;
+  const rumbleGain = (0.042 + curveRatio * 0.125) * Math.min(1, speedKmh / 14);
+  const rubGain = (0.026 + curveRatio * 0.09) * lowSpeedPeak * stickSlip;
   const flangeTight = curvatureAbs > 0.0016;
   const flangeGain = flangeTight
     ? Math.min(
-        0.056,
-        (curvatureAbs - 0.0016) * 20 * lowSpeedPeak * wetLubrication * stickSlip
+        0.075,
+        (curvatureAbs - 0.0016) * 26 * lowSpeedPeak * wetLubrication * stickSlip
       )
     : 0;
 
@@ -196,21 +196,21 @@ export function computeRollingBedProfile(
     case 'PAVE':
       return {
         surface,
-        gain: Math.min(0.24, (0.045 + speedRatio * 0.145) * tunnelBoost),
+        gain: Math.min(0.30, (0.058 + speedRatio * 0.185) * tunnelBoost),
         filterFreqHz: 185 + speedRatio * 420,
         resonanceQ: 1.5,
       };
     case 'BALLAST':
       return {
         surface,
-        gain: Math.min(0.26, (0.055 + speedRatio * 0.16) * tunnelBoost),
+        gain: Math.min(0.32, (0.07 + speedRatio * 0.20) * tunnelBoost),
         filterFreqHz: 280 + speedRatio * 560,
         resonanceQ: 1.1,
       };
     case 'GAZON':
       return {
         surface,
-        gain: Math.min(0.14, (0.022 + speedRatio * 0.085) * tunnelBoost),
+        gain: Math.min(0.18, (0.03 + speedRatio * 0.11) * tunnelBoost),
         filterFreqHz: 155 + speedRatio * 290,
         resonanceQ: 0.75,
       };
@@ -218,7 +218,7 @@ export function computeRollingBedProfile(
     default:
       return {
         surface,
-        gain: Math.min(0.22, (0.036 + speedRatio * 0.125) * tunnelBoost),
+        gain: Math.min(0.28, (0.048 + speedRatio * 0.16) * tunnelBoost),
         filterFreqHz: 240 + speedRatio * 610,
         resonanceQ: 1.25,
       };
@@ -231,11 +231,22 @@ export function computeRollingBedProfile(
 export function buildTunnelZonesForLine(
   lineId: 'T9' | 'T14',
   routeLengthM: number,
-  t14MissionCode: 'T14-A' | 'T14-B' | 'T14-C' = 'T14-A'
+  t14MissionCode: 'T14-A' | 'T14-B' | 'T14-C' = 'T14-A',
+  direction: 'SOUTHBOUND' | 'NORTHBOUND' = 'SOUTHBOUND'
 ): TunnelZone[] {
+  const mirrorIfNorthbound = (zones: TunnelZone[]): TunnelZone[] => {
+    if (direction !== 'NORTHBOUND') return zones;
+    return zones
+      .map((z) => ({
+        ...z,
+        startS: Math.max(0, routeLengthM - z.endS),
+        endS: Math.max(0, routeLengthM - z.startS),
+      }))
+      .sort((a, b) => a.startS - b.startS);
+  };
   if (lineId === 'T14') {
     if (t14MissionCode === 'T14-B') {
-      return [
+      return mirrorIfNorthbound([
         {
           id: 't14-vault-chalifert',
           label: 'Passage voûté Canal de Chalifert',
@@ -263,10 +274,10 @@ export function buildTunnelZonesForLine(
           halfWidthM: 5.8,
           heightM: 5.7,
         },
-      ];
+      ]);
     }
     if (t14MissionCode === 'T14-C') {
-      return [
+      return mirrorIfNorthbound([
         {
           id: 't14c-vault-morin',
           label: 'Passage sous voûte · Grand Morin',
@@ -285,10 +296,10 @@ export function buildTunnelZonesForLine(
           halfWidthM: 5.4,
           heightM: 5.4,
         },
-      ];
+      ]);
     }
     // T14-A : Esbly ↔ Crécy-la-Chapelle
-    return [
+    return mirrorIfNorthbound([
       {
         id: 't14a-vault-esbly',
         label: 'Voûte ferrée · Sortie Esbly',
@@ -307,16 +318,16 @@ export function buildTunnelZonesForLine(
         halfWidthM: 4.7,
         heightM: 5.3,
       },
-    ];
+    ]);
   }
 
-  // T9 : trémie couverte Porte de Choisy / passage couvert Aéroport d'Orly
-  return [
+  // T9 : tronçons dégagés sans station ni carrefour (validés dans les deux sens)
+  return mirrorIfNorthbound([
     {
       id: 't9-vault-choisy',
-      label: 'Passage couvert · Porte de Choisy',
-      startS: 2380,
-      endS: 2560,
+      label: 'Passage couvert · Maison Blanche',
+      startS: 1980,
+      endS: 2160,
       kind: 'VAULT',
       halfWidthM: 6.4,
       heightM: 5.6,
@@ -324,13 +335,13 @@ export function buildTunnelZonesForLine(
     {
       id: 't9-tunnel-orly',
       label: "Trémie couverte · Aéroport d'Orly",
-      startS: Math.max(3000, routeLengthM - 520),
-      endS: Math.max(3180, routeLengthM - 280),
+      startS: Math.max(3000, routeLengthM - 830),
+      endS: Math.max(3180, routeLengthM - 560),
       kind: 'TUNNEL',
       halfWidthM: 6.2,
       heightM: 5.6,
     },
-  ];
+  ]);
 }
 
 export function findActiveTunnelZone(

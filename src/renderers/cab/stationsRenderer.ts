@@ -205,13 +205,14 @@ export function pushT14PlatformToItemsImpl(renderer: CabViewRenderer, items: { d
         // Plan complet T14 et affiche infos voyageurs fixés sur la paroi arrière de l'abri
         const t14Eng = renderer.lastEngine;
         const t14Stations = t14Eng?.stations ?? [];
-        const t14CurIdx = Math.max(0, t14Stations.findIndex((x) => x.id === st.id));
         const shMidS = (shelterStart + shelterEnd) * 0.5;
+        const shPosterDist = Math.abs(shMidS - cam.camS);
         const posterFaceX = shelterOuterX - dirSign * 0.055;
-        if (t14Stations.length > 0 && Math.abs(shMidS - cam.camS) < 85) {
-          const mapTex = getFullLineVerticalMapTexture(renderer, 'T14', t14Stations, t14CurIdx, 256, 384);
+        if (t14Stations.length > 0 && shPosterDist < 54) {
+          const t14CurIdx = Math.max(0, t14Stations.findIndex((x) => x.id === st.id));
+          const mapTex = getFullLineVerticalMapTexture(renderer, 'T14', t14Stations, t14CurIdx, 192, 288);
           const infoTex = getStationInfoPosterTexture(renderer, 'T14');
-          const slices = Math.abs(shMidS - cam.camS) > 40 ? 1 : 2;
+          const slices = shPosterDist > 24 ? 1 : 2;
           renderer.drawTexturedQuadVertical(ctx, cam, mapTex, posterFaceX, shelterStart + 1.1, shMidS - 0.7, 0.92, 2.38, slices);
           renderer.drawTexturedQuadVertical(ctx, cam, infoTex, posterFaceX, shMidS + 0.7, shelterEnd - 1.1, 0.92, 2.38, slices);
         }
@@ -951,15 +952,16 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
       );
       const kEng = renderer.lastEngine;
       const kStations = kEng?.stations ?? [];
-      const kCurIdx = Math.max(0, kStations.findIndex((x) => x.id === st.id));
-      if (kStations.length > 0 && Math.abs((planA + planB) * 0.5 - cam.camS) < 95) {
+      const kPlanDist = Math.abs((planA + planB) * 0.5 - cam.camS);
+      if (kStations.length > 0 && kPlanDist < 54) {
+        const kCurIdx = Math.max(0, kStations.findIndex((x) => x.id === st.id));
         const kMapTex = getFullLineVerticalMapTexture(
           renderer,
           kEng?.lineId ?? 'T9',
           kStations,
           kCurIdx,
-          256,
-          384
+          192,
+          288
         );
         renderer.drawTexturedQuadVertical(
           ctx,
@@ -970,7 +972,7 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
           planB - 0.2,
           1.06,
           2.24,
-          Math.abs((planA + planB) * 0.5 - cam.camS) > 45 ? 1 : 2
+          kPlanDist > 24 ? 1 : 2
         );
       } else {
         renderer.drawClippedQuad(
@@ -1139,11 +1141,12 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
             const pEng = renderer.lastEngine;
             const pLineId = pEng?.lineId ?? 'T9';
             const posterMidS = (g0 + g1) * 0.5;
-            const posterTex =
-              symK === 1
-                ? getStationInfoPosterTexture(renderer, pLineId)
-                : getStationSafetyPosterTexture(renderer, pLineId);
-            if (Math.abs(posterMidS - cam.camS) < 95) {
+            const posterDist = Math.abs(posterMidS - cam.camS);
+            if (posterDist < 52) {
+              const posterTex =
+                symK === 1
+                  ? getStationInfoPosterTexture(renderer, pLineId)
+                  : getStationSafetyPosterTexture(renderer, pLineId);
               renderer.drawTexturedQuadVertical(
                 ctx,
                 cam,
@@ -1153,7 +1156,7 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
                 g1 - 0.8,
                 0.9,
                 2.32,
-                Math.abs(posterMidS - cam.camS) > 45 ? 1 : 2
+                posterDist > 24 ? 1 : 2
               );
             } else {
               renderer.drawClippedQuad(
@@ -1455,19 +1458,22 @@ export function pushPlatformToItemsImpl(renderer: CabViewRenderer, items: { dist
         '#64748B',
         0.9
       );
-      const mEng = renderer.lastEngine;
-      const mStations = mEng?.stations ?? [];
-      const mCurIdx = Math.max(0, mStations.findIndex((x) => x.id === st.id));
-      const mupiTex = getFullLineVerticalMapTexture(
-        renderer,
-        mEng?.lineId ?? 'T9',
-        mStations.length > 0 ? mStations : [st],
-        mCurIdx,
-        256,
-        384
-      );
-      const mfS = cam.camS < mupiS ? mupiS - 0.146 : mupiS + 0.146;
-      renderer.drawTexturedQuadCross(ctx, cam, mupiTex, mfS, mupiX - 0.56, mupiX + 0.56, 0.72, 2.48, 1);
+      const mupiDist = Math.abs(mupiS - cam.camS);
+      if (mupiDist < 54) {
+        const mEng = renderer.lastEngine;
+        const mStations = mEng?.stations ?? [];
+        const mCurIdx = Math.max(0, mStations.findIndex((x) => x.id === st.id));
+        const mupiTex = getFullLineVerticalMapTexture(
+          renderer,
+          mEng?.lineId ?? 'T9',
+          mStations.length > 0 ? mStations : [st],
+          mCurIdx,
+          192,
+          288
+        );
+        const mfS = cam.camS < mupiS ? mupiS - 0.146 : mupiS + 0.146;
+        renderer.drawTexturedQuadCross(ctx, cam, mupiTex, mfS, mupiX - 0.56, mupiX + 0.56, 0.72, 2.48, 1);
+      }
     });
 
     // (e) Afficheur dynamique SIEL 3D suspendu au centre de chaque abri (double face & caisson épais)

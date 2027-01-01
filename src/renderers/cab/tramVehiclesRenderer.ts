@@ -259,7 +259,7 @@ export function drawPlayerCitadis405Impl(renderer: CabViewRenderer, ctx: CanvasR
           doorSide: activeDoorSide,
           paxRatio: tram.passengerCount / Math.max(1, tram.maxPassengers),
           speedKmh: tram.speedKmh,
-          serviceModeLabel: playerNoPaxDisp ?? (isWrongDir ? 'DIR. INVERSÉE' : null),
+          serviceModeLabel: playerNoPaxDisp ?? null,
           timeMs,
           departureCountdownLabel,
           travelDir: displayRev ? -1 : 1,
@@ -2902,6 +2902,14 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
       c.stroke();
     });
 
+    const saloonEng = renderer.lastEngine;
+    const saloonStations = saloonEng?.stations ?? [];
+    const saloonCurIdx = saloonEng ? Math.max(0, Math.min(saloonStations.length - 1, saloonEng.nextStationIndex)) : 0;
+    const saloonStripTex =
+      saloonStations.length > 0
+        ? getFullLineStripMapTexture(renderer, saloonEng?.lineId ?? 'T9', saloonStations, saloonCurIdx)
+        : null;
+
     for (let dIdx = 0; dIdx < doorCentersFromCabB.length; dIdx++) {
       const dS = rearS + doorCentersFromCabB[dIdx];
       const cxD = getCenterX(dS);
@@ -3134,24 +3142,17 @@ export function drawCitadisSaloonInteriorImpl(renderer: CabViewRenderer, ctx: Ca
             if (mapS0 > rearS + 1.4 && mapS1 < frontS - 1.4) {
               const mc0 = getCenterX(mapS0);
               const mcMid = (mc0 + getCenterX(mapS1)) * 0.5;
-              const eng = renderer.lastEngine;
-              const lineStations = eng?.stations ?? [];
-              const curIdx = eng ? Math.max(0, Math.min(lineStations.length - 1, eng.nextStationIndex)) : 0;
-              const stripTex =
-                lineStations.length > 0
-                  ? getFullLineStripMapTexture(renderer, eng?.lineId ?? 'T9', lineStations, curIdx)
-                  : null;
-              if (stripTex && Math.abs((mapS0 + mapS1) * 0.5 - cam.camS) < 26) {
+              if (saloonStripTex && Math.abs((mapS0 + mapS1) * 0.5 - cam.camS) < 15) {
                 renderer.drawTexturedQuadVertical(
                   ctx,
                   cam,
-                  stripTex,
+                  saloonStripTex,
                   mcMid + side * 1.242,
                   mapS0,
                   mapS1,
                   2.40,
                   2.56,
-                  2
+                  1
                 );
               } else {
                 const mc1 = getCenterX(mapS1);

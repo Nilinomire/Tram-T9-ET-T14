@@ -339,7 +339,7 @@ export class SimWorkerProxy {
     this.trackSurface = frame.trackSurface ?? 'BETON';
     this.tractionEngaging = frame.tractionEngaging ?? false;
     if (this.tunnelZones.length === 0 || missionChanged) {
-      this.tunnelZones = buildTunnelZonesForLine(this.lineId, this.routeLengthM, this.t14MissionCode);
+      this.tunnelZones = buildTunnelZonesForLine(this.lineId, this.routeLengthM, this.t14MissionCode, this.direction);
     }
   }
 

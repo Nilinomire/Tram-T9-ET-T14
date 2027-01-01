@@ -722,11 +722,6 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
                     : 'SANS VOYAGEURS'}
               </span>
             )}
-            {isWrongSaeivDirection && (
-              <span className="shrink-0 rounded border border-amber-400/50 bg-amber-500/25 px-1 text-[8px] font-extrabold text-amber-200">
-                Direction SAEIV inversée
-              </span>
-            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 font-mono-tabular text-[10px]">
@@ -834,11 +829,6 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               </div>
             ) : (
             <div className="relative h-full w-full flex-1 select-none">
-              {isWrongSaeivDirection && (
-                <div className="pointer-events-none absolute top-1 left-1/2 z-10 -translate-x-1/2 rounded border border-amber-400/60 bg-amber-950/90 px-2 py-0.5 text-[9px] font-bold text-amber-200 shadow">
-                  Direction SAEIV inversée — écran figé
-                </div>
-              )}
               {/* Ligne thermomètre centrée (x ≈ 50%) avec points et flèche montante dynamique */}
               <svg
                 viewBox="0 0 100 100"

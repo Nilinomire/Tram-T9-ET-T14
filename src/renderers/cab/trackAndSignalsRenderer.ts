@@ -1510,7 +1510,7 @@ export function pushIntersectionToItemsImpl(renderer: CabViewRenderer, items: { 
               ctx.beginPath();
               ctx.arc(pl.x, pl.y, lr, 0, Math.PI * 2);
               ctx.fill();
-              if (active && atm.bloomStrength > 0.08) {
+              if (active && atm.bloomStrength > 0.08 && Math.abs(sPost - cam.camS) <= 110) {
                 renderer.drawLightBloom(
                   ctx,
                   pl.x,
