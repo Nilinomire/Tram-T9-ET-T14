@@ -1,0 +1,1181 @@
+import {
+  evalQuadUV,
+  getCab3dGeometry,
+  projectCabPoint,
+  type Cab3dCameraState,
+  type Cab3dControlId,
+  type Cab3dControlSpec,
+  type Cab3dQuad,
+  type ProjectedCabPoint,
+  type Vec3,
+} from '../../sim/cab3dScene';
+import { isCabMotionIdle, shouldShowStationaryDoorView } from '../../sim/cabPerspectiveMath';
+import { computeFocalPxFromFov } from '../../sim/displaySettings';
+import { formatServiceClock } from '../../sim/t9LineData';
+import type { TramSimulationEngine } from '../../sim/tramEngine';
+import type { DoorSide } from '../../sim/types';
+
+export interface Cab3dRenderInfo {
+  currentSpeedLimitKmh: number;
+  approxScheduleMin: number;
+  approxScheduleStr: string;
+  distToStationM: number;
+  isDockedAtPlatform: boolean;
+  expectedPlatformSide: DoorSide | null;
+  terminusName: string;
+  mirrorSideMode: 'AUTO' | 'LEFT' | 'RIGHT';
+  activeMirrorSide: 'LEFT' | 'RIGHT';
+  sideCamCanvas: HTMLCanvasElement | null;
+  pressedControlId: Cab3dControlId | null;
+  hoveredControlId: Cab3dControlId | null;
+  daylight: number;
+  tunnelFactor: number;
+  damaged: boolean;
+  timeMs: number;
+}
+
+export interface Cab3dTextureCache {
+  centerCanvas: HTMLCanvasElement | null;
+  saeivCanvas: HTMLCanvasElement | null;
+  diagCanvas: HTMLCanvasElement | null;
+  lastCenterDrawMs: number;
+  lastSaeivDrawMs: number;
+  lastDiagDrawMs: number;
+}
+
+export function createCab3dTextureCache(): Cab3dTextureCache {
+  return {
+    centerCanvas: null,
+    saeivCanvas: null,
+    diagCanvas: null,
+    lastCenterDrawMs: -1000,
+    lastSaeivDrawMs: -1000,
+    lastDiagDrawMs: -1000,
+  };
+}
+
+/**
+ * Construit la caméra 3D locale cabine en reprenant EXACTEMENT les équations
+ * trigonométriques de `createCameraImpl` (`cabPrimitives.ts`), pour un verrouillage
+ * parfait entre le décor extérieur et la cabine 3D.
+ */
+export function buildCab3dCamera(
+  width: number,
+  height: number,
+  engine: TramSimulationEngine,
+  fovDeg: number
+): Cab3dCameraState {
+  const { tram, cabMotion, cabLookYaw, cabLookPitch } = engine;
+  const isIdle = isCabMotionIdle(
+    tram.speedKmh,
+    cabMotion.shakeIntensity,
+    cabMotion.cabSwayX,
+    cabMotion.cabSwayY
+  );
+  const focal = computeFocalPxFromFov(width, fovDeg);
+  const pitchOffsetRad = Number.isFinite(cabMotion.pitchOffsetPx)
+    ? cabMotion.pitchOffsetPx / Math.max(120, focal)
+    : 0;
+  const pitchRad = Math.max(
+    -1.25,
+    Math.min(1.25, (Number.isFinite(cabLookPitch) ? cabLookPitch : 0) + pitchOffsetRad)
+  );
+  const rollRad = isIdle ? 0 : cabMotion.rollRad;
+  return {
+    width,
+    height,
+    centerX: width * 0.5 + Math.sin(rollRad) * 18,
+    centerY: height * 0.44,
+    focal,
+    yawOffsetRad: cabMotion.yawOffsetRad + cabLookYaw,
+    pitchRad,
+    rollRad,
+    bounceY: cabMotion.bounceY,
+    swayX: isIdle ? 0 : Math.max(-0.04, Math.min(0.04, cabMotion.cabSwayX * 0.0025)),
+  };
+}
+
+function addVec(a: Vec3, b: Vec3, scale = 1): Vec3 {
+  return {
+    x: a.x + b.x * scale,
+    y: a.y + b.y * scale,
+    z: a.z + b.z * scale,
+  };
+}
+
+function extrudeQuad(q: Cab3dQuad, n: Vec3, amount: number): Cab3dQuad {
+  return {
+    p0: addVec(q.p0, n, amount),
+    p1: addVec(q.p1, n, amount),
+    p2: addVec(q.p2, n, amount),
+    p3: addVec(q.p3, n, amount),
+  };
+}
+
+function projectQuad(
+  q: Cab3dQuad,
+  cam: Cab3dCameraState
+): [ProjectedCabPoint, ProjectedCabPoint, ProjectedCabPoint, ProjectedCabPoint] | null {
+  const p0 = projectCabPoint(q.p0, cam);
+  const p1 = projectCabPoint(q.p1, cam);
+  const p2 = projectCabPoint(q.p2, cam);
+  const p3 = projectCabPoint(q.p3, cam);
+  if (!p0 || !p1 || !p2 || !p3) return null;
+  return [p0, p1, p2, p3];
+}
+
+function fillQuad(
+  ctx: CanvasRenderingContext2D,
+  q: Cab3dQuad,
+  cam: Cab3dCameraState,
+  fill: string | CanvasGradient,
+  stroke?: string,
+  lineWidth = 1
+) {
+  const pts = projectQuad(q, cam);
+  if (!pts) return null;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  ctx.lineTo(pts[1].x, pts[1].y);
+  ctx.lineTo(pts[2].x, pts[2].y);
+  ctx.lineTo(pts[3].x, pts[3].y);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+  return pts;
+}
+
+/** Texture perspective sur un quad 3D via maillage triangulaire affine */
+function drawAffineTriangle(
+  ctx: CanvasRenderingContext2D,
+  tex: HTMLCanvasElement,
+  sx0: number, sy0: number,
+  sx1: number, sy1: number,
+  sx2: number, sy2: number,
+  dx0: number, dy0: number,
+  dx1: number, dy1: number,
+  dx2: number, dy2: number
+) {
+  const denom = sx0 * (sy1 - sy2) + sx1 * (sy2 - sy0) + sx2 * (sy0 - sy1);
+  if (Math.abs(denom) < 1e-5) return;
+
+  ctx.save();
+  ctx.beginPath();
+  const cx = (dx0 + dx1 + dx2) / 3;
+  const cy = (dy0 + dy1 + dy2) / 3;
+  const ex = (x: number) => x + (x >= cx ? 0.25 : -0.25);
+  const ey = (y: number) => y + (y >= cy ? 0.25 : -0.25);
+  ctx.moveTo(ex(dx0), ey(dy0));
+  ctx.lineTo(ex(dx1), ey(dy1));
+  ctx.lineTo(ex(dx2), ey(dy2));
+  ctx.closePath();
+  ctx.clip();
+
+  const a = (dx0 * (sy1 - sy2) + dx1 * (sy2 - sy0) + dx2 * (sy0 - sy1)) / denom;
+  const b = (dy0 * (sy1 - sy2) + dy1 * (sy2 - sy0) + dy2 * (sy0 - sy1)) / denom;
+  const c = (dx0 * (sx2 - sx1) + dx1 * (sx0 - sx2) + dx2 * (sx1 - sx0)) / denom;
+  const d = (dy0 * (sx2 - sx1) + dy1 * (sx0 - sx2) + dy2 * (sx1 - sx0)) / denom;
+  const e =
+    (dx0 * (sx1 * sy2 - sx2 * sy1) +
+      dx1 * (sx2 * sy0 - sx0 * sy2) +
+      dx2 * (sx0 * sy1 - sx1 * sy0)) /
+    denom;
+  const f =
+    (dy0 * (sx1 * sy2 - sx2 * sy1) +
+      dy1 * (sx2 * sy0 - sx0 * sy2) +
+      dy2 * (sx0 * sy1 - sx1 * sy0)) /
+    denom;
+
+  ctx.transform(a, b, c, d, e, f);
+  ctx.drawImage(tex, 0, 0);
+  ctx.restore();
+}
+
+function drawCabQuadTexture(
+  ctx: CanvasRenderingContext2D,
+  tex: HTMLCanvasElement,
+  q: Cab3dQuad,
+  cam: Cab3dCameraState,
+  gridU = 6,
+  gridV = 4
+) {
+  const tw = tex.width;
+  const th = tex.height;
+  if (tw <= 0 || th <= 0) return;
+
+  const rows = gridV + 1;
+  const cols = gridU + 1;
+  const grid: Array<ProjectedCabPoint | null> = new Array(rows * cols);
+  for (let r = 0; r < rows; r++) {
+    const v = r / gridV;
+    for (let c = 0; c < cols; c++) {
+      const u = c / gridU;
+      grid[r * cols + c] = projectCabPoint(evalQuadUV(q, u, v), cam);
+    }
+  }
+
+  for (let r = 0; r < gridV; r++) {
+    const v0 = r / gridV;
+    const v1 = (r + 1) / gridV;
+    for (let c = 0; c < gridU; c++) {
+      const u0 = c / gridU;
+      const u1 = (c + 1) / gridU;
+      const p00 = grid[r * cols + c];
+      const p10 = grid[r * cols + c + 1];
+      const p01 = grid[(r + 1) * cols + c];
+      const p11 = grid[(r + 1) * cols + c + 1];
+      if (!p00 || !p10 || !p01 || !p11) continue;
+
+      const sx0 = u0 * tw;
+      const sx1 = u1 * tw;
+      const sy0 = v0 * th;
+      const sy1 = v1 * th;
+
+      drawAffineTriangle(ctx, tex, sx0, sy0, sx1, sy0, sx1, sy1, p00.x, p00.y, p10.x, p10.y, p11.x, p11.y);
+      drawAffineTriangle(ctx, tex, sx0, sy0, sx1, sy1, sx0, sy1, p00.x, p00.y, p11.x, p11.y, p01.x, p01.y);
+    }
+  }
+}
+
+function ensureOffscreen(
+  existing: HTMLCanvasElement | null,
+  w: number,
+  h: number
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (existing && existing.width === w && existing.height === h) return existing;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+/**
+ * Écran central HÉROS (512×256) :
+ *  - À l'arrêt / portes ouvertes ou déverrouillées : Synoptique portes complet (G6..G1 / D6..D1)
+ *  - En mouvement : Compteur 100 % numérique géant (aucune aiguille, aucun cadran rond)
+ */
+function paintCenterScreen(
+  canvas: HTMLCanvasElement,
+  engine: TramSimulationEngine,
+  info: Cab3dRenderInfo
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const tram = engine.tram;
+  const isT14 = engine.lineId === 'T14';
+  const accent = isT14 ? '#2DD4BF' : '#38BDF8';
+  const nextSt = engine.stations[engine.nextStationIndex] ?? engine.stations[engine.stations.length - 1];
+
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#0C1626');
+  bg.addColorStop(1, '#060B12');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  if (!tram.powered) {
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 28px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('HORS TENSION', w * 0.5, h * 0.5);
+    return;
+  }
+
+  // Bandeau supérieur
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  ctx.fillRect(0, 0, w, 34);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, 34);
+  ctx.lineTo(w, 34);
+  ctx.stroke();
+
+  // Badge LIM
+  ctx.fillStyle = tram.speedKmh > info.currentSpeedLimitKmh + 2 ? '#DC2626' : '#0F172A';
+  ctx.fillRect(10, 6, 86, 22);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(10, 6, 86, 22);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 13px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`LIM ${info.currentSpeedLimitKmh}`, 53, 17.5);
+
+  // Écart horaire
+  const schedCol =
+    info.approxScheduleMin > 0 ? '#4ADE80' : info.approxScheduleMin < 0 ? '#F87171' : '#E2E8F0';
+  ctx.fillStyle = schedCol;
+  ctx.font = '700 15px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${info.approxScheduleStr} min`, w - 12, 17.5);
+
+  // Inverseur / VI
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  const rev = tram.reverserPosition ?? 'AV';
+  const viText = tram.cruiseControlKmh ? `VI ${tram.cruiseControlKmh}` : 'VI OFF';
+  ctx.fillText(`INV ${rev}  ·  ${viText}`, w * 0.5, 17.5);
+
+  const showDoors = shouldShowStationaryDoorView(
+    tram.speedKmh,
+    tram.doorState,
+    tram.doorsLocked
+  );
+
+  if (showDoors) {
+    const statusLabel =
+      tram.doorState === 'OPEN'
+        ? 'PORTES OUVERTES'
+        : tram.doorState === 'OPENING'
+          ? 'OUVERTURE…'
+          : tram.doorState === 'CLOSING'
+            ? 'FERMETURE…'
+            : tram.doorsLocked
+              ? 'PORTES VERROUILLÉES'
+              : 'DÉVERROUILLÉES';
+    const statusCol =
+      tram.doorState === 'OPEN' || tram.doorState === 'OPENING'
+        ? '#4ADE80'
+        : tram.doorState === 'CLOSING'
+          ? '#FBBF24'
+          : tram.doorsLocked
+            ? '#38BDF8'
+            : '#FB923C';
+
+    ctx.fillStyle = statusCol;
+    ctx.font = '800 17px "Inter", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(statusLabel, w * 0.5, 58);
+
+    // Schéma des 7 caisses Citadis avec vantaux G (haut) / D (bas)
+    const carCount = 7;
+    const padX = 28;
+    const gap = 8;
+    const carW = (w - padX * 2 - gap * (carCount - 1)) / carCount;
+    const bodyY = 86;
+    const bodyH = 74;
+
+    const leftOpen = (tram.openSide === 'LEFT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED';
+    const rightOpen = (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED';
+    const leftExpect = info.expectedPlatformSide === 'LEFT' && info.isDockedAtPlatform;
+    const rightExpect = info.expectedPlatformSide === 'RIGHT' && info.isDockedAtPlatform;
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(leftExpect ? 'G · QUAI' : 'G', 10, bodyY + 12);
+    ctx.fillText(rightExpect ? 'D · QUAI' : 'D', 10, bodyY + bodyH - 12);
+
+    for (let i = 0; i < carCount; i++) {
+      const cx = padX + i * (carW + gap) + 12;
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(cx, bodyY, carW - 2, bodyH);
+      ctx.strokeStyle = i === 0 ? accent : '#475569';
+      ctx.lineWidth = i === 0 ? 2 : 1;
+      ctx.strokeRect(cx, bodyY, carW - 2, bodyH);
+
+      const leafColL = leftOpen ? '#22C55E' : tram.doorsLocked ? '#334155' : '#F59E0B';
+      const leafColR = rightOpen ? '#22C55E' : tram.doorsLocked ? '#334155' : '#F59E0B';
+      ctx.fillStyle = leafColL;
+      ctx.fillRect(cx + 6, bodyY + 3, carW - 14, 10);
+      ctx.fillStyle = leafColR;
+      ctx.fillRect(cx + 6, bodyY + bodyH - 13, carW - 14, 10);
+    }
+
+    // Ligne vitesse & état quai en bas
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '800 32px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${Math.round(Math.abs(tram.speedKmh))} km/h`, 20, h - 42);
+
+    ctx.fillStyle = info.isDockedAtPlatform ? '#4ADE80' : '#94A3B8';
+    ctx.font = '700 15px "Inter", sans-serif';
+    ctx.textAlign = 'right';
+    const dockTxt = info.isDockedAtPlatform
+      ? `À QUAI · ${nextSt?.name ?? ''}`
+      : `${Math.round(info.distToStationM)} m → ${nextSt?.name ?? ''}`;
+    ctx.fillText(dockTxt, w - 18, h - 42);
+
+    if (tram.isEmergencyBrake) {
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.92)';
+      ctx.fillRect(0, h - 26, w, 26);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 14px "Inter", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('FREINAGE D’URGENCE ENCLENCHÉ', w * 0.5, h - 13);
+    }
+    return;
+  }
+
+  // MODE ROULAGE : Compteur 100 % numérique géant (AUCUNE aiguille, AUCUN cadran rond !)
+  const speedInt = Math.round(Math.abs(tram.speedKmh));
+  const overSpeed = tram.speedKmh > info.currentSpeedLimitKmh + 2;
+  ctx.fillStyle = overSpeed ? '#F87171' : '#F8FAFC';
+  ctx.font = '800 108px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${speedInt}`, w * 0.5 - 32, h * 0.49);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '700 26px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('km/h', w * 0.5 + 68, h * 0.55);
+
+  // Barre linéaire horizontale VMAX
+  const barX = 36;
+  const barY = h - 54;
+  const barW = w - 72;
+  const barH = 14;
+  const maxRef = 80;
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(barX, barY, barW, barH);
+  const ratio = Math.max(0, Math.min(1, Math.abs(tram.speedKmh) / maxRef));
+  ctx.fillStyle = overSpeed ? '#EF4444' : accent;
+  ctx.fillRect(barX, barY, barW * ratio, barH);
+
+  // Repère limite VMAX
+  const limX = barX + Math.min(1, info.currentSpeedLimitKmh / maxRef) * barW;
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(limX, barY - 4);
+  ctx.lineTo(limX, barY + barH + 4);
+  ctx.stroke();
+
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '600 14px "Inter", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Prochain : ${nextSt?.name ?? ''}`, barX, h - 22);
+  ctx.textAlign = 'right';
+  ctx.fillText(`${Math.round(info.distToStationM)} m`, barX + barW, h - 22);
+}
+
+/**
+ * Écran SAEIV compact (384×256) encastré à droite de l'arche frontale.
+ * Cliquer dessus dans le monde 3D ouvre le panneau complet d'annonces & radio PCC.
+ */
+function paintSaeivScreen(
+  canvas: HTMLCanvasElement,
+  engine: TramSimulationEngine,
+  info: Cab3dRenderInfo
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const tram = engine.tram;
+  const isT14 = engine.lineId === 'T14';
+  const badgeCol = isT14 ? '#0D9488' : '#2563EB';
+  const nextSt = engine.stations[engine.nextStationIndex] ?? engine.stations[engine.stations.length - 1];
+
+  ctx.fillStyle = '#070E18';
+  ctx.fillRect(0, 0, w, h);
+
+  if (!tram.powered) {
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 20px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SAEIV ARRÊT', w * 0.5, h * 0.5);
+    return;
+  }
+
+  // En-tête bleu/sarcelle ligne
+  ctx.fillStyle = badgeCol;
+  ctx.fillRect(0, 0, w, 38);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 18px "Inter", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(engine.lineId === 'T14' ? 'T14' : 'T9', 12, 19);
+
+  ctx.font = '600 14px "Inter", sans-serif';
+  ctx.fillText(info.terminusName.slice(0, 18), 54, 19);
+
+  ctx.font = '700 14px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(formatServiceClock(engine.getCurrentHourDecimal() * 60, 0), w - 10, 19);
+
+  // Bloc Prochain arrêt
+  ctx.fillStyle = '#0F1B2E';
+  ctx.fillRect(10, 50, w - 20, 74);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(10, 50, w - 20, 74);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '700 11px "Inter", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('PROCHAIN ARRÊT', 20, 68);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 22px "Inter", sans-serif';
+  ctx.fillText((nextSt?.name ?? '').slice(0, 19), 20, 96);
+
+  // Distance + écart horaire
+  ctx.fillStyle = '#38BDF8';
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(info.isDockedAtPlatform ? 'À QUAI' : `${Math.round(info.distToStationM)} m`, 14, 152);
+
+  const deltaCol =
+    info.approxScheduleMin > 0 ? '#4ADE80' : info.approxScheduleMin < 0 ? '#F87171' : '#E2E8F0';
+  ctx.fillStyle = deltaCol;
+  ctx.font = '800 20px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${info.approxScheduleStr} min`, w - 14, 152);
+
+  // Alerte active ou état normal
+  const hasIncident = Boolean(engine.activeRadioIncident || engine.pccRegulation.holdUntilNotice);
+  ctx.fillStyle = hasIncident ? 'rgba(185, 28, 28, 0.9)' : '#112236';
+  ctx.fillRect(10, 174, w - 20, 38);
+  ctx.fillStyle = hasIncident ? '#FEF2F2' : '#7DD3FC';
+  ctx.font = '700 13px "Inter", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    hasIncident ? 'ALERTE PCC · TOUCHER POUR OUVRIR' : 'SERVICE NOMINAL · RADIO PCC OK',
+    w * 0.5,
+    193
+  );
+
+  // Pied cliquable bien lisible
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(0, h - 34, w, 34);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 13px "Inter", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('TOUCHER : ANNONCES / RADIO PCC', w * 0.5, h - 17);
+}
+
+/**
+ * Panneau gauche minimaliste (224×256) : inverseur + 4 voyants sécurité.
+ * Aucune jauge d'effort traction/freinage !
+ */
+function paintDiagPanel(canvas: HTMLCanvasElement, engine: TramSimulationEngine) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const tram = engine.tram;
+
+  ctx.fillStyle = '#141D2B';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '700 15px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('INVERSEUR', w * 0.5, 22);
+
+  // Voyants d'état sécurité (S / ENR / VAC / FU) en bas
+  const lamps: Array<{ label: string; on: boolean; col: string }> = [
+    { label: 'S', on: tram.powered, col: '#22C55E' },
+    { label: 'ENR', on: tram.sandingActive, col: '#FBBF24' },
+    { label: 'VAC', on: tram.vacmaWarning, col: '#F97316' },
+    { label: 'FU', on: tram.isEmergencyBrake, col: '#EF4444' },
+  ];
+  const lY = h - 46;
+  const stepX = (w - 28) / lamps.length;
+  for (let i = 0; i < lamps.length; i++) {
+    const l = lamps[i];
+    const cx = 14 + stepX * i + stepX * 0.5;
+    ctx.fillStyle = l.on ? l.col : '#1E293B';
+    ctx.beginPath();
+    ctx.arc(cx, lY, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = l.on ? '#FFFFFF' : '#475569';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = l.on ? '#0B1220' : '#94A3B8';
+    ctx.font = '800 11px "Inter", sans-serif';
+    ctx.fillText(l.label, cx, lY);
+  }
+}
+
+/** Retourne l'état visuel actif / sous-libellé pour chaque bouton 3D */
+function getControlVisualState(
+  ctrl: Cab3dControlSpec,
+  engine: TramSimulationEngine
+): { active: boolean; sub?: string } {
+  const tram = engine.tram;
+  switch (ctrl.id) {
+    case 'DOOR_LEFT':
+      return { active: (tram.openSide === 'LEFT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED' };
+    case 'DOOR_RIGHT':
+      return { active: (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED' };
+    case 'DOOR_FORCE_CLOSE':
+      return { active: tram.doorState === 'CLOSING' };
+    case 'DOOR_OPEN_MODE':
+      return { active: tram.doorOpenMode === 'AUTO' };
+    case 'DOOR_AUTO_CLOSE':
+      return { active: Boolean(tram.doorAutoCloseEnabled) };
+    case 'DOOR_FORCE_OPEN':
+      return { active: false };
+    case 'SANDING':
+      return { active: tram.sandingActive };
+    case 'WIPER':
+      return { active: tram.wiperLevel > 0 };
+    case 'WASHER':
+      return { active: false };
+    case 'DEFOGGER':
+      return { active: Boolean(tram.defoggerOn) };
+    case 'HEADLIGHTS':
+      return { active: Boolean(tram.headlights) };
+    case 'HIGH_BEAMS':
+      return { active: Boolean(tram.highBeamsOn) };
+    case 'VACMA':
+      return { active: tram.vacmaWarning };
+    case 'RADIO':
+      return { active: Boolean(engine.activeRadioIncident) };
+    case 'VI_15':
+      return { active: tram.cruiseControlKmh === 15 };
+    case 'VI_20':
+      return { active: tram.cruiseControlKmh === 20 };
+    case 'VI_40':
+      return { active: tram.cruiseControlKmh === 40 };
+    case 'VI_OFF':
+      return { active: !tram.cruiseControlKmh };
+    case 'FU':
+      return { active: tram.isEmergencyBrake };
+    case 'T14_VOLTAGE':
+      return { active: tram.voltageMode === '25kV' };
+    case 'T14_DJ':
+      return { active: !tram.djTripped };
+    case 'T14_PMR':
+      return { active: Boolean(tram.pmrRampState && tram.pmrRampState !== 'RETRACTED') };
+    case 'CAB_LIGHT': {
+      const lvl = tram.cabLightLevel ?? 1;
+      return { active: lvl > 0, sub: `${lvl}` };
+    }
+    case 'SALOON_LIGHT': {
+      const lvl = tram.saloonLightLevel ?? 2;
+      return { active: lvl > 0, sub: `${lvl}` };
+    }
+    case 'HVAC': {
+      const m = tram.hvacMode ?? 'OFF';
+      return { active: m !== 'OFF', sub: m };
+    }
+    case 'REVERSER': {
+      const rev = tram.reverserPosition ?? 'AV';
+      return { active: rev !== 'N', sub: rev };
+    }
+    default:
+      return { active: false };
+  }
+}
+
+/** Position normalisée v ∈ [0..1] sur la glissière manipulateur selon l'état réel */
+function commandToSlotV(throttleCommand: number, isEmergencyBrake: boolean): number {
+  if (isEmergencyBrake) return 0.94;
+  const clamped = Math.max(-1, Math.min(1, throttleCommand));
+  return ((1 - clamped) / 2) * 0.89;
+}
+
+/** Dessine un bouton / rotatif / champignon 3D extrudé sur le pupitre */
+function drawControl3D(
+  ctx: CanvasRenderingContext2D,
+  ctrl: Cab3dControlSpec,
+  cam: Cab3dCameraState,
+  engine: TramSimulationEngine,
+  info: Cab3dRenderInfo
+) {
+  if (ctrl.kind === 'screen' || ctrl.kind === 'slot') return;
+  const isHovered = info.hoveredControlId === ctrl.id;
+  const isPressed = info.pressedControlId === ctrl.id;
+  const state = getControlVisualState(ctrl, engine);
+
+  const depth = isPressed ? Math.max(0.002, ctrl.heightM * 0.35) : ctrl.heightM;
+  const baseQ = ctrl.quad;
+  const topQ = extrudeQuad(baseQ, ctrl.normal, depth);
+  const basePts = projectQuad(baseQ, cam);
+  const topPts = projectQuad(topQ, cam);
+  if (!basePts || !topPts) return;
+
+  const isLightKey =
+    ctrl.id === 'VI_15' || ctrl.id === 'VI_20' || ctrl.id === 'VI_40' || ctrl.id === 'VI_OFF';
+
+  // Flancs 3D de la touche (épaisseur réelle)
+  const sideCol =
+    ctrl.kind === 'mushroom'
+      ? '#7F1D1D'
+      : ctrl.kind === 'round'
+        ? ctrl.id === 'GONG'
+          ? '#854D0E'
+          : '#7F1D1D'
+        : isLightKey
+          ? '#475569'
+          : '#0F172A';
+
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) & 3;
+    ctx.beginPath();
+    ctx.moveTo(basePts[i].x, basePts[i].y);
+    ctx.lineTo(basePts[j].x, basePts[j].y);
+    ctx.lineTo(topPts[j].x, topPts[j].y);
+    ctx.lineTo(topPts[i].x, topPts[i].y);
+    ctx.closePath();
+    ctx.fillStyle = sideCol;
+    ctx.fill();
+  }
+
+  const cx = (topPts[0].x + topPts[1].x + topPts[2].x + topPts[3].x) * 0.25;
+  const cy = (topPts[0].y + topPts[1].y + topPts[2].y + topPts[3].y) * 0.25;
+  const wPx = Math.hypot(topPts[1].x - topPts[0].x, topPts[1].y - topPts[0].y);
+  const hPx = Math.hypot(topPts[3].x - topPts[0].x, topPts[3].y - topPts[0].y);
+
+  if (ctrl.kind === 'mushroom') {
+    const bCx = (basePts[0].x + basePts[1].x + basePts[2].x + basePts[3].x) * 0.25;
+    const bCy = (basePts[0].y + basePts[1].y + basePts[2].y + basePts[3].y) * 0.25;
+    ctx.fillStyle = '#EAB308';
+    ctx.beginPath();
+    ctx.ellipse(bCx, bCy, Math.max(8, wPx * 0.54), Math.max(5, hPx * 0.52), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#854D0E';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const rX = Math.max(7, wPx * 0.44);
+    const rY = Math.max(5, hPx * 0.40);
+    ctx.fillStyle = '#7F1D1D';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4, rX, rY, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const mGrad = ctx.createRadialGradient(cx - rX * 0.28, cy - rY * 0.3, 1, cx, cy, rX);
+    mGrad.addColorStop(0, state.active ? '#FCA5A5' : '#F87171');
+    mGrad.addColorStop(0.55, '#DC2626');
+    mGrad.addColorStop(1, '#7F1D1D');
+    ctx.fillStyle = mGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rX, rY, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (isHovered) {
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${Math.max(8, Math.min(12, Math.round(hPx * 0.36)))}px "Inter", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FU', cx, cy);
+    return;
+  }
+
+  if (ctrl.kind === 'round') {
+    const rX = Math.max(6, wPx * 0.44);
+    const rY = Math.max(4.5, hPx * 0.42);
+    ctx.fillStyle = '#0B1220';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 3, rX + 2, rY + 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = isPressed || state.active ? (ctrl.activeColor ?? ctrl.baseColor) : ctrl.baseColor;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rX, rY, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isHovered ? '#FFFFFF' : 'rgba(15, 23, 42, 0.75)';
+    ctx.lineWidth = isHovered ? 1.8 : 1;
+    ctx.stroke();
+
+    ctx.fillStyle = ctrl.id === 'GONG' ? '#1E293B' : '#FFFFFF';
+    ctx.font = `800 ${Math.max(7, Math.min(10, Math.round(hPx * 0.34)))}px "Inter", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ctrl.label, cx, cy);
+    return;
+  }
+
+  if (ctrl.kind === 'rotary') {
+    const r = Math.max(7, Math.min(wPx, hPx) * 0.40);
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 2.5, r + 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isHovered ? '#7DD3FC' : '#475569';
+    ctx.lineWidth = isHovered ? 2 : 1.2;
+    ctx.stroke();
+
+    const kGrad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 1, cx, cy, r);
+    kGrad.addColorStop(0, '#475569');
+    kGrad.addColorStop(1, '#1E293B');
+    ctx.fillStyle = kGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    let angle = -0.7;
+    if (ctrl.id === 'CAB_LIGHT') {
+      const lvl = engine.tram.cabLightLevel ?? 1;
+      angle = lvl === 0 ? -0.9 : lvl === 1 ? 0 : 0.9;
+    } else if (ctrl.id === 'SALOON_LIGHT') {
+      const lvl = engine.tram.saloonLightLevel ?? 2;
+      angle = lvl === 0 ? -0.9 : lvl === 1 ? 0 : 0.9;
+    } else if (ctrl.id === 'HVAC') {
+      const m = engine.tram.hvacMode ?? 'OFF';
+      angle = m === 'OFF' ? -1.1 : m === 'VENT' ? -0.35 : m === 'AC' ? 0.35 : 1.1;
+    } else if (ctrl.id === 'REVERSER') {
+      const rev = engine.tram.reverserPosition ?? 'AV';
+      angle = rev === 'AR' ? -0.85 : rev === 'N' ? 0 : 0.85;
+    }
+    ctx.strokeStyle = state.active ? (ctrl.activeColor ?? '#38BDF8') : '#F8FAFC';
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - Math.sin(angle) * r * 0.3, cy + Math.cos(angle) * r * 0.3);
+    ctx.lineTo(cx + Math.sin(angle) * r * 0.78, cy - Math.cos(angle) * r * 0.78);
+    ctx.stroke();
+
+    // Libellé net à droite du rotatif (zéro chevauchement vertical)
+    const labelText = state.sub ? `${ctrl.label} ${state.sub}` : ctrl.label;
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = `700 ${Math.max(8, Math.min(10, Math.round(r * 0.74)))}px "JetBrains Mono", monospace`;
+    if (ctrl.id === 'REVERSER') {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(labelText, cx, cy + r + 3);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelText, cx + r + 7, cy);
+    }
+    return;
+  }
+
+  // Bouton rectangulaire 3D extrudé
+  ctx.beginPath();
+  ctx.moveTo(topPts[0].x, topPts[0].y);
+  ctx.lineTo(topPts[1].x, topPts[1].y);
+  ctx.lineTo(topPts[2].x, topPts[2].y);
+  ctx.lineTo(topPts[3].x, topPts[3].y);
+  ctx.closePath();
+
+  const fillCol = state.active
+    ? isLightKey
+      ? '#34D399'
+      : ctrl.activeColor ?? '#38BDF8'
+    : ctrl.baseColor;
+  ctx.fillStyle = fillCol;
+  ctx.fill();
+
+  ctx.strokeStyle = isHovered
+    ? '#FFFFFF'
+    : state.active
+      ? 'rgba(255,255,255,0.72)'
+      : 'rgba(148,163,184,0.38)';
+  ctx.lineWidth = isHovered ? 2 : 1;
+  ctx.stroke();
+
+  if (!isLightKey && ctrl.id !== 'MIRROR_MODE') {
+    const la = projectCabPoint(evalQuadUV(topQ, 0.22, 0.16), cam);
+    const lb = projectCabPoint(evalQuadUV(topQ, 0.78, 0.16), cam);
+    if (la && lb) {
+      ctx.strokeStyle = state.active ? '#FFFFFF' : 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = state.active ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(la.x, la.y);
+      ctx.lineTo(lb.x, lb.y);
+      ctx.stroke();
+    }
+  }
+
+  const textCol = isLightKey || state.active ? '#0A1019' : '#F1F5F9';
+  const fontSize = Math.max(7, Math.min(11, Math.round(Math.min(hPx * 0.42, wPx * 0.24))));
+  ctx.fillStyle = textCol;
+  ctx.font = `800 ${fontSize}px "Inter", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(ctrl.id === 'MIRROR_MODE' ? info.mirrorSideMode : ctrl.label, cx, cy + (isLightKey ? 0 : 1.5));
+}
+
+/** Glissière graduée vert/blanc/ambre/rouge + poignée en T 3D mobile */
+function drawManipulator3D(
+  ctx: CanvasRenderingContext2D,
+  slotQuad: Cab3dQuad,
+  cam: Cab3dCameraState,
+  engine: TramSimulationEngine,
+  info: Cab3dRenderInfo
+) {
+  const tram = engine.tram;
+  const isHovered = info.hoveredControlId === 'MANIPULATOR';
+
+  fillQuad(ctx, slotQuad, cam, '#0C121D', isHovered ? '#38BDF8' : '#475569', isHovered ? 2 : 1.4);
+
+  const zones: Array<{ v0: number; v1: number; col: string }> = [
+    { v0: 0.04, v1: 0.42, col: '#10B981' },
+    { v0: 0.43, v1: 0.48, col: '#F8FAFC' },
+    { v0: 0.49, v1: 0.89, col: '#F59E0B' },
+    { v0: 0.90, v1: 0.97, col: '#EF4444' },
+  ];
+  for (const z of zones) {
+    fillQuad(
+      ctx,
+      {
+        p0: evalQuadUV(slotQuad, 0.14, z.v0),
+        p1: evalQuadUV(slotQuad, 0.28, z.v0),
+        p2: evalQuadUV(slotQuad, 0.28, z.v1),
+        p3: evalQuadUV(slotQuad, 0.14, z.v1),
+      },
+      cam,
+      z.col
+    );
+  }
+
+  fillQuad(
+    ctx,
+    {
+      p0: evalQuadUV(slotQuad, 0.44, 0.04),
+      p1: evalQuadUV(slotQuad, 0.66, 0.04),
+      p2: evalQuadUV(slotQuad, 0.66, 0.96),
+      p3: evalQuadUV(slotQuad, 0.44, 0.96),
+    },
+    cam,
+    '#03060A',
+    '#334155',
+    1
+  );
+
+  const vPos = commandToSlotV(tram.throttleCommand, tram.isEmergencyBrake);
+  const basePos = evalQuadUV(slotQuad, 0.55, vPos);
+  const tiltZ = (0.455 - vPos) * 0.06;
+  const topPos: Vec3 = { x: basePos.x, y: basePos.y + 0.072, z: basePos.z + tiltZ };
+
+  const pBase = projectCabPoint(basePos, cam);
+  const pTop = projectCabPoint(topPos, cam);
+  if (!pBase || !pTop) return;
+
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = Math.max(4, pBase.scale * 0.011);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pBase.x, pBase.y);
+  ctx.lineTo(pTop.x, pTop.y);
+  ctx.stroke();
+
+  // Poignée en T sculptée 3D (vert pétrole Citadis)
+  const hHalfW = 0.054;
+  const hHalfD = 0.020;
+  const hThick = 0.026;
+  const gripTop: Cab3dQuad = {
+    p0: { x: topPos.x - hHalfW, y: topPos.y + hThick, z: topPos.z + hHalfD },
+    p1: { x: topPos.x + hHalfW, y: topPos.y + hThick, z: topPos.z + hHalfD },
+    p2: { x: topPos.x + hHalfW, y: topPos.y + hThick, z: topPos.z - hHalfD },
+    p3: { x: topPos.x - hHalfW, y: topPos.y + hThick, z: topPos.z - hHalfD },
+  };
+  const gripFront: Cab3dQuad = {
+    p0: { x: topPos.x - hHalfW, y: topPos.y + hThick, z: topPos.z - hHalfD },
+    p1: { x: topPos.x + hHalfW, y: topPos.y + hThick, z: topPos.z - hHalfD },
+    p2: { x: topPos.x + hHalfW, y: topPos.y, z: topPos.z - hHalfD },
+    p3: { x: topPos.x - hHalfW, y: topPos.y, z: topPos.z - hHalfD },
+  };
+  const gripSideL: Cab3dQuad = {
+    p0: { x: topPos.x - hHalfW, y: topPos.y + hThick, z: topPos.z + hHalfD },
+    p1: { x: topPos.x - hHalfW, y: topPos.y + hThick, z: topPos.z - hHalfD },
+    p2: { x: topPos.x - hHalfW, y: topPos.y, z: topPos.z - hHalfD },
+    p3: { x: topPos.x - hHalfW, y: topPos.y, z: topPos.z + hHalfD },
+  };
+
+  fillQuad(ctx, gripSideL, cam, '#0E3A42', '#062026', 1);
+  fillQuad(ctx, gripFront, cam, tram.isEmergencyBrake ? '#991B1B' : '#114B56', '#0A2E35', 1.2);
+  fillQuad(
+    ctx,
+    gripTop,
+    cam,
+    tram.isEmergencyBrake ? '#EF4444' : '#1F7A8A',
+    isHovered ? '#FFFFFF' : '#5EC2D3',
+    isHovered ? 2 : 1.2
+  );
+}
+
+/**
+ * Rend l'intégralité de la cabine 3D Alstom Citadis 405 dans le même espace
+ * 3D et avec la même caméra que le décor extérieur.
+ */
+export function renderCab3dInterior(
+  ctx: CanvasRenderingContext2D,
+  cam: Cab3dCameraState,
+  engine: TramSimulationEngine,
+  texCache: Cab3dTextureCache,
+  info: Cab3dRenderInfo
+) {
+  const geom = getCab3dGeometry();
+  const isT14 = engine.lineId === 'T14';
+
+  // Assombrissement nocturne / tunnel pondéré par l'éclairage cabine
+  const cabLight = (engine.tram.cabLightLevel ?? 1) * 0.35;
+  const ambientFactor = Math.max(0.28, Math.min(1, info.daylight * 0.85 + 0.15 + cabLight * (1 - info.daylight * 0.6)));
+  const shade = (hex: string, mult = 1): string => {
+    const clean = hex.replace('#', '');
+    const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * ambientFactor * mult)));
+    const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * ambientFactor * mult)));
+    const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * ambientFactor * mult)));
+    return `rgb(${r},${g},${b})`;
+  };
+
+  // === A. Mise à jour throttled des textures dynamiques offscreen ===
+  texCache.centerCanvas = ensureOffscreen(texCache.centerCanvas, 512, 256);
+  texCache.saeivCanvas = ensureOffscreen(texCache.saeivCanvas, 384, 256);
+  texCache.diagCanvas = ensureOffscreen(texCache.diagCanvas, 224, 256);
+
+  if (texCache.centerCanvas && info.timeMs - texCache.lastCenterDrawMs >= 75) {
+    paintCenterScreen(texCache.centerCanvas, engine, info);
+    texCache.lastCenterDrawMs = info.timeMs;
+  }
+  if (texCache.saeivCanvas && info.timeMs - texCache.lastSaeivDrawMs >= 130) {
+    paintSaeivScreen(texCache.saeivCanvas, engine, info);
+    texCache.lastSaeivDrawMs = info.timeMs;
+  }
+  if (texCache.diagCanvas && info.timeMs - texCache.lastDiagDrawMs >= 140) {
+    paintDiagPanel(texCache.diagCanvas, engine);
+    texCache.lastDiagDrawMs = info.timeMs;
+  }
+
+  // Palette gris-bleu mat fidèle à la cabine Alstom Citadis 405
+  const cowlTop = shade('#4D617F');
+  const cowlFront = shade('#41536F');
+  const wingTop = shade('#34445D');
+  const wingSide = shade('#263246');
+  const darkMetal = shade('#192231');
+  const pillarOuter = shade('#1C2636');
+  const pillarDepth = shade('#2D3C52');
+  const edgeHighlight = 'rgba(148, 178, 214, 0.25)';
+
+  ctx.save();
+  try {
+    // === B. Montants A 3D & Visière pavillon (avec épaisseur réelle) ===
+    fillQuad(ctx, geom.leftPillarDepth, cam, pillarDepth, '#0A0F18', 1);
+    fillQuad(ctx, geom.leftPillarInner, cam, pillarOuter, '#0A0F18', 1.2);
+    fillQuad(ctx, geom.rightPillarDepth, cam, pillarDepth, '#0A0F18', 1);
+    fillQuad(ctx, geom.rightPillarInner, cam, pillarOuter, '#0A0F18', 1.2);
+    fillQuad(ctx, geom.roofVisorQuad, cam, shade('#1A2230'), '#0B1018', 1.2);
+
+    // Badge cabine discret sur la visière pavillon
+    const visorMid = projectCabPoint({ x: 0, y: 0.455, z: 1.18 }, cam);
+    if (visorMid) {
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.55)';
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        `${isT14 ? 'T14' : 'T9'} · CABINE ${engine.tram.activeCab}`,
+        visorMid.x,
+        visorMid.y
+      );
+    }
+
+    // === C. Espace jambes ouvert & grille métallique au plancher ===
+    fillQuad(ctx, geom.footwellBackWall, cam, shade('#0C1119'));
+    fillQuad(ctx, geom.footwellLeftWall, cam, shade('#141C29'));
+    fillQuad(ctx, geom.footwellRightWall, cam, shade('#141C29'));
+    fillQuad(ctx, geom.footwellGrille, cam, darkMetal, '#334155', 1);
+    for (let i = 1; i <= 5; i++) {
+      const v = i / 6;
+      const a = projectCabPoint(evalQuadUV(geom.footwellGrille, 0.08, v), cam);
+      const b = projectCabPoint(evalQuadUV(geom.footwellGrille, 0.92, v), cam);
+      if (a && b) {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+
+    // === D. Arche frontale courbée gris-bleu mat (avec flancs et sous-lèvre) ===
+    fillQuad(ctx, geom.binnacleUnderLip, cam, darkMetal);
+    fillQuad(ctx, geom.binnacleLeftCheek, cam, wingSide, '#0D1420', 1);
+    fillQuad(ctx, geom.binnacleRightCheek, cam, wingSide, '#0D1420', 1);
+    fillQuad(ctx, geom.binnacleTopCowl, cam, cowlTop, edgeHighlight, 1.2);
+    fillQuad(ctx, geom.binnacleFrontFace, cam, cowlFront, '#0D1420', 1.4);
+
+    // Textures dynamiques en perspective sur la face frontale
+    fillQuad(ctx, geom.leftDiagPanelQuad, cam, '#0C121D', '#334155', 1.5);
+    if (texCache.diagCanvas) {
+      drawCabQuadTexture(ctx, texCache.diagCanvas, geom.leftDiagPanelQuad, cam, 3, 2);
+    }
+
+    const centerHover = info.hoveredControlId === 'CENTER_SCREEN';
+    fillQuad(ctx, geom.centerScreenQuad, cam, '#050A11', centerHover ? '#7DD3FC' : '#334155', centerHover ? 2.2 : 1.8);
+    if (texCache.centerCanvas) {
+      drawCabQuadTexture(ctx, texCache.centerCanvas, geom.centerScreenQuad, cam, 6, 4);
+    }
+
+    const saeivHover = info.hoveredControlId === 'SAEIV_SCREEN';
+    fillQuad(ctx, geom.saeivScreenQuad, cam, '#050A11', saeivHover ? '#38BDF8' : '#334155', saeivHover ? 2.4 : 1.8);
+    if (texCache.saeivCanvas) {
+      drawCabQuadTexture(ctx, texCache.saeivCanvas, geom.saeivScreenQuad, cam, 6, 4);
+    }
+
+    // === E. Console latérale gauche (accoudoir + rotatifs + manipulateur 3D) ===
+    fillQuad(ctx, geom.leftArmrestFront, cam, darkMetal, '#0B1018', 1);
+    fillQuad(ctx, geom.leftArmrestInnerSide, cam, wingSide, '#0B1018', 1.2);
+    fillQuad(ctx, geom.leftArmrestTop, cam, wingTop, edgeHighlight, 1.4);
+    fillQuad(ctx, geom.leftArmrestRotaryPanel, cam, shade('#283548'), '#0F172A', 1.2);
+    fillQuad(ctx, geom.leftCushion, cam, shade('#334155'), '#475569', 1);
+
+    // === F. Aile latérale droite inclinée (panneau touches 3D) ===
+    fillQuad(ctx, geom.rightWingFront, cam, darkMetal, '#0B1018', 1);
+    fillQuad(ctx, geom.rightWingInnerSide, cam, wingSide, '#0B1018', 1.2);
+    fillQuad(ctx, geom.rightWingOuterSide, cam, wingSide, '#0B1018', 1);
+    fillQuad(ctx, geom.rightWingTop, cam, wingTop, edgeHighlight, 1.4);
+
+    // === G. Moniteur quai 3D suspendu au montant A droit ===
+    fillQuad(ctx, geom.mirrorBracket, cam, darkMetal, '#090D14', 1);
+    fillQuad(ctx, geom.mirrorHousingBack, cam, darkMetal, '#090D14', 1);
+    fillQuad(ctx, geom.mirrorHousingFront, cam, shade('#1B2433'), '#475569', 1.4);
+    fillQuad(ctx, geom.mirrorScreenQuad, cam, '#05080D', '#0F172A', 1);
+    if (info.sideCamCanvas && info.sideCamCanvas.width > 0) {
+      drawCabQuadTexture(ctx, info.sideCamCanvas, geom.mirrorScreenQuad, cam, 3, 2);
+    }
+    // Étiquette côté quai sur le cadre du moniteur
+    const mLabelPt = projectCabPoint(evalQuadUV(geom.mirrorHousingFront, 0.28, 0.085), cam);
+    if (mLabelPt) {
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        `QUAI ${info.activeMirrorSide === 'LEFT' ? 'G' : 'D'}`,
+        mLabelPt.x,
+        mLabelPt.y
+      );
+    }
+
+    // === H. Toutes les commandes physiques 3D extrudées ===
+    for (const ctrl of geom.controls) {
+      if (ctrl.t14Only && !isT14) continue;
+      drawControl3D(ctx, ctrl, cam, engine, info);
+    }
+
+    // === I. Glissière et poignée en T 3D mobile du manipulateur ===
+    drawManipulator3D(ctx, geom.manipulatorSlotQuad, cam, engine, info);
+
+    // Teinte subtile si pare-brise fissuré côté cabine active
+    if (info.damaged) {
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cam.centerX - 110, cam.centerY - 40);
+      ctx.lineTo(cam.centerX - 30, cam.centerY + 12);
+      ctx.lineTo(cam.centerX + 55, cam.centerY - 22);
+      ctx.stroke();
+    }
+  } finally {
+    ctx.restore();
+  }
+}

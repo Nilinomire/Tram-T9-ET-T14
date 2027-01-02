@@ -64,10 +64,31 @@ import { pushT14PlatformToItemsImpl, pushPlatformToItemsImpl, getVisiblePlatform
 import { drawTerminusTurnoutRailsImpl, drawOriginTurnoutRailsImpl, drawTerminusSwitchSignalImpl, drawTiroirShuntSignalImpl, drawTiroirEntrySignalImpl, drawBufferStopImpl, drawOrlyDepotSignalImpl, drawIntersectionSurfaceImpl, pushIntersectionToItemsImpl } from './cab/trackAndSignalsRenderer';
 import { buildPlayerCenterXLookupImpl, drawPlayerCitadis405Impl, pushPlayerCitadisToItemsImpl, drawCitadisGangway3DImpl, drawCitadisEndMask3DImpl, drawDamagedModuleOverlayImpl, drawCitadisSlidingDoorImpl, drawTramModuleWallInteriorAndWindowsImpl, pushOppositeTramToItemsImpl, pushAheadTramToItemsImpl, drawCitadisSaloonInteriorImpl, drawDetailedSideProfileVehicleImpl, drawTrafficInterruptionElementImpl, drawVisibleIncidentSceneImpl } from './cab/tramVehiclesRenderer';
 import { drawPrecipitationImpl, drawWindshieldAndWipersImpl, drawCabFrameImpl } from './cab/cabFrameAndHudRenderer';
+import {
+  buildCab3dCamera,
+  createCab3dTextureCache,
+  renderCab3dInterior,
+} from './cab/cab3dRenderer';
+import type { Cab3dCameraState, Cab3dControlId } from '../sim/cab3dScene';
+import type { DoorSide } from '../sim/types';
 
 export class CabViewRenderer {
   public lastEngine: TramSimulationEngine | null = null;
   public fovDeg = getSavedFovDeg();
+  public lastCab3dCamera: Cab3dCameraState | null = null;
+  public cab3dTexCache = createCab3dTextureCache();
+  public cab3dSideCamCanvas: HTMLCanvasElement | null = null;
+  public cab3dMirrorSideMode: 'AUTO' | 'LEFT' | 'RIGHT' = 'AUTO';
+  public cab3dActiveMirrorSide: 'LEFT' | 'RIGHT' = 'RIGHT';
+  public cab3dCurrentSpeedLimitKmh = 40;
+  public cab3dApproxScheduleMin = 0;
+  public cab3dApproxScheduleStr = '0';
+  public cab3dDistToStationM = 0;
+  public cab3dIsDockedAtPlatform = false;
+  public cab3dExpectedPlatformSide: DoorSide | null = null;
+  public cab3dTerminusName = 'T9';
+  public cab3dPressedControlId: Cab3dControlId | null = null;
+  public cab3dHoveredControlId: Cab3dControlId | null = null;
   public glassDrops: RainDrop[] = [];
   public lastDropUpdateMs = 0;
   public stationBannerCache = new Map<string, HTMLCanvasElement>();
@@ -225,6 +246,7 @@ export class CabViewRenderer {
     this.projRingIdx = 0;
     this.cachedStationsRef = null;
     this.cachedPorteChoisy = undefined;
+    this.cab3dTexCache = createCab3dTextureCache();
   }
 
   public getGlowSprite(colorKey: 'white' | 'red' | 'amber' | 'orange' | 'green' | 'blue' | 'cyan' | 'yellow' | 'warm'): HTMLCanvasElement | null {
@@ -3269,25 +3291,26 @@ export class CabViewRenderer {
           (tram.activeCab === 'A'
             ? tram.damagedWorldEnd === 'POS_S'
             : tram.damagedWorldEnd === 'NEG_S'));
-      ctx.save();
-      try {
-        this.drawCabFrame(
-          ctx,
-          width,
-          height,
-          tram.powered,
-          tram.activeCab,
-          swayX,
-          swayY,
-          effDaylight,
-          playerActiveCabDamaged,
-          engine.cabMotion.rollRad,
-          tunnelFactor,
-          timeMs
-        );
-      } finally {
-        ctx.restore();
-      }
+      const cab3dCam = buildCab3dCamera(width, height, engine, this.fovDeg ?? getSavedFovDeg());
+      this.lastCab3dCamera = cab3dCam;
+      renderCab3dInterior(ctx, cab3dCam, engine, this.cab3dTexCache, {
+        currentSpeedLimitKmh: this.cab3dCurrentSpeedLimitKmh,
+        approxScheduleMin: this.cab3dApproxScheduleMin,
+        approxScheduleStr: this.cab3dApproxScheduleStr,
+        distToStationM: this.cab3dDistToStationM,
+        isDockedAtPlatform: this.cab3dIsDockedAtPlatform,
+        expectedPlatformSide: this.cab3dExpectedPlatformSide,
+        terminusName: this.cab3dTerminusName,
+        mirrorSideMode: this.cab3dMirrorSideMode,
+        activeMirrorSide: this.cab3dActiveMirrorSide,
+        sideCamCanvas: this.cab3dSideCamCanvas,
+        pressedControlId: this.cab3dPressedControlId,
+        hoveredControlId: this.cab3dHoveredControlId,
+        daylight: effDaylight,
+        tunnelFactor,
+        damaged: playerActiveCabDamaged,
+        timeMs,
+      });
     } else if (!isMirrorView && !tram.powered && engine.walk.insideTram) {
       // Légère ambiance sombre à bord si rame hors tension
       ctx.fillStyle = 'rgba(4, 9, 16, 0.22)';

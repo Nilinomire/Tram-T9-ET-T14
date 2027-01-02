@@ -20,11 +20,13 @@ import {
 } from 'lucide-react';
 import { CabViewRenderer } from '../renderers/CabViewRenderer';
 import { audioEngine } from '../sim/audioEngine';
+import { isCabLookOffCenter } from '../sim/cabPerspectiveMath';
 import {
-  computeCabOverlayTransform,
-  isCabLookOffCenter,
-  isCabMotionIdle,
-} from '../sim/cabPerspectiveMath';
+  raycastCabControls,
+  raycastManipulatorDrag,
+  type Cab3dControlId,
+} from '../sim/cab3dScene';
+import { cycleRotaryIndex } from '../sim/cabPerspectiveMath';
 import { computeDriverMicroMotion } from '../sim/immersionPhysics';
 import {
   FOV_EVENT_NAME,
@@ -46,7 +48,7 @@ import {
   SimulationSnapshot,
   WeatherMode,
 } from '../sim/types';
-import { PerspectiveCabShell } from './cab/PerspectiveCabShell';
+import { SAEIVPanel } from './SAEIVPanel';
 import { MissionSummaryModal } from './MissionSummaryModal';
 import { PccControlModal } from './PccControlModal';
 import { SandboxModal } from './SandboxModal';
@@ -136,18 +138,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   }
 
   const cabCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sideCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cabOverlayRef = useRef<HTMLDivElement | null>(null);
-  const cabDeskRef = useRef<HTMLDivElement | null>(null);
-  const cabUpperHoodRef = useRef<HTMLDivElement | null>(null);
-  const cabLowerDeckRef = useRef<HTMLDivElement | null>(null);
-  const lastOverlayTransformRef = useRef<string>('');
-  const lastDeskTransformRef = useRef<string>('');
-  const lastUpperTransformRef = useRef<string>('');
-  const lastLowerTransformRef = useRef<string>('');
+  const offscreenSideCamRef = useRef<HTMLCanvasElement | null>(null);
   const lookOffCenterRef = useRef(false);
   const [cabOffCenter, setCabOffCenter] = useState(false);
   const cabRendererRef = useRef(new CabViewRenderer());
+  const activeManipPointerRef = useRef<number | null>(null);
+  const activePressTimerRef = useRef<number | null>(null);
   const lookPointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const lookDeltaRef = useRef<{ dx: number; dy: number; walking: boolean }>({
     dx: 0,
@@ -178,7 +174,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   };
   const [muted, setMuted] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
-  const [sideCamCollapsed, setSideCamCollapsed] = useState(false);
+  const [showSaeivModal, setShowSaeivModal] = useState(false);
   const [mirrorSideOverride, setMirrorSideOverride] = useState<'AUTO' | 'LEFT' | 'RIGHT'>('AUTO');
   const mirrorSideOverrideRef = useRef<'AUTO' | 'LEFT' | 'RIGHT'>('AUTO');
   mirrorSideOverrideRef.current = mirrorSideOverride;
@@ -287,10 +283,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         cabCache.measuredW = cabCanvasRef.current.clientWidth;
         cabCache.measuredH = cabCanvasRef.current.clientHeight;
       }
-      if (sideCamCanvasRef.current) {
-        sideCache.measuredW = sideCamCanvasRef.current.clientWidth;
-        sideCache.measuredH = sideCamCanvasRef.current.clientHeight;
-      }
       needsStaticRedraw = true;
     };
     window.addEventListener('resize', updateViewportMetrics);
@@ -304,15 +296,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             cabCache.measuredW = Math.round(cr.width);
             cabCache.measuredH = Math.round(cr.height);
             needsStaticRedraw = true;
-          } else if (entry.target === sideCamCanvasRef.current) {
-            sideCache.measuredW = Math.round(cr.width);
-            sideCache.measuredH = Math.round(cr.height);
-            needsStaticRedraw = true;
           }
         }
       });
       if (cabCanvasRef.current) resizeObs.observe(cabCanvasRef.current);
-      if (sideCamCanvasRef.current) resizeObs.observe(sideCamCanvasRef.current);
     }
 
     const ensureCanvasSurface = (
@@ -403,11 +390,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
     window.addEventListener('pageshow', handleResumeGraphics);
     window.addEventListener('focus', handleResumeGraphics);
     const cabElForCtx = cabCanvasRef.current;
-    const sideElForCtx = sideCamCanvasRef.current;
     cabElForCtx?.addEventListener('contextlost', handleContextLost);
     cabElForCtx?.addEventListener('contextrestored', handleContextRestored);
-    sideElForCtx?.addEventListener('contextlost', handleContextLost);
-    sideElForCtx?.addEventListener('contextrestored', handleContextRestored);
 
     const tick = (now: number) => {
       if (document.hidden) {
@@ -464,40 +448,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             needsStaticRedraw = true;
           }
           if (engine.tram.controlMode === 'DRIVING') {
-            const isIdleStationary = isCabMotionIdle(
-              engine.tram.speedKmh,
-              engine.cabMotion.shakeIntensity,
-              engine.cabMotion.cabSwayX,
-              engine.cabMotion.cabSwayY
-            );
-            const micro = isIdleStationary
-              ? { breathY: 0, swayX: 0, swayY: 0, leverJitterX: 0, leverJitterY: 0 }
-              : computeDriverMicroMotion({
-                  timeSec: now * 0.001,
-                  throttleAbs: Math.abs(engine.tram.throttleCommand),
-                  speedKmh: Math.abs(engine.tram.speedKmh),
-                });
-            const xform = computeCabOverlayTransform({
-              cabLookYaw: engine.cabLookYaw,
-              cabLookPitch: engine.cabLookPitch,
-              cabSwayX: isIdleStationary ? 0 : engine.cabMotion.cabSwayX,
-              cabSwayY: isIdleStationary ? 0 : engine.cabMotion.cabSwayY,
-              microSwayX: micro.swayX,
-              microSwayY: micro.swayY,
-              rollRad: isIdleStationary ? 0 : engine.cabMotion.rollRad,
-              viewportW: cabSurface.width,
-              viewportH: cabSurface.height,
-            });
-            // Corps rigide unique : la totalité du poste de conduite DOM (moniteur quai,
-            // accoudoir gauche, arche principale, aile droite, grille basse) partage EXACTEMENT
-            // la même matrice (translate3d + rotate) que les montants A du canvas.
-            if (cabOverlayRef.current) {
-              const nextOverlay = `translate3d(${xform.frameTranslateX.toFixed(1)}px, ${xform.frameTranslateY.toFixed(1)}px, 0) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
-              if (nextOverlay !== lastOverlayTransformRef.current) {
-                lastOverlayTransformRef.current = nextOverlay;
-                cabOverlayRef.current.style.transform = nextOverlay;
-              }
-            }
             const offCenter = isCabLookOffCenter(engine.cabLookYaw, engine.cabLookPitch);
             if (offCenter !== lookOffCenterRef.current) {
               lookOffCenterRef.current = offCenter;
@@ -514,16 +464,17 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         const renderMirrorThisFrame =
           engine.tram.controlMode === 'DRIVING' &&
           (isFrozenStatus || now - lastMirrorRenderMs >= mirrorIntervalMs);
-        if (sideCamCanvasRef.current && renderMirrorThisFrame) {
+        if (renderMirrorThisFrame && typeof document !== 'undefined') {
           lastMirrorRenderMs = now;
-          const sideCamSurface = ensureCanvasSurface(
-            sideCamCanvasRef.current,
-            sideCache,
-            DPR_CAP_MOBILE_CAM,
-            DPR_CAP_DESKTOP_CAM,
-            true
-          );
-          if (sideCamSurface?.ctx) {
+          if (!offscreenSideCamRef.current) {
+            const oc = document.createElement('canvas');
+            oc.width = 320;
+            oc.height = 200;
+            offscreenSideCamRef.current = oc;
+          }
+          const sideCanvas = offscreenSideCamRef.current;
+          const sideCtx = sideCanvas.getContext('2d', { alpha: false });
+          if (sideCtx) {
             const activeTerm = engine.getActiveTerminusStation();
             const atSt = engine.stations.find((st) => {
               const isTerm = st.id === activeTerm.id;
@@ -549,11 +500,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                       : 'RIGHT');
             const override = mirrorSideOverrideRef.current;
             const side: 'LEFT' | 'RIGHT' = override === 'AUTO' ? autoSide : override;
+            cabRendererRef.current.cab3dMirrorSideMode = override;
+            cabRendererRef.current.cab3dActiveMirrorSide = side;
+            cabRendererRef.current.cab3dSideCamCanvas = sideCanvas;
             try {
               cabRendererRef.current.renderSideDoorCamera(
-                sideCamSurface.ctx,
-                sideCamSurface.width,
-                sideCamSurface.height,
+                sideCtx,
+                sideCanvas.width,
+                sideCanvas.height,
                 engine,
                 now,
                 side
@@ -588,8 +542,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       window.removeEventListener('focus', handleResumeGraphics);
       cabElForCtx?.removeEventListener('contextlost', handleContextLost);
       cabElForCtx?.removeEventListener('contextrestored', handleContextRestored);
-      sideElForCtx?.removeEventListener('contextlost', handleContextLost);
-      sideElForCtx?.removeEventListener('contextrestored', handleContextRestored);
       window.removeEventListener(FPS_EVENT_NAME, handleFpsChanged);
       window.removeEventListener(FOV_EVENT_NAME, handleFovChanged);
       window.removeEventListener('resize', updateViewportMetrics);
@@ -597,6 +549,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       if (lookRafRef.current !== null) {
         cancelAnimationFrame(lookRafRef.current);
         lookRafRef.current = null;
+      }
+      if (activePressTimerRef.current !== null) {
+        window.clearTimeout(activePressTimerRef.current);
+        activePressTimerRef.current = null;
       }
       audioEngine.cleanup();
       cabRendererRef.current.resetGraphicsCaches();
@@ -866,12 +822,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       canPowerOn ||
       Boolean(snapshot.playerLockedToOrlyDepot) ||
       tram.terminusPhase !== 'NONE');
-
-  useEffect(() => {
-    if (isDockedAtPlatform) {
-      setSideCamCollapsed(false);
-    }
-  }, [isDockedAtPlatform]);
   const distToStationM = atPlatformStation
     ? 0
     : nextStation
@@ -902,6 +852,183 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   const approxScheduleMin = rawApproxMin === 0 ? 0 : rawApproxMin;
   const approxScheduleStr =
     approxScheduleMin > 0 ? `+${approxScheduleMin}` : String(approxScheduleMin);
+
+  // Synchronise directement les données d'affichage vers le moteur de rendu cabine 3D (zéro setState)
+  const rendererForSync = cabRendererRef.current;
+  rendererForSync.cab3dCurrentSpeedLimitKmh = currentSpeedLimitKmh;
+  rendererForSync.cab3dApproxScheduleMin = approxScheduleMin;
+  rendererForSync.cab3dApproxScheduleStr = approxScheduleStr;
+  rendererForSync.cab3dDistToStationM = distToStationM;
+  rendererForSync.cab3dIsDockedAtPlatform = isDockedAtPlatform;
+  rendererForSync.cab3dExpectedPlatformSide = expectedPlatformSide;
+  rendererForSync.cab3dTerminusName = terminusStation
+    ? terminusStation.name
+    : (snapshot.lineShortCode ?? 'T9');
+
+  const triggerCab3dControl = (id: Cab3dControlId) => {
+    audioEngine.init();
+    const r = cabRendererRef.current;
+    r.cab3dPressedControlId = id;
+    if (activePressTimerRef.current !== null) {
+      window.clearTimeout(activePressTimerRef.current);
+    }
+    activePressTimerRef.current = window.setTimeout(() => {
+      cabRendererRef.current.cab3dPressedControlId = null;
+    }, 150);
+
+    switch (id) {
+      case 'MANIP_NEUTRAL':
+        triggerHaptic('NEUTRAL');
+        engine.setThrottleCommand(0);
+        break;
+      case 'REVERSER': {
+        const vals: Array<'AR' | 'N' | 'AV'> = ['AR', 'N', 'AV'];
+        const cur = vals.indexOf(engine.tram.reverserPosition ?? 'AV');
+        engine.setReverserPosition(vals[cycleRotaryIndex(cur < 0 ? 2 : cur, vals.length, 1)]);
+        triggerHaptic('CONTROL');
+        break;
+      }
+      case 'CAB_LIGHT': {
+        const next = ((engine.tram.cabLightLevel ?? 1) + 1) % 3 as 0 | 1 | 2;
+        engine.setCabLightLevel(next);
+        triggerHaptic('CONTROL');
+        break;
+      }
+      case 'SALOON_LIGHT': {
+        const next = ((engine.tram.saloonLightLevel ?? 2) + 1) % 3 as 0 | 1 | 2;
+        engine.setSaloonLightLevel(next);
+        triggerHaptic('CONTROL');
+        break;
+      }
+      case 'HVAC': {
+        const modes: Array<'OFF' | 'VENT' | 'AC' | 'HEAT'> = ['OFF', 'VENT', 'AC', 'HEAT'];
+        const idx = modes.indexOf(engine.tram.hvacMode ?? 'OFF');
+        engine.setHvacMode(modes[cycleRotaryIndex(idx < 0 ? 0 : idx, modes.length, 1)]);
+        triggerHaptic('CONTROL');
+        break;
+      }
+      case 'DOOR_LEFT':
+        engine.pressDoorSide('LEFT');
+        triggerHaptic('CONTROL');
+        break;
+      case 'DOOR_RIGHT':
+        engine.pressDoorSide('RIGHT');
+        triggerHaptic('CONTROL');
+        break;
+      case 'DOOR_FORCE_CLOSE':
+        engine.forceCloseDoors();
+        triggerHaptic('VALIDATION');
+        break;
+      case 'DOOR_OPEN_MODE':
+        engine.toggleDoorOpenMode();
+        triggerHaptic('CONTROL');
+        break;
+      case 'DOOR_AUTO_CLOSE':
+        engine.toggleDoorAutoClose();
+        triggerHaptic('CONTROL');
+        break;
+      case 'DOOR_FORCE_OPEN':
+        engine.forceOpenSideDoors(expectedPlatformSide === 'LEFT' ? 'LEFT' : 'RIGHT');
+        triggerHaptic('VALIDATION');
+        break;
+      case 'SANDING':
+        engine.toggleSanding();
+        triggerHaptic('CONTROL');
+        break;
+      case 'WIPER':
+        engine.cycleWipers();
+        triggerHaptic('CONTROL');
+        break;
+      case 'WASHER':
+        engine.triggerWasherPulse();
+        triggerHaptic('CONTROL');
+        break;
+      case 'DEFOGGER':
+        engine.toggleDefogger();
+        triggerHaptic('CONTROL');
+        break;
+      case 'HEADLIGHTS':
+        engine.toggleHeadlights();
+        triggerHaptic('CONTROL');
+        break;
+      case 'HIGH_BEAMS':
+        engine.toggleHighBeams();
+        triggerHaptic('CONTROL');
+        break;
+      case 'VACMA':
+        engine.acknowledgeVacma();
+        triggerHaptic('VALIDATION');
+        break;
+      case 'RADIO':
+        careerTracker.notifySaeivChecked();
+        setShowSaeivModal(true);
+        setSaeivFocusSeq((n) => n + 1);
+        triggerHaptic('INTERFACE');
+        break;
+      case 'SAEIV_SCREEN':
+        careerTracker.notifySaeivChecked();
+        setShowSaeivModal(true);
+        triggerHaptic('INTERFACE');
+        break;
+      case 'CENTER_SCREEN':
+        triggerHaptic('INTERFACE');
+        break;
+      case 'VI_15':
+        engine.setCruiseControlKmh(15);
+        triggerHaptic('CONTROL');
+        break;
+      case 'VI_20':
+        engine.setCruiseControlKmh(20);
+        triggerHaptic('CONTROL');
+        break;
+      case 'VI_40':
+        engine.setCruiseControlKmh(40);
+        triggerHaptic('CONTROL');
+        break;
+      case 'VI_OFF':
+        engine.setCruiseControlKmh(null);
+        triggerHaptic('CONTROL');
+        break;
+      case 'HORN':
+        engine.soundHorn();
+        triggerHaptic('HORN');
+        break;
+      case 'GONG':
+        engine.ringGong();
+        careerTracker.notifyGongPressed();
+        triggerHaptic('CONTROL');
+        break;
+      case 'FU':
+        if (engine.tram.isEmergencyBrake) {
+          engine.releaseEmergencyBrake();
+        } else {
+          engine.triggerEmergencyBrake('Freinage d’urgence conducteur');
+        }
+        triggerHaptic('EMERGENCY');
+        break;
+      case 'T14_VOLTAGE':
+        engine.toggleVoltageMode();
+        triggerHaptic('CONTROL');
+        break;
+      case 'T14_DJ':
+        engine.resetCircuitBreaker();
+        triggerHaptic('CONTROL');
+        break;
+      case 'T14_PMR':
+        engine.togglePmrRamp();
+        triggerHaptic('CONTROL');
+        break;
+      case 'MIRROR_MODE':
+        setMirrorSideOverride((prev) =>
+          prev === 'AUTO' ? 'LEFT' : prev === 'LEFT' ? 'RIGHT' : 'AUTO'
+        );
+        triggerHaptic('INTERFACE');
+        break;
+      default:
+        break;
+    }
+    requestUiSync();
+  };
 
   const handleToggleMute = () => {
     audioEngine.init();
@@ -1155,13 +1282,75 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
         >
           <canvas
             ref={cabCanvasRef}
+            data-testid="cab-3d-canvas"
             className={`block h-full w-full ${isWalking ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'}`}
             onPointerDown={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+              if (!isWalking && cabRendererRef.current.lastCab3dCamera) {
+                const hit = raycastCabControls(
+                  sx,
+                  sy,
+                  cabRendererRef.current.lastCab3dCamera,
+                  engine.lineId === 'T14'
+                );
+                if (hit) {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  if (hit.controlId === 'MANIPULATOR') {
+                    activeManipPointerRef.current = e.pointerId;
+                    const drag = raycastManipulatorDrag(sx, sy, cabRendererRef.current.lastCab3dCamera);
+                    if (drag) {
+                      if (drag.triggerEmergency) {
+                        engine.triggerEmergencyBrake('Freinage d’urgence manipulateur');
+                      } else {
+                        engine.setThrottleCommand(drag.command);
+                      }
+                      requestUiSync();
+                    }
+                    return;
+                  }
+                  triggerCab3dControl(hit.controlId);
+                  return;
+                }
+              }
               e.currentTarget.setPointerCapture(e.pointerId);
               lookPointerRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
             }}
             onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+              if (
+                activeManipPointerRef.current === e.pointerId &&
+                cabRendererRef.current.lastCab3dCamera
+              ) {
+                const drag = raycastManipulatorDrag(sx, sy, cabRendererRef.current.lastCab3dCamera);
+                if (drag) {
+                  if (drag.triggerEmergency) {
+                    engine.triggerEmergencyBrake('Freinage d’urgence manipulateur');
+                  } else {
+                    engine.setThrottleCommand(drag.command);
+                  }
+                  requestUiSync();
+                }
+                return;
+              }
               if (!lookPointerRef.current || lookPointerRef.current.id !== e.pointerId) {
+                if (!isWalking && cabRendererRef.current.lastCab3dCamera && e.pointerType === 'mouse') {
+                  const hit = raycastCabControls(
+                    sx,
+                    sy,
+                    cabRendererRef.current.lastCab3dCamera,
+                    engine.lineId === 'T14'
+                  );
+                  cabRendererRef.current.cab3dHoveredControlId = hit ? hit.controlId : null;
+                  e.currentTarget.style.cursor = hit
+                    ? hit.controlId === 'MANIPULATOR'
+                      ? 'ns-resize'
+                      : 'pointer'
+                    : 'move';
+                }
                 return;
               }
               lookDeltaRef.current.dx += e.clientX - lookPointerRef.current.x;
@@ -1184,6 +1373,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               });
             }}
             onPointerUp={(e) => {
+              if (activeManipPointerRef.current === e.pointerId) {
+                activeManipPointerRef.current = null;
+              }
               if (lookPointerRef.current?.id === e.pointerId) {
                 lookPointerRef.current = null;
                 lookDeltaRef.current.dx = 0;
@@ -1191,6 +1383,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               }
             }}
             onPointerCancel={() => {
+              activeManipPointerRef.current = null;
               lookPointerRef.current = null;
               lookDeltaRef.current.dx = 0;
               lookDeltaRef.current.dy = 0;
@@ -1285,10 +1478,6 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 engine.resetCabLook();
-                lastOverlayTransformRef.current = 'translate3d(0.0px, 0.0px, 0) rotate(0.000deg)';
-                if (cabOverlayRef.current) {
-                  cabOverlayRef.current.style.transform = 'translate3d(0px, 0px, 0) rotate(0deg)';
-                }
                 lookOffCenterRef.current = false;
                 setCabOffCenter(false);
                 requestUiSync();
@@ -1551,248 +1740,123 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               );
             })()}
 
-          {/* Cabine de conduite interactive en perspective (pupitre 3D gris-bleu mat, montant gauche & moniteur suspendu) */}
-          {!isWalking && (
-            <PerspectiveCabShell
-              snapshot={snapshot}
-              overlayTransformRef={cabOverlayRef}
-              deskTransformRef={cabDeskRef}
-              upperHoodRef={cabUpperHoodRef}
-              lowerDeckRef={cabLowerDeckRef}
-              sideCamCanvasRef={sideCamCanvasRef}
-              sideCamCollapsed={sideCamCollapsed}
-              onToggleSideCamCollapsed={setSideCamCollapsed}
-              mirrorSideOverride={mirrorSideOverride}
-              onCycleMirrorSide={() =>
-                setMirrorSideOverride((prev) =>
-                  prev === 'AUTO' ? 'LEFT' : prev === 'LEFT' ? 'RIGHT' : 'AUTO'
-                )
-              }
-              isDockedAtPlatform={isDockedAtPlatform}
-              expectedPlatformSide={expectedPlatformSide}
-              currentSpeedLimitKmh={currentSpeedLimitKmh}
-              upcomingSpeedLimit={upcomingSpeedLimit}
-              approxScheduleMin={approxScheduleMin}
-              approxScheduleStr={approxScheduleStr}
-              distToStationM={distToStationM}
-              isProvisionalActive={isProvisionalActive}
-              terminusName={terminusStation ? terminusStation.name : (snapshot.lineShortCode ?? 'T9')}
-              saeivFocusSeq={saeivFocusSeq}
-              activeRadioIncident={Boolean(activeRadioIncident)}
-              canCallPcc={canCallPcc}
-              onSetCommand={(cmd) => {
-                engine.setThrottleCommand(cmd);
-                requestUiSync();
+          {/* Tiroir modal SAEIV ouvert uniquement au clic sur l'écran 3D SAEIV ou le bouton RADIO */}
+          {!isWalking && showSaeivModal && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (e.target === e.currentTarget) setShowSaeivModal(false);
               }}
-              onEmergencyBrake={() => {
-                engine.triggerEmergencyBrake('Freinage d’urgence conducteur');
-                requestUiSync();
-              }}
-              onReleaseEmergency={() => {
-                engine.releaseEmergencyBrake();
-                requestUiSync();
-              }}
-              onPressDoorSide={(side) => {
-                audioEngine.init();
-                engine.pressDoorSide(side);
-                requestUiSync();
-              }}
-              onForceOpenSideDoors={(side) => {
-                audioEngine.init();
-                engine.forceOpenSideDoors(side);
-                requestUiSync();
-              }}
-              onToggleDoorOpenMode={() => {
-                audioEngine.init();
-                engine.toggleDoorOpenMode();
-                requestUiSync();
-              }}
-              onToggleDoorAutoClose={() => {
-                audioEngine.init();
-                engine.toggleDoorAutoClose();
-                requestUiSync();
-              }}
-              onForceCloseDoors={() => {
-                audioEngine.init();
-                engine.forceCloseDoors();
-                requestUiSync();
-              }}
-              onToggleSingleCabDoor={(side) => {
-                audioEngine.init();
-                engine.toggleSingleCabDoor(side);
-                requestUiSync();
-              }}
-              onSetReverser={(pos) => {
-                audioEngine.init();
-                engine.setReverserPosition(pos);
-                requestUiSync();
-              }}
-              onSetCabLightLevel={(lvl) => {
-                audioEngine.init();
-                engine.setCabLightLevel(lvl);
-                requestUiSync();
-              }}
-              onSetSaloonLightLevel={(lvl) => {
-                audioEngine.init();
-                engine.setSaloonLightLevel(lvl);
-                requestUiSync();
-              }}
-              onSetHvacMode={(mode) => {
-                audioEngine.init();
-                engine.setHvacMode(mode);
-                requestUiSync();
-              }}
-              onToggleSanding={() => {
-                engine.toggleSanding();
-                requestUiSync();
-              }}
-              onCycleWipers={() => {
-                engine.cycleWipers();
-                requestUiSync();
-              }}
-              onTriggerWasher={() => {
-                engine.triggerWasherPulse();
-                requestUiSync();
-              }}
-              onToggleDefogger={() => {
-                engine.toggleDefogger();
-                requestUiSync();
-              }}
-              onToggleHeadlights={() => {
-                engine.toggleHeadlights();
-                requestUiSync();
-              }}
-              onToggleHighBeams={() => {
-                engine.toggleHighBeams();
-                requestUiSync();
-              }}
-              onAckVacma={() => {
-                audioEngine.init();
-                engine.acknowledgeVacma();
-                requestUiSync();
-              }}
-              onCallOrFocusPcc={() => {
-                if (
-                  engine.activeRadioIncident ||
-                  engine.pccRegulation.holdUntilNotice ||
-                  engine.pccRegulation.mode === 'TRAFFIC_INTERRUPTED'
-                ) {
-                  setSaeivFocusSeq((n) => n + 1);
-                } else {
-                  engine.callPcc();
-                }
-                requestUiSync();
-              }}
-              onRingGong={() => {
-                engine.ringGong();
-                careerTracker.notifyGongPressed();
-              }}
-              onSoundHorn={() => {
-                engine.soundHorn();
-              }}
-              onSetCruiseKmh={(kmh) => {
-                engine.setCruiseControlKmh(kmh);
-                requestUiSync();
-              }}
-              onToggleVoltageMode={() => {
-                engine.toggleVoltageMode();
-                requestUiSync();
-              }}
-              onResetCircuitBreaker={() => {
-                engine.resetCircuitBreaker();
-                requestUiSync();
-              }}
-              onTogglePmrRamp={() => {
-                engine.togglePmrRamp();
-                requestUiSync();
-              }}
-              onPlayAnnouncement={(presetId) => {
-                audioEngine.init();
-                careerTracker.notifySaeivChecked();
-                engine.playCustomAnnouncement(presetId);
-                requestUiSync();
-              }}
-              onResolveIncident={(optionId) => {
-                audioEngine.init();
-                careerTracker.notifySaeivChecked();
-                engine.resolveRadioIncident(optionId);
-                requestUiSync();
-              }}
-              onCallPcc={() => {
-                audioEngine.init();
-                careerTracker.notifySaeivChecked();
-                engine.callPcc();
-                requestUiSync();
-              }}
-              onRequestPriority={() => {
-                audioEngine.init();
-                careerTracker.notifySaeivChecked();
-                engine.requestSignalPriorityFromPcc();
-                requestUiSync();
-              }}
-              onReportCrowd={() => {
-                audioEngine.init();
-                engine.reportCrowdToPcc();
-                requestUiSync();
-              }}
-              onAckPccHold={() => {
-                audioEngine.init();
-                engine.acknowledgePccHold();
-                requestUiSync();
-              }}
-              onDismissPccPaceNotice={() => {
-                engine.dismissSaeivPaceNotice();
-                requestUiSync();
-              }}
-              onAccidentEvacuate={() => {
-                audioEngine.init();
-                engine.startAccidentEvacuation();
-                requestUiSync();
-              }}
-              onAccidentChooseRemoval={(mode) => {
-                audioEngine.init();
-                engine.chooseAccidentRemoval(mode);
-                requestUiSync();
-              }}
-              onAccidentClear={() => {
-                audioEngine.init();
-                engine.completeAccidentClearance();
-                requestUiSync();
-              }}
-              onAccidentCancelHlp={() => {
-                engine.cancelAccidentHlpMode();
-                requestUiSync();
-              }}
-              onSetServiceMode={(mode) => {
-                audioEngine.init();
-                engine.setPlayerServiceMode(mode);
-                requestUiSync();
-              }}
-              onCollisionCallPcc={() => {
-                audioEngine.init();
-                engine.callPccForCollision();
-                requestUiSync();
-              }}
-              onCollisionAnnounce={() => {
-                audioEngine.init();
-                engine.announceCollision();
-                requestUiSync();
-              }}
-              onCollisionCut750v={() => {
-                audioEngine.init();
-                engine.cut750vForCollision();
-                requestUiSync();
-              }}
-              onCollisionFinishMission={() => {
-                engine.finishCollisionMission();
-                requestUiSync();
-              }}
-              onToggleCabBulkheadDoor={(cab) => {
-                audioEngine.init();
-                engine.toggleCabBulkheadDoor(cab);
-                requestUiSync();
-              }}
-            />
+            >
+              <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#0C1420] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                    Terminal SAEIV · Annonces & Radio PCC
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Fermer le SAEIV"
+                    onClick={() => setShowSaeivModal(false)}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                  >
+                    Fermer
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  <SAEIVPanel
+                    snapshot={snapshot}
+                    focusPccTrigger={saeivFocusSeq}
+                    onPlayAnnouncement={(presetId) => {
+                      audioEngine.init();
+                      careerTracker.notifySaeivChecked();
+                      engine.playCustomAnnouncement(presetId);
+                      requestUiSync();
+                    }}
+                    onResolveIncident={(optionId) => {
+                      audioEngine.init();
+                      careerTracker.notifySaeivChecked();
+                      engine.resolveRadioIncident(optionId);
+                      requestUiSync();
+                    }}
+                    onCallPcc={() => {
+                      audioEngine.init();
+                      careerTracker.notifySaeivChecked();
+                      engine.callPcc();
+                      requestUiSync();
+                    }}
+                    onRequestPriority={() => {
+                      audioEngine.init();
+                      careerTracker.notifySaeivChecked();
+                      engine.requestSignalPriorityFromPcc();
+                      requestUiSync();
+                    }}
+                    onReportCrowd={() => {
+                      audioEngine.init();
+                      engine.reportCrowdToPcc();
+                      requestUiSync();
+                    }}
+                    onAckPccHold={() => {
+                      audioEngine.init();
+                      engine.acknowledgePccHold();
+                      requestUiSync();
+                    }}
+                    onDismissPccPaceNotice={() => {
+                      engine.dismissSaeivPaceNotice();
+                      requestUiSync();
+                    }}
+                    onAccidentEvacuate={() => {
+                      audioEngine.init();
+                      engine.startAccidentEvacuation();
+                      requestUiSync();
+                    }}
+                    onAccidentChooseRemoval={(mode) => {
+                      audioEngine.init();
+                      engine.chooseAccidentRemoval(mode);
+                      requestUiSync();
+                    }}
+                    onAccidentClear={() => {
+                      audioEngine.init();
+                      engine.completeAccidentClearance();
+                      requestUiSync();
+                    }}
+                    onAccidentCancelHlp={() => {
+                      engine.cancelAccidentHlpMode();
+                      requestUiSync();
+                    }}
+                    onSetServiceMode={(mode) => {
+                      audioEngine.init();
+                      engine.setPlayerServiceMode(mode);
+                      requestUiSync();
+                    }}
+                    onCollisionCallPcc={() => {
+                      audioEngine.init();
+                      engine.callPccForCollision();
+                      requestUiSync();
+                    }}
+                    onCollisionAnnounce={() => {
+                      audioEngine.init();
+                      engine.announceCollision();
+                      requestUiSync();
+                    }}
+                    onCollisionCut750v={() => {
+                      audioEngine.init();
+                      engine.cut750vForCollision();
+                      requestUiSync();
+                    }}
+                    onCollisionFinishMission={() => {
+                      engine.finishCollisionMission();
+                      requestUiSync();
+                    }}
+                    onToggleCabBulkheadDoor={(cab) => {
+                      audioEngine.init();
+                      engine.toggleCabBulkheadDoor(cab);
+                      requestUiSync();
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </div>
