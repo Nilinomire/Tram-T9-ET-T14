@@ -1,10 +1,13 @@
 import {
+  commandToManipulatorV,
   evalQuadUV,
   getCab3dGeometry,
+  MANIPULATOR_HANDLE_HEIGHT_M,
   projectCabPoint,
   type Cab3dCameraState,
   type Cab3dControlId,
   type Cab3dControlSpec,
+  type Cab3dGroupSpec,
   type Cab3dQuad,
   type ProjectedCabPoint,
   type Vec3,
@@ -28,6 +31,8 @@ export interface Cab3dRenderInfo {
   sideCamCanvas: HTMLCanvasElement | null;
   pressedControlId: Cab3dControlId | null;
   hoveredControlId: Cab3dControlId | null;
+  manipPreviewCmd?: number | null;
+  manipDragging?: boolean;
   daylight: number;
   tunnelFactor: number;
   damaged: boolean;
@@ -680,9 +685,104 @@ function getControlVisualState(
 
 /** Position normalisée v ∈ [0..1] sur la glissière manipulateur selon l'état réel */
 function commandToSlotV(throttleCommand: number, isEmergencyBrake: boolean): number {
-  if (isEmergencyBrake) return 0.94;
-  const clamped = Math.max(-1, Math.min(1, throttleCommand));
-  return ((1 - clamped) / 2) * 0.89;
+  return commandToManipulatorV(throttleCommand, isEmergencyBrake);
+}
+
+/** Trace un polygone 3D circulaire (disque réel inscrit dans un quad carré) */
+function tracePerspectiveDisc(
+  ctx: CanvasRenderingContext2D,
+  q: Cab3dQuad,
+  cam: Cab3dCameraState,
+  segments = 20
+): boolean {
+  const cx3 = {
+    x: (q.p0.x + q.p1.x + q.p2.x + q.p3.x) * 0.25,
+    y: (q.p0.y + q.p1.y + q.p2.y + q.p3.y) * 0.25,
+    z: (q.p0.z + q.p1.z + q.p2.z + q.p3.z) * 0.25,
+  };
+  const halfU = {
+    x: (q.p1.x - q.p0.x + q.p2.x - q.p3.x) * 0.25,
+    y: (q.p1.y - q.p0.y + q.p2.y - q.p3.y) * 0.25,
+    z: (q.p1.z - q.p0.z + q.p2.z - q.p3.z) * 0.25,
+  };
+  const halfV = {
+    x: (q.p3.x - q.p0.x + q.p2.x - q.p1.x) * 0.25,
+    y: (q.p3.y - q.p0.y + q.p2.y - q.p1.y) * 0.25,
+    z: (q.p3.z - q.p0.z + q.p2.z - q.p1.z) * 0.25,
+  };
+  ctx.beginPath();
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const pt = projectCabPoint(
+      {
+        x: cx3.x + halfU.x * ca + halfV.x * sa,
+        y: cx3.y + halfU.y * ca + halfV.y * sa,
+        z: cx3.z + halfU.z * ca + halfV.z * sa,
+      },
+      cam
+    );
+    if (!pt) return false;
+    if (i === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  }
+  ctx.closePath();
+  return true;
+}
+
+/** Trace un disque concentrique mis à l'échelle (rRatio ∈ (0..1]) */
+function scaleQuadAroundCenter(q: Cab3dQuad, rRatio: number): Cab3dQuad {
+  const cx = (q.p0.x + q.p1.x + q.p2.x + q.p3.x) * 0.25;
+  const cy = (q.p0.y + q.p1.y + q.p2.y + q.p3.y) * 0.25;
+  const cz = (q.p0.z + q.p1.z + q.p2.z + q.p3.z) * 0.25;
+  const s = (p: Vec3): Vec3 => ({
+    x: cx + (p.x - cx) * rRatio,
+    y: cy + (p.y - cy) * rRatio,
+    z: cz + (p.z - cz) * rRatio,
+  });
+  return { p0: s(q.p0), p1: s(q.p1), p2: s(q.p2), p3: s(q.p3) };
+}
+
+/** Dessine les encarts de regroupement et titres lisibles sur l'aile droite */
+function drawWingGroupTrays(
+  ctx: CanvasRenderingContext2D,
+  parent: Cab3dQuad,
+  groups: Cab3dGroupSpec[],
+  cam: Cab3dCameraState
+) {
+  for (const grp of groups) {
+    const trayQ: Cab3dQuad = {
+      p0: evalQuadUV(parent, grp.u0, grp.v0),
+      p1: evalQuadUV(parent, grp.u1, grp.v0),
+      p2: evalQuadUV(parent, grp.u1, grp.v1),
+      p3: evalQuadUV(parent, grp.u0, grp.v1),
+    };
+    fillQuad(ctx, trayQ, cam, 'rgba(11, 17, 26, 0.42)', 'rgba(148, 163, 184, 0.22)', 1);
+
+    // Filet de couleur discret sous l'en-tête du groupe
+    const barL = projectCabPoint(evalQuadUV(parent, grp.u0 + 0.008, grp.v0 + 0.115), cam);
+    const barR = projectCabPoint(evalQuadUV(parent, grp.u1 - 0.008, grp.v0 + 0.115), cam);
+    if (barL && barR) {
+      ctx.strokeStyle = grp.accent;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(barL.x, barL.y);
+      ctx.lineTo(barR.x, barR.y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    const titlePt = projectCabPoint(evalQuadUV(parent, (grp.u0 + grp.u1) * 0.5, grp.v0 + 0.062), cam);
+    if (titlePt) {
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+      ctx.font = '800 8px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(grp.title, titlePt.x, titlePt.y);
+    }
+  }
 }
 
 /** Dessine un bouton / rotatif / champignon 3D extrudé sur le pupitre */
@@ -708,28 +808,26 @@ function drawControl3D(
   const isLightKey =
     ctrl.id === 'VI_15' || ctrl.id === 'VI_20' || ctrl.id === 'VI_40' || ctrl.id === 'VI_OFF';
 
-  // Flancs 3D de la touche (épaisseur réelle)
+  // Flancs 3D de la touche (épaisseur réelle) — les disques ronds sont dessinés directement en cylindre
   const sideCol =
     ctrl.kind === 'mushroom'
       ? '#7F1D1D'
-      : ctrl.kind === 'round'
-        ? ctrl.id === 'GONG'
-          ? '#854D0E'
-          : '#7F1D1D'
-        : isLightKey
-          ? '#475569'
-          : '#0F172A';
+      : isLightKey
+        ? '#475569'
+        : '#0F172A';
 
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) & 3;
-    ctx.beginPath();
-    ctx.moveTo(basePts[i].x, basePts[i].y);
-    ctx.lineTo(basePts[j].x, basePts[j].y);
-    ctx.lineTo(topPts[j].x, topPts[j].y);
-    ctx.lineTo(topPts[i].x, topPts[i].y);
-    ctx.closePath();
-    ctx.fillStyle = sideCol;
-    ctx.fill();
+  if (ctrl.kind !== 'round' && ctrl.kind !== 'mushroom') {
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) & 3;
+      ctx.beginPath();
+      ctx.moveTo(basePts[i].x, basePts[i].y);
+      ctx.lineTo(basePts[j].x, basePts[j].y);
+      ctx.lineTo(topPts[j].x, topPts[j].y);
+      ctx.lineTo(topPts[i].x, topPts[i].y);
+      ctx.closePath();
+      ctx.fillStyle = sideCol;
+      ctx.fill();
+    }
   }
 
   const cx = (topPts[0].x + topPts[1].x + topPts[2].x + topPts[3].x) * 0.25;
@@ -738,38 +836,33 @@ function drawControl3D(
   const hPx = Math.hypot(topPts[3].x - topPts[0].x, topPts[3].y - topPts[0].y);
 
   if (ctrl.kind === 'mushroom') {
-    const bCx = (basePts[0].x + basePts[1].x + basePts[2].x + basePts[3].x) * 0.25;
-    const bCy = (basePts[0].y + basePts[1].y + basePts[2].y + basePts[3].y) * 0.25;
-    ctx.fillStyle = '#EAB308';
-    ctx.beginPath();
-    ctx.ellipse(bCx, bCy, Math.max(8, wPx * 0.54), Math.max(5, hPx * 0.52), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#854D0E';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    const rX = Math.max(7, wPx * 0.44);
-    const rY = Math.max(5, hPx * 0.40);
-    ctx.fillStyle = '#7F1D1D';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 4, rX, rY, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    const mGrad = ctx.createRadialGradient(cx - rX * 0.28, cy - rY * 0.3, 1, cx, cy, rX);
-    mGrad.addColorStop(0, state.active ? '#FCA5A5' : '#F87171');
-    mGrad.addColorStop(0.55, '#DC2626');
-    mGrad.addColorStop(1, '#7F1D1D');
-    ctx.fillStyle = mGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rX, rY, 0, 0, Math.PI * 2);
-    ctx.fill();
-    if (isHovered) {
-      ctx.strokeStyle = '#FEF08A';
-      ctx.lineWidth = 2;
+    const baseYellow = scaleQuadAroundCenter(baseQ, 1.06);
+    if (tracePerspectiveDisc(ctx, baseYellow, cam, 22)) {
+      ctx.fillStyle = '#EAB308';
+      ctx.fill();
+      ctx.strokeStyle = '#713F12';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    const midRed = scaleQuadAroundCenter(extrudeQuad(baseQ, ctrl.normal, depth * 0.48), 0.88);
+    if (tracePerspectiveDisc(ctx, midRed, cam, 22)) {
+      ctx.fillStyle = '#7F1D1D';
+      ctx.fill();
+    }
+    const capRed = scaleQuadAroundCenter(topQ, 0.92);
+    if (tracePerspectiveDisc(ctx, capRed, cam, 22)) {
+      const mGrad = ctx.createRadialGradient(cx - wPx * 0.14, cy - hPx * 0.16, 1, cx, cy, Math.max(8, wPx * 0.5));
+      mGrad.addColorStop(0, state.active ? '#FCA5A5' : '#F87171');
+      mGrad.addColorStop(0.55, '#DC2626');
+      mGrad.addColorStop(1, '#7F1D1D');
+      ctx.fillStyle = mGrad;
+      ctx.fill();
+      ctx.strokeStyle = isHovered ? '#FEF08A' : '#FCA5A5';
+      ctx.lineWidth = isHovered ? 2.2 : 1.1;
       ctx.stroke();
     }
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `800 ${Math.max(8, Math.min(12, Math.round(hPx * 0.36)))}px "Inter", sans-serif`;
+    ctx.font = `800 ${Math.max(8, Math.min(12, Math.round(hPx * 0.42)))}px "Inter", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('FU', cx, cy);
@@ -777,26 +870,56 @@ function drawControl3D(
   }
 
   if (ctrl.kind === 'round') {
-    const rX = Math.max(6, wPx * 0.44);
-    const rY = Math.max(4.5, hPx * 0.42);
-    ctx.fillStyle = '#0B1220';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 3, rX + 2, rY + 2, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const ringCol = ctrl.ringColor ?? ctrl.activeColor ?? '#CBD5E1';
+    const isActiveLit = isPressed || state.active;
+    const displayLabel = ctrl.id === 'MIRROR_MODE' ? info.mirrorSideMode : ctrl.label;
 
-    ctx.fillStyle = isPressed || state.active ? (ctrl.activeColor ?? ctrl.baseColor) : ctrl.baseColor;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rX, rY, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = isHovered ? '#FFFFFF' : 'rgba(15, 23, 42, 0.75)';
-    ctx.lineWidth = isHovered ? 1.8 : 1;
-    ctx.stroke();
+    // 1. Ombre / collerette encastrée 3D à la base (fidèle à la photo Citadis 405)
+    const collarQ = scaleQuadAroundCenter(baseQ, 1.09);
+    if (tracePerspectiveDisc(ctx, collarQ, cam, 20)) {
+      ctx.fillStyle = '#070C14';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = ctrl.id === 'GONG' ? '#1E293B' : '#FFFFFF';
-    ctx.font = `800 ${Math.max(7, Math.min(10, Math.round(hPx * 0.34)))}px "Inter", sans-serif`;
+    // 2. Bague externe épaisse colorée (blanche/bleue/verte/jaune/orange/rouge)
+    const outerRingQ = topQ;
+    if (tracePerspectiveDisc(ctx, outerRingQ, cam, 20)) {
+      ctx.fillStyle = isHovered ? '#FFFFFF' : ringCol;
+      ctx.fill();
+      ctx.strokeStyle = isActiveLit ? '#FFFFFF' : 'rgba(10, 15, 24, 0.85)';
+      ctx.lineWidth = isHovered ? 1.8 : 1;
+      ctx.stroke();
+    }
+
+    // 3. Pastille centrale (sombre au repos, vivement éclairée lorsque active)
+    const innerDiscQ = scaleQuadAroundCenter(topQ, 0.72);
+    if (tracePerspectiveDisc(ctx, innerDiscQ, cam, 18)) {
+      ctx.fillStyle = isActiveLit ? (ctrl.activeColor ?? ringCol) : ctrl.baseColor;
+      ctx.fill();
+      ctx.strokeStyle = isActiveLit ? 'rgba(255,255,255,0.65)' : 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+
+    // 4. Libellé ultra lisible centré sur le disque
+    const useDarkText =
+      isActiveLit &&
+      ctrl.id !== 'HORN' &&
+      ctrl.id !== 'DEFOGGER' &&
+      ctrl.id !== 'DOOR_FORCE_OPEN';
+    const fontSize = displayLabel.length >= 5
+      ? Math.max(6.5, Math.min(8, wPx * 0.21))
+      : displayLabel.length >= 4
+        ? Math.max(7, Math.min(8.5, wPx * 0.23))
+        : Math.max(7.5, Math.min(10, wPx * 0.28));
+    ctx.fillStyle = useDarkText ? '#0A1019' : '#F8FAFC';
+    ctx.font = `800 ${fontSize}px "Inter", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(ctrl.label, cx, cy);
+    ctx.fillText(displayLabel, cx, cy + 0.5);
     return;
   }
 
@@ -902,7 +1025,7 @@ function drawControl3D(
   ctx.fillText(ctrl.id === 'MIRROR_MODE' ? info.mirrorSideMode : ctrl.label, cx, cy + (isLightKey ? 0 : 1.5));
 }
 
-/** Glissière graduée vert/blanc/ambre/rouge + poignée en T 3D mobile */
+/** Glissière graduée vert/blanc/ambre/rouge + poignée ergonomique 3D Citadis 405 utilisable au glisser */
 function drawManipulator3D(
   ctx: CanvasRenderingContext2D,
   slotQuad: Cab3dQuad,
@@ -911,37 +1034,59 @@ function drawManipulator3D(
   info: Cab3dRenderInfo
 ) {
   const tram = engine.tram;
-  const isHovered = info.hoveredControlId === 'MANIPULATOR';
+  const isHovered = info.hoveredControlId === 'MANIPULATOR' || Boolean(info.manipDragging);
+  const effectiveCmd =
+    typeof info.manipPreviewCmd === 'number' ? info.manipPreviewCmd : tram.throttleCommand;
+  const isEmg = tram.isEmergencyBrake && info.manipPreviewCmd == null;
 
-  fillQuad(ctx, slotQuad, cam, '#0C121D', isHovered ? '#38BDF8' : '#475569', isHovered ? 2 : 1.4);
+  fillQuad(
+    ctx,
+    slotQuad,
+    cam,
+    '#0B111B',
+    info.manipDragging ? '#38BDF8' : isHovered ? '#7DD3FC' : '#475569',
+    info.manipDragging ? 2.6 : isHovered ? 2 : 1.4
+  );
 
-  const zones: Array<{ v0: number; v1: number; col: string }> = [
-    { v0: 0.04, v1: 0.42, col: '#10B981' },
-    { v0: 0.43, v1: 0.48, col: '#F8FAFC' },
-    { v0: 0.49, v1: 0.89, col: '#F59E0B' },
-    { v0: 0.90, v1: 0.97, col: '#EF4444' },
+  // Bandes couleur fidèles à la photo Citadis 405 (TRAC vert / 0 blanc / FREIN ambre / FU rouge)
+  const zones: Array<{ v0: number; v1: number; col: string; label?: string }> = [
+    { v0: 0.04, v1: 0.42, col: '#10B981', label: 'TRAC' },
+    { v0: 0.43, v1: 0.48, col: '#F8FAFC', label: '0' },
+    { v0: 0.49, v1: 0.88, col: '#F59E0B', label: 'FREIN' },
+    { v0: 0.90, v1: 0.97, col: '#EF4444', label: 'FU' },
   ];
   for (const z of zones) {
     fillQuad(
       ctx,
       {
-        p0: evalQuadUV(slotQuad, 0.14, z.v0),
-        p1: evalQuadUV(slotQuad, 0.28, z.v0),
-        p2: evalQuadUV(slotQuad, 0.28, z.v1),
-        p3: evalQuadUV(slotQuad, 0.14, z.v1),
+        p0: evalQuadUV(slotQuad, 0.16, z.v0),
+        p1: evalQuadUV(slotQuad, 0.30, z.v0),
+        p2: evalQuadUV(slotQuad, 0.30, z.v1),
+        p3: evalQuadUV(slotQuad, 0.16, z.v1),
       },
       cam,
       z.col
     );
+    if (z.label) {
+      const lp = projectCabPoint(evalQuadUV(slotQuad, 0.08, (z.v0 + z.v1) * 0.5), cam);
+      if (lp) {
+        ctx.fillStyle = z.label === '0' ? '#F8FAFC' : z.col;
+        ctx.font = '800 7px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(z.label, lp.x, lp.y);
+      }
+    }
   }
 
+  // Fente mécanique sombre + soufflet
   fillQuad(
     ctx,
     {
-      p0: evalQuadUV(slotQuad, 0.44, 0.04),
-      p1: evalQuadUV(slotQuad, 0.66, 0.04),
-      p2: evalQuadUV(slotQuad, 0.66, 0.96),
-      p3: evalQuadUV(slotQuad, 0.44, 0.96),
+      p0: evalQuadUV(slotQuad, 0.40, 0.04),
+      p1: evalQuadUV(slotQuad, 0.62, 0.04),
+      p2: evalQuadUV(slotQuad, 0.62, 0.96),
+      p3: evalQuadUV(slotQuad, 0.40, 0.96),
     },
     cam,
     '#03060A',
@@ -949,27 +1094,54 @@ function drawManipulator3D(
     1
   );
 
-  const vPos = commandToSlotV(tram.throttleCommand, tram.isEmergencyBrake);
-  const basePos = evalQuadUV(slotQuad, 0.55, vPos);
-  const tiltZ = (0.455 - vPos) * 0.06;
-  const topPos: Vec3 = { x: basePos.x, y: basePos.y + 0.072, z: basePos.z + tiltZ };
+  // Repère curseur vif le long de la fente
+  const vPos = commandToSlotV(effectiveCmd, isEmg);
+  const basePos = evalQuadUV(slotQuad, 0.50, vPos);
+  const tiltZ = (0.445 - vPos) * 0.055;
+  const topPos: Vec3 = {
+    x: basePos.x,
+    y: basePos.y + MANIPULATOR_HANDLE_HEIGHT_M,
+    z: basePos.z + tiltZ,
+  };
+
+  // Ligne repère active dans la glissière
+  const tickL = projectCabPoint(evalQuadUV(slotQuad, 0.30, vPos), cam);
+  const tickR = projectCabPoint(evalQuadUV(slotQuad, 0.72, vPos), cam);
+  if (tickL && tickR) {
+    ctx.strokeStyle = isEmg ? '#EF4444' : effectiveCmd > 0.05 ? '#34D399' : effectiveCmd < -0.05 ? '#FBBF24' : '#F8FAFC';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(tickL.x, tickL.y);
+    ctx.lineTo(tickR.x, tickR.y);
+    ctx.stroke();
+  }
 
   const pBase = projectCabPoint(basePos, cam);
   const pTop = projectCabPoint(topPos, cam);
   if (!pBase || !pTop) return;
 
-  ctx.strokeStyle = '#94A3B8';
-  ctx.lineWidth = Math.max(4, pBase.scale * 0.011);
+  // Soufflet caoutchouc sombre à la base du manche
+  ctx.fillStyle = '#111827';
+  ctx.beginPath();
+  ctx.ellipse(pBase.x, pBase.y, Math.max(8, pBase.scale * 0.017), Math.max(4, pBase.scale * 0.008), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Tige métallique
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = Math.max(5, pBase.scale * 0.010);
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(pBase.x, pBase.y);
   ctx.lineTo(pTop.x, pTop.y);
   ctx.stroke();
 
-  // Poignée en T sculptée 3D (vert pétrole Citadis)
-  const hHalfW = 0.054;
-  const hHalfD = 0.020;
-  const hThick = 0.026;
+  // Poignée ergonomique sculptée 3D (anthracite/gris-bleu mat style photo Citadis 405 + liseré cyan/vert/ambre)
+  const hHalfW = 0.044;
+  const hHalfD = 0.021;
+  const hThick = 0.028;
   const gripTop: Cab3dQuad = {
     p0: { x: topPos.x - hHalfW, y: topPos.y + hThick, z: topPos.z + hHalfD },
     p1: { x: topPos.x + hHalfW, y: topPos.y + hThick, z: topPos.z + hHalfD },
@@ -988,17 +1160,47 @@ function drawManipulator3D(
     p2: { x: topPos.x - hHalfW, y: topPos.y, z: topPos.z - hHalfD },
     p3: { x: topPos.x - hHalfW, y: topPos.y, z: topPos.z + hHalfD },
   };
+  const gripSideR: Cab3dQuad = {
+    p0: { x: topPos.x + hHalfW, y: topPos.y + hThick, z: topPos.z - hHalfD },
+    p1: { x: topPos.x + hHalfW, y: topPos.y + hThick, z: topPos.z + hHalfD },
+    p2: { x: topPos.x + hHalfW, y: topPos.y, z: topPos.z + hHalfD },
+    p3: { x: topPos.x + hHalfW, y: topPos.y, z: topPos.z - hHalfD },
+  };
 
-  fillQuad(ctx, gripSideL, cam, '#0E3A42', '#062026', 1);
-  fillQuad(ctx, gripFront, cam, tram.isEmergencyBrake ? '#991B1B' : '#114B56', '#0A2E35', 1.2);
+  const accentCol = isEmg
+    ? '#EF4444'
+    : effectiveCmd > 0.05
+      ? '#10B981'
+      : effectiveCmd < -0.05
+        ? '#F59E0B'
+        : '#38BDF8';
+
+  fillQuad(ctx, gripSideL, cam, '#111827', '#05080D', 1);
+  fillQuad(ctx, gripSideR, cam, '#1F2937', '#05080D', 1);
+  fillQuad(ctx, gripFront, cam, isEmg ? '#7F1D1D' : '#1E293B', '#090E17', 1.2);
   fillQuad(
     ctx,
     gripTop,
     cam,
-    tram.isEmergencyBrake ? '#EF4444' : '#1F7A8A',
-    isHovered ? '#FFFFFF' : '#5EC2D3',
-    isHovered ? 2 : 1.2
+    isEmg ? '#DC2626' : '#334155',
+    info.manipDragging ? '#FFFFFF' : isHovered ? '#7DD3FC' : accentCol,
+    info.manipDragging ? 2.4 : isHovered ? 2 : 1.4
   );
+
+  // Indicateur numérique net sur la poignée (ex. TR +60% / 0 / FR -40% / FU)
+  const gCenter = projectCabPoint(
+    { x: topPos.x, y: topPos.y + hThick, z: topPos.z },
+    cam
+  );
+  if (gCenter) {
+    const pct = Math.round(effectiveCmd * 100);
+    const lbl = isEmg ? 'FU' : Math.abs(pct) <= 4 ? '0' : pct > 0 ? `T +${pct}%` : `F ${pct}%`;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lbl, gCenter.x, gCenter.y);
+  }
 }
 
 /**
@@ -1064,7 +1266,7 @@ export function renderCab3dInterior(
     fillQuad(ctx, geom.roofVisorQuad, cam, shade('#1A2230'), '#0B1018', 1.2);
 
     // Badge cabine discret sur la visière pavillon
-    const visorMid = projectCabPoint({ x: 0, y: 0.455, z: 1.18 }, cam);
+    const visorMid = projectCabPoint({ x: 0, y: 0.382, z: 0.93 }, cam);
     if (visorMid) {
       ctx.fillStyle = 'rgba(203, 213, 225, 0.55)';
       ctx.font = '700 10px "JetBrains Mono", monospace';
@@ -1128,11 +1330,12 @@ export function renderCab3dInterior(
     fillQuad(ctx, geom.leftArmrestRotaryPanel, cam, shade('#283548'), '#0F172A', 1.2);
     fillQuad(ctx, geom.leftCushion, cam, shade('#334155'), '#475569', 1);
 
-    // === F. Aile latérale droite inclinée (panneau touches 3D) ===
+    // === F. Aile latérale droite inclinée (disques uniformes + groupes rangés) ===
     fillQuad(ctx, geom.rightWingFront, cam, darkMetal, '#0B1018', 1);
     fillQuad(ctx, geom.rightWingInnerSide, cam, wingSide, '#0B1018', 1.2);
     fillQuad(ctx, geom.rightWingOuterSide, cam, wingSide, '#0B1018', 1);
     fillQuad(ctx, geom.rightWingTop, cam, wingTop, edgeHighlight, 1.4);
+    drawWingGroupTrays(ctx, geom.rightWingTop, geom.rightWingGroups, cam);
 
     // === G. Moniteur quai 3D suspendu au montant A droit ===
     fillQuad(ctx, geom.mirrorBracket, cam, darkMetal, '#090D14', 1);

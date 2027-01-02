@@ -89,6 +89,8 @@ export class CabViewRenderer {
   public cab3dTerminusName = 'T9';
   public cab3dPressedControlId: Cab3dControlId | null = null;
   public cab3dHoveredControlId: Cab3dControlId | null = null;
+  public cab3dManipPreviewCmd: number | null = null;
+  public cab3dManipDragging = false;
   public glassDrops: RainDrop[] = [];
   public lastDropUpdateMs = 0;
   public stationBannerCache = new Map<string, HTMLCanvasElement>();
@@ -3306,6 +3308,8 @@ export class CabViewRenderer {
         sideCamCanvas: this.cab3dSideCamCanvas,
         pressedControlId: this.cab3dPressedControlId,
         hoveredControlId: this.cab3dHoveredControlId,
+        manipPreviewCmd: this.cab3dManipPreviewCmd,
+        manipDragging: this.cab3dManipDragging,
         daylight: effDaylight,
         tunnelFactor,
         damaged: playerActiveCabDamaged,

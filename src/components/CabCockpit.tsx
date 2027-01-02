@@ -22,6 +22,12 @@ import { CabViewRenderer } from '../renderers/CabViewRenderer';
 import { audioEngine } from '../sim/audioEngine';
 import { isCabLookOffCenter } from '../sim/cabPerspectiveMath';
 import {
+  commandToManipulatorV,
+  computeQuadHomographyMatrix3d,
+  getCab3dGeometry,
+  MANIPULATOR_HANDLE_HEIGHT_M,
+  manipulatorVToCommand,
+  projectCabPoint,
   raycastCabControls,
   raycastManipulatorDrag,
   type Cab3dControlId,
@@ -139,10 +145,25 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
   const cabCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenSideCamRef = useRef<HTMLCanvasElement | null>(null);
+  const saeivOverlayRef = useRef<HTMLDivElement | null>(null);
   const lookOffCenterRef = useRef(false);
   const [cabOffCenter, setCabOffCenter] = useState(false);
   const cabRendererRef = useRef(new CabViewRenderer());
   const activeManipPointerRef = useRef<number | null>(null);
+  const manipDragStateRef = useRef<{
+    grabbedElevated: boolean;
+    startClientY: number;
+    startV: number;
+    fullStrokePx: number;
+    didTriggerEmg: boolean;
+  }>({
+    grabbedElevated: false,
+    startClientY: 0,
+    startV: 0.445,
+    fullStrokePx: 145,
+    didTriggerEmg: false,
+  });
+  const manipPreviewHoldUntilRef = useRef(0);
   const activePressTimerRef = useRef<number | null>(null);
   const lookPointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const lookDeltaRef = useRef<{ dx: number; dy: number; walking: boolean }>({
@@ -452,6 +473,39 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             if (offCenter !== lookOffCenterRef.current) {
               lookOffCenterRef.current = offCenter;
               setCabOffCenter(offCenter);
+            }
+          }
+          // Libère la prévisualisation locale dès que le Web Worker a rattrapé la commande (zéro snap-back)
+          const rSync = cabRendererRef.current;
+          if (!rSync.cab3dManipDragging && rSync.cab3dManipPreviewCmd !== null) {
+            const matched = Math.abs(engine.tram.throttleCommand - rSync.cab3dManipPreviewCmd) < 0.04;
+            if (matched || now >= manipPreviewHoldUntilRef.current) {
+              rSync.cab3dManipPreviewCmd = null;
+            }
+          }
+          // Verrouille l'ancien SAEIV interactif sur les 4 coins 3D exacts de l'écran droit (zéro setState !)
+          const saeivEl = saeivOverlayRef.current;
+          const cam3d = cabRendererRef.current.lastCab3dCamera;
+          if (saeivEl) {
+            if (engine.tram.controlMode !== 'DRIVING' || !cam3d) {
+              saeivEl.style.visibility = 'hidden';
+            } else {
+              const q = getCab3dGeometry().saeivScreenQuad;
+              const p0 = projectCabPoint(q.p0, cam3d);
+              const p1 = projectCabPoint(q.p1, cam3d);
+              const p2 = projectCabPoint(q.p2, cam3d);
+              const p3 = projectCabPoint(q.p3, cam3d);
+              if (p0 && p1 && p2 && p3) {
+                const mat = computeQuadHomographyMatrix3d(420, 174, [p0, p1, p2, p3]);
+                if (mat) {
+                  saeivEl.style.transform = mat;
+                  saeivEl.style.visibility = 'visible';
+                } else {
+                  saeivEl.style.visibility = 'hidden';
+                }
+              } else {
+                saeivEl.style.visibility = 'hidden';
+              }
             }
           }
         }
@@ -1283,30 +1337,77 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
           <canvas
             ref={cabCanvasRef}
             data-testid="cab-3d-canvas"
+            data-throttle={tram.throttleCommand.toFixed(2)}
+            data-speed={tram.speedKmh.toFixed(1)}
+            data-emg={tram.isEmergencyBrake ? '1' : '0'}
             className={`block h-full w-full ${isWalking ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'}`}
             onPointerDown={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
-              if (!isWalking && cabRendererRef.current.lastCab3dCamera) {
+              const r = cabRendererRef.current;
+              const cam3d = r.lastCab3dCamera;
+              if (!isWalking && cam3d) {
+                const curCmd = r.cab3dManipPreviewCmd ?? engine.tram.throttleCommand;
                 const hit = raycastCabControls(
                   sx,
                   sy,
-                  cabRendererRef.current.lastCab3dCamera,
-                  engine.lineId === 'T14'
+                  cam3d,
+                  engine.lineId === 'T14',
+                  { throttleCommand: curCmd, isEmergencyBrake: engine.tram.isEmergencyBrake }
                 );
                 if (hit) {
                   e.currentTarget.setPointerCapture(e.pointerId);
                   if (hit.controlId === 'MANIPULATOR') {
                     activeManipPointerRef.current = e.pointerId;
-                    const drag = raycastManipulatorDrag(sx, sy, cabRendererRef.current.lastCab3dCamera);
-                    if (drag) {
-                      if (drag.triggerEmergency) {
-                        engine.triggerEmergencyBrake('Freinage d’urgence manipulateur');
-                      } else {
-                        engine.setThrottleCommand(drag.command);
+                    r.cab3dManipDragging = true;
+                    const geom = getCab3dGeometry();
+                    const grabbedElevated = hit.worldPoint.y > geom.manipulatorSlotQuad.p0.y + 0.02;
+                    const curV = commandToManipulatorV(curCmd, engine.tram.isEmergencyBrake);
+                    const pTop = projectCabPoint(
+                      {
+                        x: (geom.manipulatorSlotQuad.p0.x + geom.manipulatorSlotQuad.p1.x) * 0.5,
+                        y: (geom.manipulatorSlotQuad.p0.y + geom.manipulatorSlotQuad.p1.y) * 0.5 + MANIPULATOR_HANDLE_HEIGHT_M,
+                        z: (geom.manipulatorSlotQuad.p0.z + geom.manipulatorSlotQuad.p1.z) * 0.5,
+                      },
+                      cam3d
+                    );
+                    const pBot = projectCabPoint(
+                      {
+                        x: (geom.manipulatorSlotQuad.p2.x + geom.manipulatorSlotQuad.p3.x) * 0.5,
+                        y: (geom.manipulatorSlotQuad.p2.y + geom.manipulatorSlotQuad.p3.y) * 0.5 + MANIPULATOR_HANDLE_HEIGHT_M,
+                        z: (geom.manipulatorSlotQuad.p2.z + geom.manipulatorSlotQuad.p3.z) * 0.5,
+                      },
+                      cam3d
+                    );
+                    const projectedSpan = pTop && pBot ? Math.abs(pBot.y - pTop.y) : 68;
+                    const fullStrokePx = Math.max(120, Math.min(175, projectedSpan * 2.1));
+                    manipDragStateRef.current = {
+                      grabbedElevated,
+                      startClientY: e.clientY,
+                      startV: curV,
+                      fullStrokePx,
+                      didTriggerEmg: engine.tram.isEmergencyBrake,
+                    };
+                    if (!grabbedElevated) {
+                      const drag = raycastManipulatorDrag(sx, sy, cam3d, 0, 0);
+                      if (drag) {
+                        r.cab3dManipPreviewCmd = drag.command;
+                        manipPreviewHoldUntilRef.current = performance.now() + 550;
+                        if (drag.triggerEmergency) {
+                          if (!manipDragStateRef.current.didTriggerEmg) {
+                            manipDragStateRef.current.didTriggerEmg = true;
+                            triggerHaptic('EMERGENCY');
+                            engine.triggerEmergencyBrake('Freinage d’urgence manipulateur');
+                          }
+                        } else {
+                          engine.setThrottleCommand(drag.command);
+                        }
+                        requestUiSync();
                       }
-                      requestUiSync();
+                    } else {
+                      r.cab3dManipPreviewCmd = curCmd;
+                      triggerHaptic('NOTCH');
                     }
                     return;
                   }
@@ -1321,15 +1422,25 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
-              if (
-                activeManipPointerRef.current === e.pointerId &&
-                cabRendererRef.current.lastCab3dCamera
-              ) {
-                const drag = raycastManipulatorDrag(sx, sy, cabRendererRef.current.lastCab3dCamera);
+              const r = cabRendererRef.current;
+              const cam3d = r.lastCab3dCamera;
+              if (activeManipPointerRef.current === e.pointerId && cam3d) {
+                const ms = manipDragStateRef.current;
+                const drag = ms.grabbedElevated
+                  ? manipulatorVToCommand(ms.startV + (e.clientY - ms.startClientY) / ms.fullStrokePx)
+                  : raycastManipulatorDrag(sx, sy, cam3d, 0, 0);
                 if (drag) {
+                  r.cab3dManipPreviewCmd = drag.command;
                   if (drag.triggerEmergency) {
-                    engine.triggerEmergencyBrake('Freinage d’urgence manipulateur');
+                    if (!ms.didTriggerEmg) {
+                      ms.didTriggerEmg = true;
+                      triggerHaptic('EMERGENCY');
+                      engine.triggerEmergencyBrake('Freinage d’urgence manipulateur');
+                    }
                   } else {
+                    if (drag.command < 0 || !engine.tram.isEmergencyBrake) {
+                      ms.didTriggerEmg = false;
+                    }
                     engine.setThrottleCommand(drag.command);
                   }
                   requestUiSync();
@@ -1337,14 +1448,18 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 return;
               }
               if (!lookPointerRef.current || lookPointerRef.current.id !== e.pointerId) {
-                if (!isWalking && cabRendererRef.current.lastCab3dCamera && e.pointerType === 'mouse') {
+                if (!isWalking && cam3d && e.pointerType === 'mouse') {
                   const hit = raycastCabControls(
                     sx,
                     sy,
-                    cabRendererRef.current.lastCab3dCamera,
-                    engine.lineId === 'T14'
+                    cam3d,
+                    engine.lineId === 'T14',
+                    {
+                      throttleCommand: r.cab3dManipPreviewCmd ?? engine.tram.throttleCommand,
+                      isEmergencyBrake: engine.tram.isEmergencyBrake,
+                    }
                   );
-                  cabRendererRef.current.cab3dHoveredControlId = hit ? hit.controlId : null;
+                  r.cab3dHoveredControlId = hit ? hit.controlId : null;
                   e.currentTarget.style.cursor = hit
                     ? hit.controlId === 'MANIPULATOR'
                       ? 'ns-resize'
@@ -1375,6 +1490,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             onPointerUp={(e) => {
               if (activeManipPointerRef.current === e.pointerId) {
                 activeManipPointerRef.current = null;
+                cabRendererRef.current.cab3dManipDragging = false;
+                manipPreviewHoldUntilRef.current = performance.now() + 550;
+                requestUiSync();
               }
               if (lookPointerRef.current?.id === e.pointerId) {
                 lookPointerRef.current = null;
@@ -1384,11 +1502,138 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             }}
             onPointerCancel={() => {
               activeManipPointerRef.current = null;
+              cabRendererRef.current.cab3dManipDragging = false;
+              manipPreviewHoldUntilRef.current = performance.now() + 200;
               lookPointerRef.current = null;
               lookDeltaRef.current.dx = 0;
               lookDeltaRef.current.dy = 0;
             }}
           />
+
+          {/* Ancien SAEIV classique interactif encastré dans le plan 3D exact de l'écran droit */}
+          {!isWalking && (
+            <div
+              ref={saeivOverlayRef}
+              data-testid="saeiv-3d-overlay"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: '420px',
+                height: '174px',
+                transformOrigin: '0 0',
+                visibility: 'hidden',
+                willChange: 'transform',
+              }}
+              className="z-10 overflow-visible rounded-[6px]"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <SAEIVPanel
+                snapshot={snapshot}
+                focusPccTrigger={saeivFocusSeq}
+                embeddedClassName="flex h-[174px] w-[420px] overflow-hidden rounded-[6px] border border-slate-700/80 bg-[#0B121B]"
+                onPlayAnnouncement={(presetId) => {
+                  audioEngine.init();
+                  careerTracker.notifySaeivChecked();
+                  engine.playCustomAnnouncement(presetId);
+                  requestUiSync();
+                }}
+                onResolveIncident={(optionId) => {
+                  audioEngine.init();
+                  careerTracker.notifySaeivChecked();
+                  engine.resolveRadioIncident(optionId);
+                  requestUiSync();
+                }}
+                onCallPcc={() => {
+                  audioEngine.init();
+                  careerTracker.notifySaeivChecked();
+                  engine.callPcc();
+                  requestUiSync();
+                }}
+                onRequestPriority={() => {
+                  audioEngine.init();
+                  careerTracker.notifySaeivChecked();
+                  engine.requestSignalPriorityFromPcc();
+                  requestUiSync();
+                }}
+                onReportCrowd={() => {
+                  audioEngine.init();
+                  engine.reportCrowdToPcc();
+                  requestUiSync();
+                }}
+                onAckPccHold={() => {
+                  audioEngine.init();
+                  engine.acknowledgePccHold();
+                  requestUiSync();
+                }}
+                onDismissPccPaceNotice={() => {
+                  engine.dismissSaeivPaceNotice();
+                  requestUiSync();
+                }}
+                onAccidentEvacuate={() => {
+                  audioEngine.init();
+                  engine.startAccidentEvacuation();
+                  requestUiSync();
+                }}
+                onAccidentChooseRemoval={(mode) => {
+                  audioEngine.init();
+                  engine.chooseAccidentRemoval(mode);
+                  requestUiSync();
+                }}
+                onAccidentClear={() => {
+                  audioEngine.init();
+                  engine.completeAccidentClearance();
+                  requestUiSync();
+                }}
+                onAccidentCancelHlp={() => {
+                  engine.cancelAccidentHlpMode();
+                  requestUiSync();
+                }}
+                onSetServiceMode={(mode) => {
+                  audioEngine.init();
+                  engine.setPlayerServiceMode(mode);
+                  requestUiSync();
+                }}
+                onCollisionCallPcc={() => {
+                  audioEngine.init();
+                  engine.callPccForCollision();
+                  requestUiSync();
+                }}
+                onCollisionAnnounce={() => {
+                  audioEngine.init();
+                  engine.announceCollision();
+                  requestUiSync();
+                }}
+                onCollisionCut750v={() => {
+                  audioEngine.init();
+                  engine.cut750vForCollision();
+                  requestUiSync();
+                }}
+                onCollisionFinishMission={() => {
+                  engine.finishCollisionMission();
+                  requestUiSync();
+                }}
+                onToggleCabBulkheadDoor={(cab) => {
+                  audioEngine.init();
+                  engine.toggleCabBulkheadDoor(cab);
+                  requestUiSync();
+                }}
+              />
+              <button
+                type="button"
+                aria-label="Agrandir le SAEIV"
+                title="Agrandir le terminal SAEIV"
+                onClick={() => {
+                  careerTracker.notifySaeivChecked();
+                  setShowSaeivModal(true);
+                }}
+                className="absolute -top-[18px] right-0.5 z-20 flex h-[17px] items-center gap-1 rounded-t border border-b-0 border-sky-400/55 bg-slate-900/95 px-2 text-[9px] font-bold text-sky-200 hover:bg-sky-800/90"
+              >
+                <span>⤢</span>
+                <span>Agrandir</span>
+              </button>
+            </div>
+          )}
 
           {/* Pile supérieure gauche vue cabine : Ordre PCC + Recentrer vue */}
           {!isWalking && (
