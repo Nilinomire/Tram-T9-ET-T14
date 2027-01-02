@@ -339,86 +339,503 @@ function paintCenterScreen(
   );
 
   if (showDoors) {
-    const statusLabel =
-      tram.doorState === 'OPEN'
-        ? 'PORTES OUVERTES'
-        : tram.doorState === 'OPENING'
-          ? 'OUVERTURE…'
-          : tram.doorState === 'CLOSING'
-            ? 'FERMETURE…'
-            : tram.doorsLocked
-              ? 'PORTES VERROUILLÉES'
-              : 'DÉVERROUILLÉES';
-    const statusCol =
-      tram.doorState === 'OPEN' || tram.doorState === 'OPENING'
-        ? '#4ADE80'
-        : tram.doorState === 'CLOSING'
-          ? '#FBBF24'
-          : tram.doorsLocked
+    // 1. Bandeau supérieur : indicateurs de mode + état global (fidèle à DoorSynopticPanel)
+    const is4Doors = (tram.doorLeftOpenings?.length ?? 6) === 4;
+    const doorCount = is4Doors ? 4 : 6;
+    const blockedList =
+      tram.blockedDoorIndices && tram.blockedDoorIndices.length > 0
+        ? tram.blockedDoorIndices
+        : tram.blockedDoorIndex !== null && tram.blockedDoorIndex !== undefined
+          ? [tram.blockedDoorIndex]
+          : [];
+    const blockedSet = new Set(blockedList);
+    const hasBlocked = blockedSet.size > 0 && tram.blockedDoorSide !== null && tram.blockedDoorSide !== undefined;
+    const isJammed = tram.doorBlockMode === 'JAMMED';
+    const blockedLabels = hasBlocked
+      ? [...blockedSet]
+          .map((idx) => doorCount - idx)
+          .sort((a, b) => a - b)
+          .map((num) => `${tram.blockedDoorSide === 'LEFT' ? 'G' : 'D'}${num}`)
+      : [];
+    const activeSideRef = tram.openSide ?? tram.authorizedSide;
+    const sideLabelFull =
+      activeSideRef === 'BOTH' ? 'G + D' : activeSideRef === 'LEFT' ? 'GAUCHE' : activeSideRef === 'RIGHT' ? 'DROITE' : '';
+    const sideLabelShort =
+      activeSideRef === 'BOTH' ? 'G+D' : activeSideRef === 'LEFT' ? 'G' : activeSideRef === 'RIGHT' ? 'D' : '';
+
+    const globalLabel = hasBlocked
+      ? blockedLabels.length > 1
+        ? `PORTES ${blockedLabels.join(', ')} BLOQUÉES`
+        : `PORTE ${blockedLabels[0]} BLOQUÉE`
+      : tram.doorState === 'CLOSED'
+        ? tram.doorsLocked
+          ? 'PORTES VERROUILLÉES'
+          : tram.authorizedSide !== null && tram.authorizedSide !== undefined
+            ? `AUTORISÉES (${sideLabelShort})`
+            : 'NON VERROUILLÉES'
+        : tram.doorState === 'OPEN'
+          ? `PORTES OUVERTES (${sideLabelFull})`
+          : tram.doorState === 'OPENING'
+            ? `OUVERTURE (${sideLabelShort})…`
+            : `FERMETURE (${sideLabelShort})…`;
+
+    const globalColor = hasBlocked
+      ? isJammed
+        ? '#EF4444'
+        : '#F97316'
+      : tram.doorState === 'CLOSED'
+        ? tram.doorsLocked
+          ? '#EF4444'
+          : tram.authorizedSide !== null && tram.authorizedSide !== undefined
             ? '#38BDF8'
-            : '#FB923C';
+            : '#F59E0B'
+        : tram.doorState === 'OPEN'
+          ? '#22C55E'
+          : '#EAB308';
 
-    ctx.fillStyle = statusCol;
-    ctx.font = '800 17px "Inter", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(statusLabel, w * 0.5, 58);
+    // Bandeau d'état des portes (y = 40..62)
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(8, 40, w - 16, 22);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(8, 40, w - 16, 22);
 
-    // Schéma des 7 caisses Citadis avec vantaux G (haut) / D (bas)
-    const carCount = 7;
-    const padX = 28;
-    const gap = 8;
-    const carW = (w - padX * 2 - gap * (carCount - 1)) / carCount;
-    const bodyY = 86;
-    const bodyH = 74;
-
-    const leftOpen = (tram.openSide === 'LEFT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED';
-    const rightOpen = (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED';
-    const leftExpect = info.expectedPlatformSide === 'LEFT' && info.isDockedAtPlatform;
-    const rightExpect = info.expectedPlatformSide === 'RIGHT' && info.isDockedAtPlatform;
-
+    // Badges à gauche
     ctx.fillStyle = '#94A3B8';
-    ctx.font = '700 12px "JetBrains Mono", monospace';
+    ctx.font = '700 11px "Inter", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(leftExpect ? 'G · QUAI' : 'G', 10, bodyY + 12);
-    ctx.fillText(rightExpect ? 'D · QUAI' : 'D', 10, bodyY + bodyH - 12);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PORTES', 16, 51);
 
-    for (let i = 0; i < carCount; i++) {
-      const cx = padX + i * (carW + gap) + 12;
-      ctx.fillStyle = '#1E293B';
-      ctx.fillRect(cx, bodyY, carW - 2, bodyH);
-      ctx.strokeStyle = i === 0 ? accent : '#475569';
-      ctx.lineWidth = i === 0 ? 2 : 1;
-      ctx.strokeRect(cx, bodyY, carW - 2, bodyH);
-
-      const leafColL = leftOpen ? '#22C55E' : tram.doorsLocked ? '#334155' : '#F59E0B';
-      const leafColR = rightOpen ? '#22C55E' : tram.doorsLocked ? '#334155' : '#F59E0B';
-      ctx.fillStyle = leafColL;
-      ctx.fillRect(cx + 6, bodyY + 3, carW - 14, 10);
-      ctx.fillStyle = leafColR;
-      ctx.fillRect(cx + 6, bodyY + bodyH - 13, carW - 14, 10);
+    if (isT14 || is4Doors) {
+      ctx.fillStyle = 'rgba(0, 168, 143, 0.22)';
+      ctx.fillRect(72, 43, 44, 16);
+      ctx.strokeStyle = '#00A88F';
+      ctx.strokeRect(72, 43, 44, 16);
+      ctx.fillStyle = '#2DD4BF';
+      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('DUALIS', 94, 51);
+    } else {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+      ctx.fillRect(72, 43, 72, 16);
+      ctx.strokeStyle = '#38BDF8';
+      ctx.strokeRect(72, 43, 72, 16);
+      ctx.fillStyle = '#38BDF8';
+      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('CITADIS 405', 108, 51);
     }
 
-    // Ligne vitesse & état quai en bas
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = '800 32px "JetBrains Mono", monospace';
+    const badgeX = isT14 || is4Doors ? 122 : 150;
+    const modeBg = tram.doorOpenMode === 'MANUAL' ? 'rgba(56, 189, 248, 0.25)' : '#1E293B';
+    ctx.fillStyle = modeBg;
+    ctx.fillRect(badgeX, 43, 38, 16);
+    ctx.fillStyle = tram.doorOpenMode === 'MANUAL' ? '#38BDF8' : '#94A3B8';
+    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(tram.doorOpenMode === 'MANUAL' ? 'MAN.' : 'AUTO', badgeX + 19, 51);
+
+    const autoCloseBg = tram.doorAutoCloseEnabled ? 'rgba(34, 197, 94, 0.25)' : '#1E293B';
+    ctx.fillStyle = autoCloseBg;
+    ctx.fillRect(badgeX + 44, 43, 40, 16);
+    ctx.fillStyle = tram.doorAutoCloseEnabled ? '#22C55E' : '#64748B';
+    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`F.${tram.doorAutoCloseEnabled ? 'ON' : 'OFF'}`, badgeX + 64, 51);
+
+    // Titre global aligné à droite
+    ctx.fillStyle = globalColor;
+    ctx.font = '800 13px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(globalLabel, w - 16, 51);
+
+    // Helper tracé rectangle arrondi
+    const safeRoundRect = (rx: number, ry: number, rw: number, rh: number, rad: number) => {
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(rx, ry, rw, rh, rad);
+      } else {
+        ctx.rect(rx, ry, rw, rh);
+      }
+    };
+
+    // 2. Modèle synoptique graphique détaillé (reproduisant exactement DoorSynopticPanel)
+    // Coordonnées viewBox="2 0 252 76", mis à l'échelle pour remplir le centre de l'écran
+    ctx.save();
+    const synopticX = 23;
+    const synopticY = 67;
+    const synopticScale = 1.85;
+    ctx.translate(synopticX, synopticY);
+    ctx.scale(synopticScale, synopticScale);
+
+    // Indicateurs latéraux GAUCHE / DROITE
+    const leftActive =
+      tram.openSide === 'LEFT' ||
+      tram.openSide === 'BOTH' ||
+      tram.authorizedSide === 'LEFT' ||
+      tram.authorizedSide === 'BOTH' ||
+      info.expectedPlatformSide === 'LEFT';
+    const rightActive =
+      tram.openSide === 'RIGHT' ||
+      tram.openSide === 'BOTH' ||
+      tram.authorizedSide === 'RIGHT' ||
+      tram.authorizedSide === 'BOTH' ||
+      info.expectedPlatformSide === 'RIGHT';
+
+    ctx.fillStyle = leftActive ? '#38BDF8' : '#64748B';
+    ctx.font = '700 7.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`${Math.round(Math.abs(tram.speedKmh))} km/h`, 20, h - 42);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('GAUCHE', 4, 10);
+
+    ctx.fillStyle = rightActive ? '#38BDF8' : '#64748B';
+    ctx.fillText('DROITE', 4, 72);
+
+    // Ligne pointillée de proximité de quai (platformSideHint / expectedPlatformSide)
+    if (info.expectedPlatformSide === 'LEFT' && info.isDockedAtPlatform) {
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(34, 3.5);
+      ctx.lineTo(210, 3.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (info.expectedPlatformSide === 'RIGHT' && info.isDockedAtPlatform) {
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(34, 72.5);
+      ctx.lineTo(210, 72.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Carrosserie articulée du tramway
+    if (is4Doors) {
+      // Cabine arrière arrondie
+      ctx.fillStyle = '#162230';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(14, 28);
+      ctx.quadraticCurveTo(14, 22, 22, 22);
+      ctx.lineTo(68, 22);
+      ctx.lineTo(68, 54);
+      ctx.lineTo(22, 54);
+      ctx.quadraticCurveTo(14, 54, 14, 48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 2 modules intermédiaires
+      for (const mx of [70, 124]) {
+        ctx.fillStyle = '#1A2838';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        safeRoundRect(mx, 22, 52, 32, 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Nez profilé cabine avant (Dualis)
+      ctx.fillStyle = '#162A28';
+      ctx.strokeStyle = '#00A88F';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(178, 22);
+      ctx.lineTo(208, 22);
+      ctx.quadraticCurveTo(226, 22, 232, 32);
+      ctx.lineTo(232, 44);
+      ctx.quadraticCurveTo(226, 54, 208, 54);
+      ctx.lineTo(178, 54);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Citadis 405 : Cabine arrière
+      ctx.fillStyle = '#162230';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(14, 28);
+      ctx.quadraticCurveTo(14, 22, 22, 22);
+      ctx.lineTo(36, 22);
+      ctx.lineTo(36, 54);
+      ctx.lineTo(22, 54);
+      ctx.quadraticCurveTo(14, 54, 14, 48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 5 modules passagers
+      for (const mx of [38, 68, 98, 128, 158]) {
+        ctx.fillStyle = '#1A2838';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        safeRoundRect(mx, 22, 28, 32, 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Nez profilé cabine avant Alstom Citadis 405
+      ctx.fillStyle = '#1E3046';
+      ctx.strokeStyle = '#0066CC';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(188, 22);
+      ctx.lineTo(214, 22);
+      ctx.quadraticCurveTo(228, 22, 232, 32);
+      ctx.lineTo(232, 44);
+      ctx.quadraticCurveTo(228, 54, 214, 54);
+      ctx.lineTo(188, 54);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Flèche sens de marche AV▸
+    ctx.fillStyle = isT14 ? '#2DD4BF' : '#38BDF8';
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('AV▸', 238, 38);
+
+    // Vantaux de portes gauche (haut, y=22) et droite (bas, y=54)
+    const doorXs = is4Doors ? [52, 98, 144, 190] : [48, 74, 102, 130, 158, 184];
+    const leftOpen = (tram.openSide === 'LEFT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED';
+    const rightOpen = (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH') && tram.doorState !== 'CLOSED';
+
+    const drawDoorLeaf = (cx: number, isLeft: boolean, idx: number) => {
+      const isIsolated = isLeft
+        ? Boolean(tram.isolatedLeftDoors?.[idx])
+        : Boolean(tram.isolatedRightDoors?.[idx]);
+      const isBlocked =
+        hasBlocked &&
+        blockedSet.has(idx) &&
+        ((isLeft && tram.blockedDoorSide === 'LEFT') || (!isLeft && tram.blockedDoorSide === 'RIGHT'));
+
+      const progress = isIsolated
+        ? 0
+        : isLeft
+          ? (tram.doorLeftOpenings?.[idx] ?? (leftOpen ? 1 : 0))
+          : (tram.doorRightOpenings?.[idx] ?? (rightOpen ? 1 : 0));
+
+      const isRequested = isLeft
+        ? Boolean(tram.doorLeftRequests?.[idx])
+        : Boolean(tram.doorRightRequests?.[idx]);
+      const sideAuthorized =
+        tram.authorizedSide === 'BOTH' ||
+        (isLeft ? tram.authorizedSide === 'LEFT' : tram.authorizedSide === 'RIGHT');
+
+      let status = 'CLOSED';
+      if (isIsolated) status = 'ISOLATED';
+      else if (isBlocked) status = 'BLOCKED';
+      else if (tram.doorState === 'CLOSING') status = 'CLOSING';
+      else if (tram.doorState === 'OPENING') status = 'OPENING';
+      else if (progress >= 0.92 || tram.doorState === 'OPEN') status = 'OPEN';
+      else if (progress <= 0.04 && tram.doorState === 'CLOSED') status = 'CLOSED';
+      else status = progress > 0.5 ? 'OPEN' : 'CLOSED';
+
+      const wallY = isLeft ? 22 : 54;
+      const outDir = isLeft ? -1 : 1;
+      const slideOut = progress * 7.5;
+      const gapHalf = progress * 5.2;
+
+      let leafFill = '#DC2626';
+      let leafStroke = '#FCA5A5';
+      if (status === 'ISOLATED') {
+        leafFill = '#334155';
+        leafStroke = '#94A3B8';
+      } else if (status === 'BLOCKED') {
+        leafFill = isJammed ? '#EF4444' : '#F97316';
+        leafStroke = isJammed ? '#FECACA' : '#FFEDD5';
+      } else if (status === 'OPENING' || status === 'CLOSING') {
+        leafFill = '#EAB308';
+        leafStroke = '#FEF08A';
+      } else if (status === 'OPEN') {
+        leafFill = '#22C55E';
+        leafStroke = '#86EFAC';
+      } else if (!tram.doorsLocked && (sideAuthorized || tram.authorizedSide === null || tram.authorizedSide === undefined)) {
+        leafFill = '#D97706';
+        leafStroke = '#FDE68A';
+      }
+
+      // Zone d'ouverture (vide baignoire) quand le vantail coulisse
+      if (progress > 0.05) {
+        ctx.fillStyle =
+          status === 'BLOCKED'
+            ? isJammed
+              ? 'rgba(239, 68, 68, 0.85)'
+              : 'rgba(249, 115, 22, 0.85)'
+            : status === 'OPEN'
+              ? 'rgba(34, 197, 94, 0.85)'
+              : 'rgba(234, 179, 8, 0.85)';
+        ctx.beginPath();
+        safeRoundRect(cx - 5.5, wallY - 2, 11, 4, 1);
+        ctx.fill();
+      }
+
+      // Vantail gauche coulissant
+      ctx.fillStyle = leafFill;
+      ctx.strokeStyle = leafStroke;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      safeRoundRect(cx - 5.5 - gapHalf, wallY - 2 + outDir * slideOut, 5.2, 4, 1);
+      ctx.fill();
+      ctx.stroke();
+
+      // Vantail droit coulissant
+      ctx.beginPath();
+      safeRoundRect(cx + 0.3 + gapHalf, wallY - 2 + outDir * slideOut, 5.2, 4, 1);
+      ctx.fill();
+      ctx.stroke();
+
+      // Porte cabine 1re loge (G1 / D1) mise en valeur
+      const isCabDoor = idx === doorCount - 1;
+      if (isCabDoor) {
+        ctx.strokeStyle = status === 'OPEN' || status === 'OPENING' ? '#34D399' : '#38BDF8';
+        ctx.lineWidth = 0.8;
+        ctx.setLineDash([2, 1.5]);
+        ctx.strokeRect(cx - 7, wallY - 3.8 + outDir * (slideOut * 0.4), 14, 7.6);
+        ctx.setLineDash([]);
+      }
+
+      // Témoin appel voyageur (LED bleue ciel)
+      if (isRequested && !isIsolated) {
+        ctx.fillStyle = '#38BDF8';
+        ctx.strokeStyle = '#E0F2FE';
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.arc(cx, isLeft ? wallY - 6 : wallY + 6, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Croix porte isolée
+      if (status === 'ISOLATED') {
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 1.1;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 4.5, wallY - 2);
+        ctx.lineTo(cx + 4.5, wallY + 2);
+        ctx.moveTo(cx - 4.5, wallY + 2);
+        ctx.lineTo(cx + 4.5, wallY - 2);
+        ctx.stroke();
+      }
+
+      // Chevrons de mouvement animés
+      if (status === 'OPENING' || status === 'CLOSING') {
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (status === 'OPENING') {
+          if (isLeft) {
+            ctx.moveTo(cx - 3.2, 10);
+            ctx.lineTo(cx, 6.2);
+            ctx.lineTo(cx + 3.2, 10);
+          } else {
+            ctx.moveTo(cx - 3.2, 66);
+            ctx.lineTo(cx, 69.8);
+            ctx.lineTo(cx + 3.2, 66);
+          }
+        } else {
+          if (isLeft) {
+            ctx.moveTo(cx - 3.2, 6.2);
+            ctx.lineTo(cx, 10);
+            ctx.lineTo(cx + 3.2, 6.2);
+          } else {
+            ctx.moveTo(cx - 3.2, 69.8);
+            ctx.lineTo(cx, 66);
+            ctx.lineTo(cx + 3.2, 69.8);
+          }
+        }
+        ctx.stroke();
+      }
+
+      // Numérotation fidèle Alstom Citadis 405 (G6..G1 / D6..D1)
+      const doorNum = doorCount - idx;
+      ctx.fillStyle = status === 'ISOLATED' ? '#64748B' : isRequested ? '#38BDF8' : '#94A3B8';
+      ctx.font = '600 6.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isLeft ? `G${doorNum}` : `D${doorNum}`, cx, isLeft ? 32 : 48);
+    };
+
+    for (let i = 0; i < doorXs.length; i++) {
+      drawDoorLeaf(doorXs[i], true, i);
+      drawDoorLeaf(doorXs[i], false, i);
+    }
+
+    ctx.restore();
+
+    // 3. Barre de légende synoptique en bas
+    const legY = 212;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
+    ctx.fillRect(8, legY - 3, w - 16, 18);
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.6)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(8, legY - 3, w - 16, 18);
+
+    const drawSwatch = (x: number, col: string, border: string, txt: string) => {
+      ctx.fillStyle = col;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(x, legY, 9, 8);
+      ctx.strokeRect(x, legY, 9, 8);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '600 10px "Inter", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, x + 13, legY + 4.5);
+    };
+
+    drawSwatch(16, '#DC2626', '#FCA5A5', 'Verrou.');
+    drawSwatch(86, '#EAB308', '#FEF08A', 'Mouv.');
+    drawSwatch(152, '#22C55E', '#86EFAC', 'Ouverte');
+    if (hasBlocked) {
+      drawSwatch(230, '#EF4444', '#FECACA', 'Bloquée');
+    } else if (!tram.doorsLocked) {
+      drawSwatch(230, '#D97706', '#FDE68A', 'Déverr.');
+    } else {
+      drawSwatch(230, '#334155', '#94A3B8', 'Isolée');
+    }
+
+    ctx.fillStyle = '#38BDF8';
+    ctx.font = '700 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('G1/D1 : sortie cabine', w - 16, legY + 4.5);
+
+    // 4. Ligne inférieure : vitesse numérique & arrêt / quai
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '800 24px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(`${Math.round(Math.abs(tram.speedKmh))} km/h`, 16, h - 10);
 
     ctx.fillStyle = info.isDockedAtPlatform ? '#4ADE80' : '#94A3B8';
-    ctx.font = '700 15px "Inter", sans-serif';
+    ctx.font = '700 13px "Inter", sans-serif';
     ctx.textAlign = 'right';
     const dockTxt = info.isDockedAtPlatform
       ? `À QUAI · ${nextSt?.name ?? ''}`
       : `${Math.round(info.distToStationM)} m → ${nextSt?.name ?? ''}`;
-    ctx.fillText(dockTxt, w - 18, h - 42);
+    ctx.fillText(dockTxt, w - 16, h - 10);
 
     if (tram.isEmergencyBrake) {
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.92)';
-      ctx.fillRect(0, h - 26, w, 26);
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.95)';
+      ctx.fillRect(0, h - 22, w, 22);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 14px "Inter", sans-serif';
+      ctx.font = '800 12px "Inter", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('FREINAGE D’URGENCE ENCLENCHÉ', w * 0.5, h - 13);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FREINAGE D’URGENCE ENCLENCHÉ', w * 0.5, h - 11);
     }
     return;
   }
@@ -1279,7 +1696,11 @@ export function renderCab3dInterior(
       );
     }
 
-    // === C. Espace jambes ouvert & grille métallique au plancher ===
+    // === C. Tabliers de cabine bas & espace jambes fermé ===
+    fillQuad(ctx, geom.lowerFrontSkirt, cam, darkMetal, '#0B1018', 1);
+    fillQuad(ctx, geom.leftCabApron, cam, shade('#192435'), '#0B1018', 1.1);
+    fillQuad(ctx, geom.rightCabApron, cam, shade('#192435'), '#0B1018', 1.1);
+
     fillQuad(ctx, geom.footwellBackWall, cam, shade('#0C1119'));
     fillQuad(ctx, geom.footwellLeftWall, cam, shade('#141C29'));
     fillQuad(ctx, geom.footwellRightWall, cam, shade('#141C29'));

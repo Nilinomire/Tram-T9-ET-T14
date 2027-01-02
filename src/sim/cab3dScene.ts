@@ -126,10 +126,10 @@ export interface Cab3dHitResult {
 }
 
 /** Rayon 3D unique (en mètres) partagé par TOUS les boutons disques (référence = GONG) */
-export const ROUND_DISC_RADIUS_M = 0.014;
+export const ROUND_DISC_RADIUS_M = 0.0135;
 
 /** Hauteur du centre de la poignée du manipulateur au-dessus de la glissière (mètres) */
-export const MANIPULATOR_HANDLE_HEIGHT_M = 0.068;
+export const MANIPULATOR_HANDLE_HEIGHT_M = 0.054;
 
 /** Convertit la commande throttle [-1..+1] / FU en position normalisée v ∈ [0..1] sur la glissière */
 export function commandToManipulatorV(throttleCommand: number, isEmergencyBrake: boolean): number {
@@ -503,11 +503,14 @@ export interface Cab3dGeometry {
   rightWingOuterSide: Cab3dQuad;
   rightWingGroups: Cab3dGroupSpec[];
 
-  // Espace jambes ouvert & grille plancher
+  // Espace jambes ouvert, flancs fermés & grille plancher
   footwellBackWall: Cab3dQuad;
   footwellLeftWall: Cab3dQuad;
   footwellRightWall: Cab3dQuad;
   footwellGrille: Cab3dQuad;
+  leftCabApron: Cab3dQuad;
+  rightCabApron: Cab3dQuad;
+  lowerFrontSkirt: Cab3dQuad;
 
   // Moniteur quai 3D suspendu au montant A droit
   mirrorHousingFront: Cab3dQuad;
@@ -650,180 +653,201 @@ function makeUniformDiscQuad(
 export function getCab3dGeometry(): Cab3dGeometry {
   if (cachedGeometry) return cachedGeometry;
 
-  // === 1. MONTANTS A 3D & VISIÈRE PAVILLON (rapprochés) ===
+  // === 1. MONTANTS A 3D & VISIÈRE PAVILLON (rapprochés, continus jusqu'au pupitre) ===
   const leftPillarInner: Cab3dQuad = {
-    p0: { x: -0.57, y: 0.47, z: 0.96 },
-    p1: { x: -0.48, y: 0.47, z: 0.99 },
-    p2: { x: -0.62, y: -0.32, z: 0.96 },
-    p3: { x: -0.74, y: -0.32, z: 0.92 },
+    p0: { x: -0.58, y: 0.45, z: 0.86 },
+    p1: { x: -0.49, y: 0.45, z: 0.89 },
+    p2: { x: -0.535, y: -0.22, z: 0.82 },
+    p3: { x: -0.66, y: -0.22, z: 0.78 },
   };
   const leftPillarDepth: Cab3dQuad = {
-    p0: { x: -0.48, y: 0.47, z: 0.99 },
-    p1: { x: -0.46, y: 0.47, z: 1.07 },
-    p2: { x: -0.60, y: -0.32, z: 1.04 },
-    p3: { x: -0.62, y: -0.32, z: 0.96 },
+    p0: { x: -0.49, y: 0.45, z: 0.89 },
+    p1: { x: -0.47, y: 0.45, z: 0.96 },
+    p2: { x: -0.515, y: -0.22, z: 0.90 },
+    p3: { x: -0.535, y: -0.22, z: 0.82 },
   };
   const rightPillarInner: Cab3dQuad = {
-    p0: { x: 0.48, y: 0.47, z: 0.99 },
-    p1: { x: 0.57, y: 0.47, z: 0.96 },
-    p2: { x: 0.74, y: -0.32, z: 0.92 },
-    p3: { x: 0.62, y: -0.32, z: 0.96 },
+    p0: { x: 0.49, y: 0.45, z: 0.89 },
+    p1: { x: 0.58, y: 0.45, z: 0.86 },
+    p2: { x: 0.66, y: -0.22, z: 0.78 },
+    p3: { x: 0.535, y: -0.22, z: 0.82 },
   };
   const rightPillarDepth: Cab3dQuad = {
-    p0: { x: 0.46, y: 0.47, z: 1.07 },
-    p1: { x: 0.48, y: 0.47, z: 0.99 },
-    p2: { x: 0.62, y: -0.32, z: 0.96 },
-    p3: { x: 0.60, y: -0.32, z: 1.04 },
+    p0: { x: 0.47, y: 0.45, z: 0.96 },
+    p1: { x: 0.49, y: 0.45, z: 0.89 },
+    p2: { x: 0.535, y: -0.22, z: 0.82 },
+    p3: { x: 0.515, y: -0.22, z: 0.90 },
   };
   const roofVisorQuad: Cab3dQuad = {
-    p0: { x: -1.18, y: 0.60, z: 0.66 },
-    p1: { x: 1.18, y: 0.60, z: 0.66 },
-    p2: { x: 1.08, y: 0.355, z: 0.96 },
-    p3: { x: -1.08, y: 0.355, z: 0.96 },
+    p0: { x: -1.16, y: 0.58, z: 0.58 },
+    p1: { x: 1.16, y: 0.58, z: 0.58 },
+    p2: { x: 1.06, y: 0.34, z: 0.87 },
+    p3: { x: -1.06, y: 0.34, z: 0.87 },
   };
 
-  // === 2. CONSOLE LATÉRALE GAUCHE (Accoudoir 3D + Manipulateur + Rotatifs) ===
+  // === 2. CONSOLE LATÉRALE GAUCHE TRÈS RAPPROCHÉE (Accoudoir + Manipulateur + Rotatifs) ===
+  // Attachée directement sous l'arche frontale (z=0.77, y=-0.205) et plonge vers le conducteur (z=0.54, y=-0.232)
   const leftArmrestTop: Cab3dQuad = {
-    p0: { x: -0.56, y: -0.232, z: 0.855 },
-    p1: { x: -0.105, y: -0.232, z: 0.855 },
-    p2: { x: -0.095, y: -0.268, z: 0.675 },
-    p3: { x: -0.455, y: -0.268, z: 0.675 },
+    p0: { x: -0.515, y: -0.205, z: 0.77 },
+    p1: { x: -0.105, y: -0.205, z: 0.77 },
+    p2: { x: -0.095, y: -0.232, z: 0.54 },
+    p3: { x: -0.395, y: -0.232, z: 0.54 },
   };
   const leftArmrestInnerSide: Cab3dQuad = {
-    p0: { x: -0.105, y: -0.232, z: 0.855 },
-    p1: { x: -0.095, y: -0.268, z: 0.675 },
-    p2: { x: -0.095, y: -0.60, z: 0.675 },
-    p3: { x: -0.105, y: -0.60, z: 0.855 },
+    p0: { x: -0.105, y: -0.205, z: 0.77 },
+    p1: { x: -0.095, y: -0.232, z: 0.54 },
+    p2: { x: -0.095, y: -0.78, z: 0.54 },
+    p3: { x: -0.105, y: -0.78, z: 0.77 },
   };
   const leftArmrestFront: Cab3dQuad = {
-    p0: { x: -0.56, y: -0.232, z: 0.855 },
-    p1: { x: -0.105, y: -0.232, z: 0.855 },
-    p2: { x: -0.105, y: -0.60, z: 0.855 },
-    p3: { x: -0.56, y: -0.60, z: 0.855 },
+    p0: { x: -0.515, y: -0.205, z: 0.77 },
+    p1: { x: -0.105, y: -0.205, z: 0.77 },
+    p2: { x: -0.105, y: -0.78, z: 0.77 },
+    p3: { x: -0.515, y: -0.78, z: 0.77 },
   };
   // Panneau incliné gauche accueillant les 3 boutons rotatifs + libellés à droite
-  const leftArmrestRotaryPanel = makeSubQuad(leftArmrestTop, 0.04, 0.05, 0.40, 0.94, 0.005).quad;
+  const leftArmrestRotaryPanel = makeSubQuad(leftArmrestTop, 0.03, 0.05, 0.39, 0.94, 0.005).quad;
   // Repose-poignet ergonomique juste derrière la glissière du manipulateur
-  const leftCushion = makeSubQuad(leftArmrestTop, 0.56, 0.78, 0.95, 0.96, 0.015).quad;
+  const leftCushion = makeSubQuad(leftArmrestTop, 0.56, 0.79, 0.95, 0.96, 0.015).quad;
   // Glissière 3D généreuse du manipulateur de traction / freinage
-  const manipulatorSlotQuad = makeSubQuad(leftArmrestTop, 0.56, 0.06, 0.94, 0.75, 0.006).quad;
+  const manipulatorSlotQuad = makeSubQuad(leftArmrestTop, 0.56, 0.07, 0.94, 0.76, 0.006).quad;
 
-  // === 3. ARCHE FRONTALE GRIS-BLEU MAT (rapprochée sous pare-brise) ===
+  // === 3. ARCHE FRONTALE GRIS-BLEU MAT (légèrement rapprochée sous pare-brise) ===
   const binnacleTopCowl: Cab3dQuad = {
-    p0: { x: -0.66, y: -0.062, z: 1.12 },
-    p1: { x: 0.66, y: -0.062, z: 1.12 },
-    p2: { x: 0.585, y: -0.068, z: 0.90 },
-    p3: { x: -0.585, y: -0.068, z: 0.90 },
+    p0: { x: -0.68, y: -0.062, z: 1.04 },
+    p1: { x: 0.68, y: -0.062, z: 1.04 },
+    p2: { x: 0.535, y: -0.070, z: 0.805 },
+    p3: { x: -0.535, y: -0.070, z: 0.805 },
   };
   const binnacleFrontFace: Cab3dQuad = {
-    p0: { x: -0.585, y: -0.068, z: 0.90 },
-    p1: { x: 0.585, y: -0.068, z: 0.90 },
-    p2: { x: 0.565, y: -0.228, z: 0.86 },
-    p3: { x: -0.565, y: -0.228, z: 0.86 },
+    p0: { x: -0.535, y: -0.070, z: 0.805 },
+    p1: { x: 0.535, y: -0.070, z: 0.805 },
+    p2: { x: 0.525, y: -0.205, z: 0.77 },
+    p3: { x: -0.525, y: -0.205, z: 0.77 },
   };
   const binnacleLeftCheek: Cab3dQuad = {
-    p0: { x: -0.66, y: -0.062, z: 1.12 },
-    p1: { x: -0.585, y: -0.068, z: 0.90 },
-    p2: { x: -0.565, y: -0.228, z: 0.86 },
-    p3: { x: -0.66, y: -0.26, z: 1.10 },
+    p0: { x: -0.68, y: -0.062, z: 1.04 },
+    p1: { x: -0.535, y: -0.070, z: 0.805 },
+    p2: { x: -0.525, y: -0.205, z: 0.77 },
+    p3: { x: -0.68, y: -0.26, z: 0.98 },
   };
   const binnacleRightCheek: Cab3dQuad = {
-    p0: { x: 0.585, y: -0.068, z: 0.90 },
-    p1: { x: 0.66, y: -0.062, z: 1.12 },
-    p2: { x: 0.66, y: -0.26, z: 1.10 },
-    p3: { x: 0.565, y: -0.228, z: 0.86 },
+    p0: { x: 0.535, y: -0.070, z: 0.805 },
+    p1: { x: 0.68, y: -0.062, z: 1.04 },
+    p2: { x: 0.68, y: -0.26, z: 0.98 },
+    p3: { x: 0.525, y: -0.205, z: 0.77 },
   };
   const binnacleUnderLip: Cab3dQuad = {
-    p0: { x: -0.565, y: -0.228, z: 0.86 },
-    p1: { x: 0.565, y: -0.228, z: 0.86 },
-    p2: { x: 0.565, y: -0.265, z: 0.94 },
-    p3: { x: -0.565, y: -0.265, z: 0.94 },
+    p0: { x: -0.525, y: -0.205, z: 0.77 },
+    p1: { x: 0.525, y: -0.205, z: 0.77 },
+    p2: { x: 0.525, y: -0.245, z: 0.85 },
+    p3: { x: -0.525, y: -0.245, z: 0.85 },
   };
 
-  // 3 écrans frontaux agrandis : diag gauche, écran central héros, SAEIV classique droit
-  const leftDiagPanelQuad = makeSubQuad(binnacleFrontFace, 0.025, 0.07, 0.185, 0.93, 0.005).quad;
-  const centerScreenQuad = makeSubQuad(binnacleFrontFace, 0.205, 0.06, 0.585, 0.94, 0.006).quad;
-  const saeivScreenQuad = makeSubQuad(binnacleFrontFace, 0.605, 0.045, 0.978, 0.955, 0.007).quad;
+  // 3 écrans frontaux légèrement rapprochés : diag gauche, écran central héros, SAEIV classique droit
+  const leftDiagPanelQuad = makeSubQuad(binnacleFrontFace, 0.02, 0.07, 0.175, 0.93, 0.005).quad;
+  const centerScreenQuad = makeSubQuad(binnacleFrontFace, 0.195, 0.055, 0.585, 0.945, 0.006).quad;
+  const saeivScreenQuad = makeSubQuad(binnacleFrontFace, 0.605, 0.045, 0.982, 0.955, 0.007).quad;
 
-  // === 4. AILE LATÉRALE DROITE INCLINÉE (disques uniformes + groupes rangés) ===
+  // === 4. AILE LATÉRALE DROITE TRÈS RAPPROCHÉE (disques uniformes + groupes rangés) ===
+  // Attachée directement sous l'arche frontale (z=0.77, y=-0.205) et plonge vers la main droite (z=0.54, y=-0.232)
   const rightWingTop: Cab3dQuad = {
-    p0: { x: 0.095, y: -0.232, z: 0.855 },
-    p1: { x: 0.56, y: -0.232, z: 0.855 },
-    p2: { x: 0.455, y: -0.268, z: 0.675 },
-    p3: { x: 0.095, y: -0.268, z: 0.675 },
+    p0: { x: 0.105, y: -0.205, z: 0.77 },
+    p1: { x: 0.515, y: -0.205, z: 0.77 },
+    p2: { x: 0.395, y: -0.232, z: 0.54 },
+    p3: { x: 0.095, y: -0.232, z: 0.54 },
   };
   const rightWingInnerSide: Cab3dQuad = {
-    p0: { x: 0.095, y: -0.232, z: 0.855 },
-    p1: { x: 0.095, y: -0.268, z: 0.675 },
-    p2: { x: 0.095, y: -0.60, z: 0.675 },
-    p3: { x: 0.095, y: -0.60, z: 0.855 },
+    p0: { x: 0.105, y: -0.205, z: 0.77 },
+    p1: { x: 0.095, y: -0.232, z: 0.54 },
+    p2: { x: 0.095, y: -0.78, z: 0.54 },
+    p3: { x: 0.105, y: -0.78, z: 0.77 },
   };
   const rightWingFront: Cab3dQuad = {
-    p0: { x: 0.095, y: -0.232, z: 0.855 },
-    p1: { x: 0.56, y: -0.232, z: 0.855 },
-    p2: { x: 0.56, y: -0.60, z: 0.855 },
-    p3: { x: 0.095, y: -0.60, z: 0.855 },
+    p0: { x: 0.105, y: -0.205, z: 0.77 },
+    p1: { x: 0.515, y: -0.205, z: 0.77 },
+    p2: { x: 0.515, y: -0.78, z: 0.77 },
+    p3: { x: 0.105, y: -0.78, z: 0.77 },
   };
   const rightWingOuterSide: Cab3dQuad = {
-    p0: { x: 0.56, y: -0.232, z: 0.855 },
-    p1: { x: 0.455, y: -0.268, z: 0.675 },
-    p2: { x: 0.455, y: -0.60, z: 0.675 },
-    p3: { x: 0.56, y: -0.60, z: 0.855 },
+    p0: { x: 0.515, y: -0.205, z: 0.77 },
+    p1: { x: 0.395, y: -0.232, z: 0.54 },
+    p2: { x: 0.395, y: -0.78, z: 0.54 },
+    p3: { x: 0.515, y: -0.78, z: 0.77 },
   };
 
   // Groupes visuels clairs et espacés sur l'aile droite (style Alstom Citadis 405)
   const rightWingGroups: Cab3dGroupSpec[] = [
-    { id: 'doors', title: 'PORTES', u0: 0.015, u1: 0.285, v0: 0.03, v1: 0.96, accent: '#22C55E' },
-    { id: 'visibility', title: 'VISIBILITÉ', u0: 0.298, u1: 0.568, v0: 0.03, v1: 0.96, accent: '#38BDF8' },
-    { id: 'speed_sec', title: 'VI · SÉCURITÉ', u0: 0.581, u1: 0.840, v0: 0.03, v1: 0.96, accent: '#CBD5E1' },
-    { id: 'alerts', title: 'ALERTES', u0: 0.853, u1: 0.988, v0: 0.03, v1: 0.96, accent: '#EF4444' },
+    { id: 'doors', title: 'PORTES', u0: 0.015, u1: 0.285, v0: 0.04, v1: 0.96, accent: '#22C55E' },
+    { id: 'visibility', title: 'VISIBILITÉ', u0: 0.298, u1: 0.568, v0: 0.04, v1: 0.96, accent: '#38BDF8' },
+    { id: 'speed_sec', title: 'VI · SÉCURITÉ', u0: 0.581, u1: 0.840, v0: 0.04, v1: 0.96, accent: '#CBD5E1' },
+    { id: 'alerts', title: 'ALERTES', u0: 0.853, u1: 0.988, v0: 0.04, v1: 0.96, accent: '#EF4444' },
   ];
 
-  // === 5. ESPACE JAMBES OUVERT & GRILLE MÉTALLIQUE ===
+  // === 5. ESPACE JAMBES FERMÉ, FLANCS CABINE & GRILLE MÉTALLIQUE ===
   const footwellBackWall: Cab3dQuad = {
-    p0: { x: -0.125, y: -0.232, z: 0.94 },
-    p1: { x: 0.125, y: -0.232, z: 0.94 },
-    p2: { x: 0.125, y: -0.56, z: 0.94 },
-    p3: { x: -0.125, y: -0.56, z: 0.94 },
+    p0: { x: -0.14, y: -0.205, z: 0.85 },
+    p1: { x: 0.14, y: -0.205, z: 0.85 },
+    p2: { x: 0.14, y: -0.78, z: 0.85 },
+    p3: { x: -0.14, y: -0.78, z: 0.85 },
   };
   const footwellLeftWall: Cab3dQuad = {
-    p0: { x: -0.125, y: -0.232, z: 0.94 },
-    p1: { x: -0.095, y: -0.268, z: 0.675 },
-    p2: { x: -0.095, y: -0.56, z: 0.675 },
-    p3: { x: -0.125, y: -0.56, z: 0.94 },
+    p0: { x: -0.14, y: -0.205, z: 0.85 },
+    p1: { x: -0.095, y: -0.232, z: 0.54 },
+    p2: { x: -0.095, y: -0.78, z: 0.54 },
+    p3: { x: -0.14, y: -0.78, z: 0.85 },
   };
   const footwellRightWall: Cab3dQuad = {
-    p0: { x: 0.095, y: -0.268, z: 0.675 },
-    p1: { x: 0.125, y: -0.232, z: 0.94 },
-    p2: { x: 0.125, y: -0.56, z: 0.94 },
-    p3: { x: 0.095, y: -0.56, z: 0.675 },
+    p0: { x: 0.095, y: -0.232, z: 0.54 },
+    p1: { x: 0.14, y: -0.205, z: 0.85 },
+    p2: { x: 0.14, y: -0.78, z: 0.85 },
+    p3: { x: 0.095, y: -0.78, z: 0.54 },
   };
   const footwellGrille: Cab3dQuad = {
-    p0: { x: -0.10, y: -0.275, z: 0.91 },
-    p1: { x: 0.10, y: -0.275, z: 0.91 },
-    p2: { x: 0.095, y: -0.37, z: 0.70 },
-    p3: { x: -0.095, y: -0.37, z: 0.70 },
+    p0: { x: -0.105, y: -0.27, z: 0.81 },
+    p1: { x: 0.105, y: -0.27, z: 0.81 },
+    p2: { x: 0.095, y: -0.39, z: 0.56 },
+    p3: { x: -0.095, y: -0.39, z: 0.56 },
+  };
+  // Carénages latéraux bas et tablier avant qui ferment complètement le bas de la cabine
+  const leftCabApron: Cab3dQuad = {
+    p0: { x: -1.15, y: -0.205, z: 0.42 },
+    p1: { x: -0.515, y: -0.205, z: 0.77 },
+    p2: { x: -0.515, y: -0.82, z: 0.77 },
+    p3: { x: -1.15, y: -0.82, z: 0.42 },
+  };
+  const rightCabApron: Cab3dQuad = {
+    p0: { x: 0.515, y: -0.205, z: 0.77 },
+    p1: { x: 1.15, y: -0.205, z: 0.42 },
+    p2: { x: 1.15, y: -0.82, z: 0.42 },
+    p3: { x: 0.515, y: -0.82, z: 0.77 },
+  };
+  const lowerFrontSkirt: Cab3dQuad = {
+    p0: { x: -1.05, y: -0.205, z: 0.80 },
+    p1: { x: 1.05, y: -0.205, z: 0.80 },
+    p2: { x: 1.05, y: -0.86, z: 0.80 },
+    p3: { x: -1.05, y: -0.86, z: 0.80 },
   };
 
   // === 6. MONITEUR QUAI 3D SUSPENDU AU MONTANT A DROIT (rapproché) ===
   const mirrorHousingFront: Cab3dQuad = {
-    p0: { x: 0.31, y: 0.285, z: 0.92 },
-    p1: { x: 0.57, y: 0.275, z: 0.97 },
-    p2: { x: 0.57, y: 0.082, z: 0.97 },
-    p3: { x: 0.31, y: 0.086, z: 0.92 },
+    p0: { x: 0.29, y: 0.265, z: 0.83 },
+    p1: { x: 0.535, y: 0.255, z: 0.88 },
+    p2: { x: 0.535, y: 0.072, z: 0.88 },
+    p3: { x: 0.29, y: 0.078, z: 0.83 },
   };
   const mirrorHousingBack: Cab3dQuad = {
-    p0: { x: 0.31, y: 0.285, z: 0.96 },
-    p1: { x: 0.57, y: 0.275, z: 1.01 },
-    p2: { x: 0.57, y: 0.082, z: 1.01 },
-    p3: { x: 0.31, y: 0.086, z: 0.96 },
+    p0: { x: 0.29, y: 0.265, z: 0.87 },
+    p1: { x: 0.535, y: 0.255, z: 0.92 },
+    p2: { x: 0.535, y: 0.072, z: 0.92 },
+    p3: { x: 0.29, y: 0.078, z: 0.87 },
   };
   const mirrorScreenQuad = makeSubQuad(mirrorHousingFront, 0.045, 0.16, 0.955, 0.92, 0.005).quad;
   const mirrorBracket: Cab3dQuad = {
-    p0: { x: 0.56, y: 0.20, z: 0.96 },
-    p1: { x: 0.67, y: 0.20, z: 0.98 },
-    p2: { x: 0.67, y: 0.155, z: 0.98 },
-    p3: { x: 0.56, y: 0.155, z: 0.96 },
+    p0: { x: 0.515, y: 0.185, z: 0.87 },
+    p1: { x: 0.62, y: 0.185, z: 0.89 },
+    p2: { x: 0.62, y: 0.145, z: 0.89 },
+    p3: { x: 0.515, y: 0.145, z: 0.87 },
   };
 
   // === 7. TOUTES LES COMMANDES 3D INTERACTIVES ===
@@ -1122,6 +1146,9 @@ export function getCab3dGeometry(): Cab3dGeometry {
     footwellLeftWall,
     footwellRightWall,
     footwellGrille,
+    leftCabApron,
+    rightCabApron,
+    lowerFrontSkirt,
     mirrorHousingFront,
     mirrorHousingBack,
     mirrorScreenQuad,
