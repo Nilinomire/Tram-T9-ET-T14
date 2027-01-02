@@ -1212,8 +1212,8 @@ export class SimWorkerProxy {
   }
   public adjustCabLook(deltaYaw: number, deltaPitch = 0) {
     this.lastLookInputAtMs = performance.now();
-    this.cabLookYaw = Math.max(-1.05, Math.min(1.05, this.cabLookYaw + deltaYaw));
-    this.cabLookPitch = Math.max(-0.42, Math.min(0.45, this.cabLookPitch + deltaPitch));
+    this.cabLookYaw = Math.max(-0.78, Math.min(0.78, this.cabLookYaw + deltaYaw));
+    this.cabLookPitch = Math.max(-0.38, Math.min(0.34, this.cabLookPitch + deltaPitch));
     this.callRemote('adjustCabLook', deltaYaw, deltaPitch);
   }
   public resetCabLook() {
@@ -1303,6 +1303,30 @@ export class SimWorkerProxy {
   public togglePmrRamp() { this.callRemote('togglePmrRamp'); }
   public setCruiseControlKmh(limitKmh: number | null) {
     this.callRemote('setCruiseControlKmh', limitKmh);
+  }
+  public setReverserPosition(pos: 'AV' | 'N' | 'AR') {
+    this.callRemote('setReverserPosition', pos);
+  }
+  public setCabLightLevel(level: 0 | 1 | 2) {
+    this.callRemote('setCabLightLevel', level);
+  }
+  public cycleCabLight() {
+    this.callRemote('cycleCabLight');
+  }
+  public setSaloonLightLevel(level: 0 | 1 | 2) {
+    this.callRemote('setSaloonLightLevel', level);
+  }
+  public cycleSaloonLight() {
+    this.callRemote('cycleSaloonLight');
+  }
+  public setHvacMode(mode: 'OFF' | 'AC' | 'VENT' | 'HEAT') {
+    this.callRemote('setHvacMode', mode);
+  }
+  public cycleHvacMode() {
+    this.callRemote('cycleHvacMode');
+  }
+  public triggerWasherPulse() {
+    this.callRemote('triggerWasherPulse');
   }
   public triggerManualSwitchFault(switchId?: string) {
     this.callRemote('triggerManualSwitchFault', switchId);

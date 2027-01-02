@@ -33,6 +33,7 @@ import {
   computeTunnelFactor,
   getTunnelGeometryMetrics,
 } from '../sim/immersionPhysics';
+import { computeCabOverlayTransform } from '../sim/cabPerspectiveMath';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   AheadTram,
@@ -3218,15 +3219,24 @@ export class CabViewRenderer {
 
     // 9. Pare-brise & Cadre Cabine uniquement en mode conduite avant (pas en caméra rétroviseur)
     if (isDriving) {
-      const lookParallaxX = -engine.cabLookYaw * width * 0.24;
-      const lookParallaxY = engine.cabLookPitch * height * 0.34;
       const micro = computeDriverMicroMotion({
         timeSec: timeMs * 0.001,
         throttleAbs: Math.abs(tram.throttleCommand),
         speedKmh: Math.abs(tram.speedKmh),
       });
-      const swayX = engine.cabMotion.cabSwayX + lookParallaxX + micro.swayX * 0.85;
-      const swayY = engine.cabMotion.cabSwayY + lookParallaxY + micro.swayY * 0.85;
+      const cabXform = computeCabOverlayTransform({
+        cabLookYaw: engine.cabLookYaw,
+        cabLookPitch: engine.cabLookPitch,
+        cabSwayX: engine.cabMotion.cabSwayX,
+        cabSwayY: engine.cabMotion.cabSwayY,
+        microSwayX: micro.swayX,
+        microSwayY: micro.swayY,
+        rollRad: engine.cabMotion.rollRad,
+        viewportW: width,
+        viewportH: height,
+      });
+      const swayX = cabXform.canvasSwayX;
+      const swayY = cabXform.canvasSwayY;
       ctx.save();
       try {
         this.drawWindshieldAndWipers(

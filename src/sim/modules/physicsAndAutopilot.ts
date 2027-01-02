@@ -977,6 +977,16 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     if (!engine.tram.doorsLocked && cmd > 0) {
       cmd = 0;
     }
+    if ((engine.tram.reverserPosition ?? 'AV') === 'N' && cmd > 0) {
+      cmd = 0;
+    }
+    if (engine.tram.cruiseControlKmh !== null && engine.tram.cruiseControlKmh !== undefined && cmd > 0) {
+      cmd = applyCruiseControlLimit({
+        cruiseKmh: engine.tram.cruiseControlKmh,
+        currentSpeedKmh: v * 3.6,
+        requestedThrottle: cmd,
+      });
+    }
     // Délai réaliste de 1,5 s au départ d'une station uniquement (jamais au freinage ni en ligne)
     const prevEngaging = engine.tractionDelayState.engaging;
     const shouldApplyStationStartDelay =
@@ -1104,9 +1114,12 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       nextSpeed = 0;
       nextAccel = 0;
     }
-    const maxPhysicalSpeedMs = hlpActive
-      ? (engine.accidentRecovery?.hlpMaxKmh ?? 20) / 3.6
-      : 100 / 3.6;
+    const reverseShunting = (engine.tram.reverserPosition ?? 'AV') === 'AR';
+    const maxPhysicalSpeedMs = reverseShunting
+      ? 12 / 3.6
+      : hlpActive
+        ? (engine.accidentRecovery?.hlpMaxKmh ?? 20) / 3.6
+        : 100 / 3.6;
     if (nextSpeed > maxPhysicalSpeedMs) {
       nextSpeed = maxPhysicalSpeedMs;
     }
@@ -1152,14 +1165,21 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
     engine.tram.speedMs = nextSpeed;
     engine.tram.speedKmh = nextSpeed * 3.6;
 
-    engine.tram.windshieldFog = 0;
-    engine.tram.kvbWarning = false;
-    engine.tram.djTripped = false;
-    engine.tram.djArcFlashTimer = 0;
-    engine.tram.pmrRampState = 'RETRACTED';
-    engine.tram.pmrRampProgress = 0;
-    engine.tram.cruiseControlKmh = null;
-    engine.tram.highBeamsOn = false;
+    const rawFog = stepWindshieldFogLevel({
+      currentFog: engine.tram.windshieldFog ?? 0,
+      dt,
+      weather: engine.weather.active,
+      hourDecimal: engine.getCurrentHourDecimal(),
+      defoggerOn: Boolean(engine.tram.defoggerOn) || engine.tram.hvacMode === 'HEAT',
+    });
+    engine.tram.windshieldFog = Math.min(0.42, rawFog);
+    if (engine.lineId !== 'T14') {
+      engine.tram.kvbWarning = false;
+      engine.tram.djTripped = false;
+      engine.tram.djArcFlashTimer = 0;
+      engine.tram.pmrRampState = 'RETRACTED';
+      engine.tram.pmrRampProgress = 0;
+    }
 
     engine.prevTramS = engine.tram.s;
     const termS = engine.getActiveTerminusS();
@@ -1173,6 +1193,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
       }
     }
 
+    const reverserSign = reverseShunting ? -1 : 1;
     if (engine.tram.activeCab === 'A') {
       const isOrlyTerminusSB = engine.direction === 'SOUTHBOUND' && termS === engine.routeLengthM;
       const isOrlyDepotOpen =
@@ -1189,7 +1210,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
             ? termS + 512
             : termS + 156
           : termS + 8;
-      engine.tram.s = Math.min(maxForwardS, engine.tram.s + nextSpeed * dt);
+      engine.tram.s = Math.max(-55, Math.min(maxForwardS, engine.tram.s + nextSpeed * dt * reverserSign));
       if (engine.isSingleTrack) {
         engine.tram.lateralX = 0;
         engine.tram.tailLateralX = 0;
@@ -1372,7 +1393,7 @@ export function stepDrivingSimulationImpl(engine: TramSimulationEngine, dt: numb
             ? -562
             : -208
           : -55;
-      engine.tram.s = Math.max(minBackS, engine.tram.s - nextSpeed * dt);
+      engine.tram.s = Math.min(termS + 25, Math.max(minBackS, engine.tram.s - nextSpeed * dt * reverserSign));
       if (engine.isSingleTrack) {
         engine.tram.lateralX = 0;
         engine.tram.tailLateralX = 0;

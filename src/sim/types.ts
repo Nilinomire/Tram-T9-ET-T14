@@ -647,6 +647,12 @@ export interface TramState {
   /** Bonus realism: Cruise Limiter (VI) & High Beams */
   cruiseControlKmh?: number | null;
   highBeamsOn?: boolean;
+  /** Perspective cab physical controls */
+  reverserPosition?: 'AV' | 'N' | 'AR';
+  cabLightLevel?: 0 | 1 | 2;
+  saloonLightLevel?: 0 | 1 | 2;
+  hvacMode?: 'OFF' | 'AC' | 'VENT' | 'HEAT';
+  washerActiveTimer?: number;
   /** KVB / Overspeed rail warning in 25kV mode */
   kvbWarning?: boolean;
   /** Active T14 Mission metadata */

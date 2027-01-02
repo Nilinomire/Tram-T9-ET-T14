@@ -2,36 +2,29 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  Bell,
-  Camera,
   CheckCircle2,
-  ChevronRight,
   ClipboardCheck,
   Clock,
   CloudRain,
   Compass,
-  DoorClosed,
-  DoorOpen,
   Flag,
-  Lightbulb,
-  Lock,
   LogOut,
   Megaphone,
   Pause,
   Power,
   PowerOff,
   Radio,
-  ShieldAlert,
-  ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  Unlock,
   Volume2,
   VolumeX,
-  Wind,
 } from 'lucide-react';
 import { CabViewRenderer } from '../renderers/CabViewRenderer';
 import { audioEngine } from '../sim/audioEngine';
+import {
+  computeCabOverlayTransform,
+  isCabLookOffCenter,
+} from '../sim/cabPerspectiveMath';
+import { computeDriverMicroMotion } from '../sim/immersionPhysics';
 import {
   FOV_EVENT_NAME,
   FPS_EVENT_NAME,
@@ -52,13 +45,10 @@ import {
   SimulationSnapshot,
   WeatherMode,
 } from '../sim/types';
-import { DoorSynopticPanel } from './DoorSynopticPanel';
-import { ManipulatorControl } from './ManipulatorControl';
+import { PerspectiveCabShell } from './cab/PerspectiveCabShell';
 import { MissionSummaryModal } from './MissionSummaryModal';
 import { PccControlModal } from './PccControlModal';
-import { SAEIVPanel } from './SAEIVPanel';
 import { SandboxModal } from './SandboxModal';
-import { SpeedometerDial } from './SpeedometerDial';
 import { WalkingControls } from './WalkingControls';
 import { triggerHaptic } from '../sim/hapticUtility';
 import { CareerMissionDef, CareerProfile } from '../sim/careerData';
@@ -146,6 +136,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
 
   const cabCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sideCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cabOverlayRef = useRef<HTMLDivElement | null>(null);
+  const cabDeskRef = useRef<HTMLDivElement | null>(null);
+  const lastOverlayTransformRef = useRef<string>('');
+  const lastDeskTransformRef = useRef<string>('');
+  const lookOffCenterRef = useRef(false);
+  const [cabOffCenter, setCabOffCenter] = useState(false);
   const cabRendererRef = useRef(new CabViewRenderer());
   const lookPointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const lookDeltaRef = useRef<{ dx: number; dy: number; walking: boolean }>({
@@ -461,6 +457,50 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             cabRendererRef.current.resetGraphicsCaches();
             resetCanvasCache(cabCache);
             needsStaticRedraw = true;
+          }
+          if (engine.tram.controlMode === 'DRIVING') {
+            const isIdleStationary =
+              Math.abs(engine.tram.speedKmh) < 0.25 &&
+              engine.cabMotion.shakeIntensity < 0.25 &&
+              Math.abs(engine.cabMotion.cabSwayX) < 1.4 &&
+              Math.abs(engine.cabMotion.cabSwayY) < 1.4;
+            const micro = isIdleStationary
+              ? { breathY: 0, swayX: 0, swayY: 0, leverJitterX: 0, leverJitterY: 0 }
+              : computeDriverMicroMotion({
+                  timeSec: now * 0.001,
+                  throttleAbs: Math.abs(engine.tram.throttleCommand),
+                  speedKmh: Math.abs(engine.tram.speedKmh),
+                });
+            const xform = computeCabOverlayTransform({
+              cabLookYaw: engine.cabLookYaw,
+              cabLookPitch: engine.cabLookPitch,
+              cabSwayX: isIdleStationary ? 0 : engine.cabMotion.cabSwayX,
+              cabSwayY: isIdleStationary ? 0 : engine.cabMotion.cabSwayY,
+              microSwayX: micro.swayX,
+              microSwayY: micro.swayY,
+              rollRad: isIdleStationary ? 0 : engine.cabMotion.rollRad,
+              viewportW: cabSurface.width,
+              viewportH: cabSurface.height,
+            });
+            if (cabOverlayRef.current) {
+              const nextOverlay = `translate3d(${xform.frameTranslateX.toFixed(1)}px, ${xform.frameTranslateY.toFixed(1)}px, 0) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
+              if (nextOverlay !== lastOverlayTransformRef.current) {
+                lastOverlayTransformRef.current = nextOverlay;
+                cabOverlayRef.current.style.transform = nextOverlay;
+              }
+            }
+            if (cabDeskRef.current) {
+              const nextDesk = `translate3d(${xform.deskTranslateX.toFixed(1)}px, ${xform.deskTranslateY.toFixed(1)}px, 0) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
+              if (nextDesk !== lastDeskTransformRef.current) {
+                lastDeskTransformRef.current = nextDesk;
+                cabDeskRef.current.style.transform = nextDesk;
+              }
+            }
+            const offCenter = isCabLookOffCenter(engine.cabLookYaw, engine.cabLookPitch);
+            if (offCenter !== lookOffCenterRef.current) {
+              lookOffCenterRef.current = offCenter;
+              setCabOffCenter(offCenter);
+            }
           }
         }
 
@@ -825,13 +865,9 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
       Boolean(snapshot.playerLockedToOrlyDepot) ||
       tram.terminusPhase !== 'NONE');
 
-  const [dockShowGlobalControls, setDockShowGlobalControls] = useState(false);
-
   useEffect(() => {
     if (isDockedAtPlatform) {
       setSideCamCollapsed(false);
-    } else {
-      setDockShowGlobalControls(false);
     }
   }, [isDockedAtPlatform]);
   const distToStationM = atPlatformStation
@@ -1141,7 +1177,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 if (walking) {
                   engine.adjustWalkLook(dx * 0.0055, -dy * 0.0022);
                 } else {
-                  engine.adjustCabLook(dx * 0.004, -dy * 0.0025);
+                  engine.adjustCabLook(dx * 0.0036, -dy * 0.0032);
                 }
               });
             }}
@@ -1238,10 +1274,15 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               )}
 
               {/* Bouton Recentrer la caméra cabine dès qu'on a regardé sur les côtés / haut / bas */}
-              {(Math.abs(engine.cabLookYaw) > 0.04 || Math.abs(engine.cabLookPitch) > 0.04) && (
+              {cabOffCenter && (
                 <button
                   type="button"
-                  onClick={() => engine.resetCabLook()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    engine.resetCabLook();
+                    lookOffCenterRef.current = false;
+                    setCabOffCenter(false);
+                  }}
                   className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-[#0E1622]/90 px-2.5 py-1 text-[11px] font-semibold text-sky-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
                 >
                   <Compass className="h-3.5 w-3.5 text-sky-400" />
@@ -1251,171 +1292,10 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </div>
           )}
 
-          {/* Caméra quai automatique : active uniquement en station bien stationné, disparaît dès la sortie */}
-          {isDockedAtPlatform &&
-            (() => {
-              const activeMirrorSide: 'LEFT' | 'RIGHT' =
-                mirrorSideOverride === 'AUTO'
-                  ? ((tram.openSide === 'LEFT' || tram.openSide === 'RIGHT'
-                      ? tram.openSide
-                      : null) ??
-                      expectedPlatformSide ??
-                      (snapshot.isSingleTrack
-                        ? tram.activeCab === 'A'
-                          ? 'RIGHT'
-                          : 'LEFT'
-                        : tram.activeCab === 'A'
-                          ? (nextStation?.platformSide ?? 'RIGHT')
-                          : 'RIGHT'))
-                  : mirrorSideOverride;
-              return !sideCamCollapsed ? (
-                <div className="absolute bottom-2 right-2 top-2 z-20 flex w-[34%] min-w-[205px] max-w-[355px] flex-col overflow-hidden rounded-xl border border-sky-400/55 bg-[#091018]/95 shadow-2xl">
-                  <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-800 bg-[#0F1B29] px-2.5 py-1.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <Camera className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                      <span className="truncate font-display text-[11px] font-bold text-white">
-                        CAMÉRA QUAI · {activeMirrorSide === 'LEFT' ? 'GAUCHE' : 'DROITE'}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMirrorSideOverride((prev) =>
-                            prev === 'AUTO' ? 'LEFT' : prev === 'LEFT' ? 'RIGHT' : 'AUTO'
-                          )
-                        }
-                        title="Changer le côté de la caméra quai (Auto / Gauche / Droite)"
-                        className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-sky-300 hover:bg-slate-700"
-                      >
-                        {mirrorSideOverride === 'AUTO' ? 'AUTO' : mirrorSideOverride === 'LEFT' ? 'G' : 'D'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSideCamCollapsed(true)}
-                        title="Réduire la caméra quai"
-                        className="flex h-6 w-6 items-center justify-center rounded border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="relative min-h-0 flex-1 bg-black">
-                    <canvas ref={sideCamCanvasRef} className="block h-full w-full" />
-                    <div className="pointer-events-none absolute left-2 top-2 rounded border border-emerald-500/40 bg-black/75 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-emerald-300">
-                      {atPlatformStation
-                        ? `QUAI : ${
-                            tram.activeCab === 'B'
-                              ? (atPlatformStation.oppositePlatformPassengers ?? 0)
-                              : atPlatformStation.platformPassengers
-                          } VOY. · À BORD : ${tram.passengerCount}`
-                        : 'STATION'}
-                    </div>
-                    {(() => {
-                      const blockedLen =
-                        (tram.blockedDoorIndices?.length ?? 0) > 0
-                          ? tram.blockedDoorIndices!.length
-                          : tram.blockedDoorIndex !== null
-                            ? 1
-                            : 0;
-                      const showBanner =
-                        blockedLen > 0 ||
-                        tram.doorForceCloseNeeded ||
-                        tram.doorCloseSlowed ||
-                        tram.doorManualFixNeeded ||
-                        tram.doorBlockMode === 'JAMMED';
-                      if (!showBanner) return null;
-                      const sideTag = tram.blockedDoorSide === 'LEFT' ? 'G' : 'D';
-                      const label =
-                        blockedLen > 1
-                          ? `Portes bloquées (${sideTag})`
-                          : blockedLen === 1 || tram.doorForceCloseNeeded || tram.doorManualFixNeeded || tram.doorBlockMode === 'JAMMED'
-                            ? `Porte bloquée (${sideTag})`
-                            : 'Affluence : fermeture ralentie';
-                      return (
-                        <div
-                          className={`pointer-events-none absolute bottom-2 left-2 rounded border px-1.5 py-0.5 text-[9px] font-bold ${
-                            tram.doorBlockMode === 'JAMMED'
-                              ? 'border-red-400/60 bg-red-950/90 text-red-200'
-                              : 'border-amber-400/50 bg-amber-950/90 text-amber-200'
-                          }`}
-                        >
-                          {label}
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-800 bg-[#0B131D] px-2 py-1 font-mono-tabular text-[9px]">
-                    {Array.from(
-                      { length: tram.doorLeftOpenings.length },
-                      (_, i) => tram.doorLeftOpenings.length - 1 - i
-                    ).map((idx) => {
-                      const isLeftMirror = activeMirrorSide === 'LEFT';
-                      const sideOpenings = isLeftMirror
-                        ? tram.doorLeftOpenings
-                        : tram.doorRightOpenings;
-                      const sideStates = isLeftMirror
-                        ? tram.doorLeftStates
-                        : tram.doorRightStates;
-                      const sideRequests = isLeftMirror
-                        ? tram.doorLeftRequests
-                        : tram.doorRightRequests;
-                      const isolated = isLeftMirror
-                        ? Boolean(tram.isolatedLeftDoors[idx])
-                        : Boolean(tram.isolatedRightDoors[idx]);
-                      const val = sideOpenings[idx] ?? 0;
-                      const dState = sideStates?.[idx] ?? tram.doorState;
-                      const requested = Boolean(sideRequests?.[idx]);
-                      const blocked =
-                        ((tram.blockedDoorIndices?.includes(idx) ?? false) ||
-                          tram.blockedDoorIndex === idx) &&
-                        tram.blockedDoorSide === activeMirrorSide;
-                      const sideAuth =
-                        tram.authorizedSide === 'BOTH' ||
-                        tram.authorizedSide === activeMirrorSide;
-                      return (
-                        <span
-                          key={idx}
-                          className={`rounded px-1.5 py-0.5 font-bold ${
-                            isolated
-                              ? 'bg-slate-700 text-slate-300 line-through'
-                              : blocked
-                                ? 'bg-red-500/30 text-red-300'
-                                : dState === 'CLOSING' || dState === 'OPENING' || (val > 0.05 && val <= 0.85)
-                                  ? 'bg-amber-500/25 text-amber-300'
-                                  : dState === 'OPEN' || val > 0.85
-                                    ? 'bg-emerald-500/25 text-emerald-300'
-                                    : requested
-                                      ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/60'
-                                      : !tram.doorsLocked && sideAuth
-                                        ? 'bg-amber-950/60 text-amber-200'
-                                        : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
-                          P{tram.doorLeftOpenings.length - idx}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setSideCamCollapsed(false)}
-                  className="absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-[#0E1622]/90 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 shadow-lg hover:bg-slate-800"
-                >
-                  <Camera className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Caméra quai</span>
-                </button>
-              );
-            })()}
-
           {/* Alert / Infraction Toast */}
           {toast && (
             <div
-              className={`pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold shadow-lg ${
+              className={`pointer-events-none absolute left-1/2 top-2 z-30 max-w-[54vw] -translate-x-1/2 truncate rounded-lg border px-2.5 py-1 text-[10px] font-semibold shadow-lg lg:top-3 lg:max-w-xl lg:px-3.5 lg:py-1.5 lg:text-xs ${
                 toast.severity === 'CRITICAL'
                   ? 'border-red-400 bg-red-950/90 text-red-200'
                   : toast.severity === 'WARNING'
@@ -1427,19 +1307,20 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             </div>
           )}
 
-          {/* Contrôles de manœuvre Terminus en cabine (Éteindre / Sortir du siège / Mettre en marche / Bilan) */}
+          {/* Contrôles de manœuvre Terminus en cabine (dégagés du montant gauche, du pare-brise central et du pupitre) */}
           {showTerminusActionDock && (
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center justify-center gap-2">
+            <div className="pointer-events-none absolute left-2 top-1.5 z-20 flex flex-wrap items-center gap-1.5 lg:left-[16%] lg:top-2.5 lg:gap-2">
               {canPowerOff && (
                 <button
                   type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
                     triggerHaptic('VALIDATION');
                     engine.powerOffTram();
                     requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
-                  className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border border-amber-400/70 bg-amber-950/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-lg transition hover:bg-amber-900 active:scale-95"
+                  className="pointer-events-auto flex min-h-[42px] touch-none select-none items-center gap-2 rounded-xl border border-amber-400/70 bg-amber-950/92 px-4 py-2 text-xs font-bold text-amber-100 shadow-lg transition hover:bg-amber-900 active:scale-95"
                 >
                   <PowerOff className="h-4 w-4 text-amber-300 pointer-events-none" />
                   <span>Éteindre le tram</span>
@@ -1449,19 +1330,20 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               {canExitSeat && (
                 <button
                   type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
                     triggerHaptic('VALIDATION');
                     engine.standUpFromSeat();
                     requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
-                  className={`pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold text-white shadow-lg transition active:scale-95 ${
+                  className={`pointer-events-auto flex min-h-[30px] touch-none select-none items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-bold text-white shadow-lg transition active:scale-95 lg:min-h-[42px] lg:gap-2 lg:rounded-xl lg:px-4 lg:py-2 lg:text-xs ${
                     tram.doorManualFixNeeded
                       ? 'border-orange-300 bg-orange-600 hover:bg-orange-500'
                       : 'border-sky-300 bg-[#0066CC] hover:bg-[#0077ED]'
                   }`}
                 >
-                  <LogOut className="h-4 w-4 pointer-events-none" />
+                  <LogOut className="h-3.5 w-3.5 pointer-events-none lg:h-4 lg:w-4" />
                   <span>
                     {tram.doorManualFixNeeded
                       ? `Sortir fermer porte P${tram.doorLeftOpenings.length - (tram.blockedDoorIndex ?? 1)}`
@@ -1473,13 +1355,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               {canPowerOn && (
                 <button
                   type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
                     triggerHaptic('VALIDATION');
                     engine.powerOnTram();
                     requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
-                  className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-2 rounded-xl border border-emerald-400 bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-lg transition hover:bg-emerald-600 active:scale-95"
+                  className="pointer-events-auto flex min-h-[42px] touch-none select-none items-center gap-2 rounded-xl border border-emerald-400 bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-lg transition hover:bg-emerald-600 active:scale-95"
                 >
                   <Power className="h-4 w-4 pointer-events-none" />
                   <span>Mettre en marche</span>
@@ -1495,13 +1378,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               {(tram.terminusPhase !== 'NONE' || snapshot.playerLockedToOrlyDepot) && tram.speedKmh < 0.5 && (
                 <button
                   type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
                     triggerHaptic('INTERFACE');
                     engine.finishMissionNow();
                     requestUiSync();
                   }}
                   onContextMenu={(e) => e.preventDefault()}
-                  className="pointer-events-auto flex min-h-[44px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-600 bg-[#0E1622]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
+                  className="pointer-events-auto flex min-h-[42px] touch-none select-none items-center gap-1.5 rounded-xl border border-slate-600 bg-[#0E1622]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
                 >
                   <Flag className="h-3.5 w-3.5 text-emerald-400 pointer-events-none" />
                   <span>{tram.terminusPhase === 'TO_DEPOT' ? 'Terminer au dépôt · Bilan' : 'Terminer · Bilan'}</span>
@@ -1628,11 +1512,11 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             />
           )}
 
-          {/* Live Radio PCC Dispatch Message */}
+          {/* Live Radio PCC Dispatch Message (au-dessus du pare-brise central, dégagé du pupitre) */}
           {!isWalking &&
             pccMessage &&
             pccMessage.text.replace(/[:\s\-–—]/g, '').length > 6 && (
-              <div className="pointer-events-none absolute inset-x-4 bottom-24 z-20 flex items-center gap-2 rounded-lg border border-amber-400/50 bg-[#101824]/92 px-3 py-1.5 text-xs text-amber-100 shadow-lg">
+              <div className="pointer-events-none absolute left-1/2 top-11 z-20 flex w-[92%] max-w-xl -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400/50 bg-[#101824]/92 px-3 py-1.5 text-xs text-amber-100 shadow-lg">
                 <Radio className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                 <span className="line-clamp-2 font-semibold leading-snug">
                   {pccMessage.text}
@@ -1652,44 +1536,40 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 annElapsed < 22000 && (annElapsed < estFallbackMs || speechRunning);
               if (!showBar) return null;
               return (
-                <div className="pointer-events-none absolute inset-x-4 bottom-16 flex items-center gap-2 rounded-lg border border-blue-500/40 bg-[#0B1117]/88 px-3 py-1.5 text-xs text-slate-100 shadow-lg">
-                  <Megaphone className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <div className="pointer-events-none absolute left-1/2 top-[34px] z-20 flex w-[54vw] max-w-lg -translate-x-1/2 items-center gap-1.5 rounded-lg border border-blue-500/40 bg-[#0B1117]/88 px-2.5 py-1 text-[10px] text-slate-100 shadow-lg lg:top-[76px] lg:w-[92%] lg:gap-2 lg:px-3 lg:py-1.5 lg:text-xs">
+                  <Megaphone className="h-3 w-3 shrink-0 text-sky-400 lg:h-3.5 lg:w-3.5" />
                   <span className="truncate font-medium">{announcement.text}</span>
                 </div>
               );
             })()}
-        </div>
-      </div>
 
-      {/* Bottom Ergonomic Driver Desk (masqué en mode marche extérieure/intérieure) */}
-      {!isWalking && (() => {
-        const hDec = snapshot.currentHourDecimal;
-        const nightBlend = hDec >= 20 || hDec < 6 ? 1 : hDec >= 18 ? (hDec - 18) / 2 : hDec < 8 ? (8 - hDec) / 2 : 0;
-        const darkFactor = Math.max(nightBlend, snapshot.tunnelFactor ?? 0);
-        const deskBright = (1 - darkFactor * 0.22).toFixed(3);
-        return (
-      <footer
-        className={`shrink-0 border-t px-2.5 py-2 transition-all duration-300 ${
-          isT14
-            ? 'border-[#00A88F]/45 bg-[#081320]'
-            : 'border-slate-800 bg-[#0F1722]'
-        } ${
-          tram.powered ? 'opacity-100' : 'opacity-75'
-        }`}
-        style={{
-          filter: `brightness(${deskBright})`,
-          boxShadow: darkFactor > 0.2 && tram.powered ? `inset 0 1px 0 rgba(56, 189, 248, ${(darkFactor * 0.28).toFixed(2)})` : undefined,
-        }}
-      >
-        <div className="cockpit-footer-scroll flex items-stretch justify-between gap-2 overflow-x-auto">
-          {/* Left Thumb Zone: Manipulator + FU */}
-          <div className="shrink-0">
-            <ManipulatorControl
-              throttleCommand={tram.throttleCommand}
-              isEmergencyBrake={tram.isEmergencyBrake}
-              isDualis={isT14}
-              speedKmh={tram.speedKmh}
-              tractionEngaging={Boolean(snapshot.tractionEngaging)}
+          {/* Cabine de conduite interactive en perspective (pupitre 3D gris-bleu mat, montant gauche & moniteur suspendu) */}
+          {!isWalking && (
+            <PerspectiveCabShell
+              snapshot={snapshot}
+              overlayTransformRef={cabOverlayRef}
+              deskTransformRef={cabDeskRef}
+              sideCamCanvasRef={sideCamCanvasRef}
+              sideCamCollapsed={sideCamCollapsed}
+              onToggleSideCamCollapsed={setSideCamCollapsed}
+              mirrorSideOverride={mirrorSideOverride}
+              onCycleMirrorSide={() =>
+                setMirrorSideOverride((prev) =>
+                  prev === 'AUTO' ? 'LEFT' : prev === 'LEFT' ? 'RIGHT' : 'AUTO'
+                )
+              }
+              isDockedAtPlatform={isDockedAtPlatform}
+              expectedPlatformSide={expectedPlatformSide}
+              currentSpeedLimitKmh={currentSpeedLimitKmh}
+              upcomingSpeedLimit={upcomingSpeedLimit}
+              approxScheduleMin={approxScheduleMin}
+              approxScheduleStr={approxScheduleStr}
+              distToStationM={distToStationM}
+              isProvisionalActive={isProvisionalActive}
+              terminusName={terminusStation ? terminusStation.name : (snapshot.lineShortCode ?? 'T9')}
+              saeivFocusSeq={saeivFocusSeq}
+              activeRadioIncident={Boolean(activeRadioIncident)}
+              canCallPcc={canCallPcc}
               onSetCommand={(cmd) => {
                 engine.setThrottleCommand(cmd);
                 requestUiSync();
@@ -1702,787 +1582,86 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 engine.releaseEmergencyBrake();
                 requestUiSync();
               }}
-            />
-          </div>
-
-          {/* Center Cluster: Compteur de vitesse en mouvement / État des portes à l'arrêt · Prochaine station/Destination/Ponctualité */}
-          <div className="flex shrink-0 items-stretch gap-2">
-            {Math.abs(tram.speedKmh) >= 0.8 ? (
-              <SpeedometerDial
-                speedKmh={tram.speedKmh}
-                limitKmh={currentSpeedLimitKmh}
-                tractionForceKn={tram.tractionForceKn}
-                isSlipping={tram.isSlipping}
-                isSliding={tram.isSliding}
-                isEmergencyBrake={tram.isEmergencyBrake}
-                sandingActive={tram.sandingActive}
-                sandReservePct={tram.sandReservePct}
-                brakeMode={tram.brakeMode}
-                trackBrakesActive={tram.trackBrakesActive}
-                regenEnergyKwh={tram.regenEnergyKwh}
-                coasting={tram.coasting}
-                isDualis={isT14}
-              />
-            ) : (
-              <DoorSynopticPanel
-                doorState={tram.doorState}
-                openSide={tram.openSide}
-                authorizedSide={tram.authorizedSide}
-                doorOpenMode={tram.doorOpenMode}
-                doorAutoCloseEnabled={tram.doorAutoCloseEnabled}
-                doorsLocked={tram.doorsLocked}
-                doorLeftOpenings={tram.doorLeftOpenings}
-                doorRightOpenings={tram.doorRightOpenings}
-                doorLeftStates={tram.doorLeftStates}
-                doorRightStates={tram.doorRightStates}
-                doorLeftRequests={tram.doorLeftRequests}
-                doorRightRequests={tram.doorRightRequests}
-                isolatedLeftDoors={tram.isolatedLeftDoors}
-                isolatedRightDoors={tram.isolatedRightDoors}
-                platformSideHint={expectedPlatformSide}
-                blockedDoorIndex={tram.blockedDoorIndex}
-                blockedDoorIndices={tram.blockedDoorIndices}
-                blockedDoorSide={tram.blockedDoorSide}
-                doorBlockMode={tram.doorBlockMode}
-                isDualis={isT14}
-                onToggleCabDoor={(side) => {
-                  audioEngine.init();
-                  triggerHaptic('CONTROL');
-                  engine.toggleSingleCabDoor(side);
-                  requestUiSync();
-                }}
-              />
-            )}
-
-            {/* Afficheur compact : Prochaine station (+ distance m), Destination/TIV anticipé et Ponctualité (-1 / 0 / +1 min) */}
-            <div
-              className={`flex w-[162px] shrink-0 flex-col justify-between rounded-xl border px-2.5 py-2 ${
-                isT14
-                  ? 'border-[#00A88F]/35 bg-[#0A1724]'
-                  : 'border-slate-800 bg-[#0D151E]'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-1 text-[10px] font-semibold text-slate-400">
-                  <span>{atPlatformStation ? 'À QUAI' : 'PROCHAIN ARRÊT'}</span>
-                  <span className="font-mono-tabular font-bold text-sky-300">
-                    {atPlatformStation
-                      ? `±${Math.abs(
-                          tram.s -
-                            (tram.activeCab === 'B'
-                              ? atPlatformStation.s - tram.lengthM
-                              : atPlatformStation.s)
-                        ).toFixed(1)}m`
-                      : distToStationM < 1000
-                        ? `~${distToStationM} m`
-                        : `~${(distToStationM / 1000).toFixed(1)} km`}
-                  </span>
-                </div>
-                <div className="mt-0.5 truncate font-display text-[13px] font-bold leading-tight text-white">
-                  {atPlatformStation
-                    ? atPlatformStation.name
-                    : nextStation
-                      ? nextStation.name
-                      : 'Terminus'}
-                </div>
-              </div>
-
-              <div className="border-t border-slate-800/80 pt-1">
-                {upcomingSpeedLimit && upcomingSpeedLimit.limitKmh < currentSpeedLimitKmh ? (
-                  <div className="flex items-center justify-between font-mono-tabular text-[10px] font-bold text-amber-300">
-                    <span>↘ TIV {upcomingSpeedLimit.limitKmh}</span>
-                    <span>{upcomingSpeedLimit.distanceM} m</span>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-1 text-[9px] font-semibold uppercase tracking-wide text-slate-500">
-                    <span>Destination</span>
-                    {isProvisionalActive && (
-                      <span className="rounded bg-amber-500/20 px-1 text-[8px] font-bold text-amber-300">
-                        Term. Prov.
-                      </span>
-                    )}
-                  </div>
-                )}
-                <div className={`truncate text-[11px] font-semibold ${isProvisionalActive ? 'text-amber-200' : 'text-slate-200'}`}>
-                  {terminusStation ? terminusStation.name : (snapshot.lineShortCode ?? 'T9')}
-                </div>
-              </div>
-
-              <div
-                className={`flex items-center justify-between rounded-lg border px-2 py-1 text-xs font-bold ${
-                  approxScheduleMin < 0
-                    ? 'border-red-500/45 bg-red-950/60 text-red-400'
-                    : approxScheduleMin > 0
-                      ? 'border-emerald-500/45 bg-emerald-950/60 text-emerald-400'
-                      : 'border-slate-700 bg-slate-900 text-white'
-                }`}
-              >
-                <span className="text-[10px] font-semibold">
-                  {approxScheduleMin < 0
-                    ? 'Retard'
-                    : approxScheduleMin > 0
-                      ? 'Avance'
-                      : 'À l’heure'}
-                </span>
-                <span className="font-mono-tabular text-sm font-extrabold">
-                  {approxScheduleStr}
-                </span>
-              </div>
-            </div>
-
-            {/* Module Inclinomètre cabine : raideur / profil en long de la voie avec barre pivotante */}
-            {(() => {
-              const grade = snapshot.currentGradePerMille ?? 0;
-              const absGrade = Math.abs(grade);
-              const isRampe = grade >= 1.5;
-              const isPente = grade <= -1.5;
-              const isSteep = absGrade >= 20;
-              const tiltDeg = Math.max(-24, Math.min(24, -grade * 0.72));
-              const statusLabel = isRampe ? 'RAMPE' : isPente ? 'PENTE' : 'PALIER';
-              const badgeStyle = isRampe
-                ? isSteep
-                  ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
-                  : 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
-                : isPente
-                  ? isSteep
-                    ? 'border-rose-500/40 bg-rose-500/20 text-rose-300'
-                    : 'border-sky-500/40 bg-sky-500/20 text-sky-300'
-                  : 'border-slate-700/60 bg-slate-800/60 text-slate-400';
-
-              const barColor = isRampe
-                ? isSteep ? '#F59E0B' : '#10B981'
-                : isPente
-                  ? isSteep ? '#F43F5E' : '#38BDF8'
-                  : '#94A3B8';
-
-              return (
-                <div
-                  className={`flex w-[82px] shrink-0 flex-col justify-between rounded-xl border px-2 py-2 select-none ${
-                    isT14
-                      ? 'border-[#00A88F]/35 bg-[#0A1724]'
-                      : 'border-slate-800 bg-[#0D151E]'
-                  }`}
-                  title="Inclinomètre : profil en long et raideur de la voie (‰)"
-                >
-                  <div className="flex items-center justify-between gap-0.5 text-[9px] font-bold">
-                    <span className="text-slate-400 tracking-wider">RAIDEUR</span>
-                    <span className={`rounded border px-1 py-0.5 text-[8px] font-extrabold ${badgeStyle}`}>
-                      {statusLabel}
-                    </span>
-                  </div>
-
-                  {/* Cadran d'assiette avec ligne d'horizon et barre inclinable */}
-                  <div className="relative my-1 flex h-[38px] w-full items-center justify-center rounded-lg border border-slate-800/90 bg-black/65 shadow-inner overflow-hidden">
-                    {/* Repères d'horizon neutre */}
-                    <div className="absolute left-1.5 right-1.5 h-[1px] border-b border-dashed border-slate-700/70" />
-                    <div className="absolute left-1 h-2 w-[2px] rounded-sm bg-slate-600/80" />
-                    <div className="absolute right-1 h-2 w-[2px] rounded-sm bg-slate-600/80" />
-
-                    {/* Barre inclinable représentant l'assiette réelle de la voie */}
-                    <div
-                      className="relative z-10 h-[3.5px] w-[50px] rounded-full transition-transform duration-150 ease-out"
-                      style={{
-                        transform: `rotate(${tiltDeg}deg)`,
-                        backgroundColor: barColor,
-                        boxShadow: absGrade >= 3 ? `0 0 6px ${barColor}80` : 'none',
-                      }}
-                    >
-                      {/* Pivot central */}
-                      <div className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/80 bg-white shadow-sm" />
-                    </div>
-                  </div>
-
-                  {/* Affichage numérique signé en pour mille (‰) */}
-                  <div className="flex items-center justify-between text-[10px] font-mono-tabular">
-                    <span className="text-[9px] font-semibold text-slate-500">Profil</span>
-                    <span
-                      className={`font-bold ${
-                        isRampe
-                          ? isSteep ? 'text-amber-400' : 'text-emerald-400'
-                          : isPente
-                            ? isSteep ? 'text-rose-400' : 'text-sky-400'
-                            : 'text-slate-300'
-                      }`}
-                    >
-                      {grade > 0 ? `+${grade.toFixed(1)}` : grade < 0 ? grade.toFixed(1) : '0.0'}
-                      <span className="ml-0.5 text-[8px] text-slate-400">‰</span>
-                    </span>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-
-          {/* Nouveau SAEIV Thermomètre vertical + Bande Départ/STOP/Retard + Menus Annonces & PCC */}
-          <SAEIVPanel
-            snapshot={snapshot}
-            focusPccTrigger={saeivFocusSeq}
-            onPlayAnnouncement={(presetId) => {
-              audioEngine.init();
-              careerTracker.notifySaeivChecked();
-              engine.playCustomAnnouncement(presetId);
-              requestUiSync();
-            }}
-            onResolveIncident={(optionId) => {
-              audioEngine.init();
-              careerTracker.notifySaeivChecked();
-              engine.resolveRadioIncident(optionId);
-              requestUiSync();
-            }}
-            onCallPcc={() => {
-              audioEngine.init();
-              careerTracker.notifySaeivChecked();
-              engine.callPcc();
-              requestUiSync();
-            }}
-            onRequestPriority={() => {
-              audioEngine.init();
-              careerTracker.notifySaeivChecked();
-              engine.requestSignalPriorityFromPcc();
-              requestUiSync();
-            }}
-            onReportCrowd={() => {
-              audioEngine.init();
-              engine.reportCrowdToPcc();
-              requestUiSync();
-            }}
-            onAckPccHold={() => {
-              audioEngine.init();
-              engine.acknowledgePccHold();
-              requestUiSync();
-            }}
-            onDismissPccPaceNotice={() => {
-              engine.dismissSaeivPaceNotice();
-              requestUiSync();
-            }}
-            onAccidentEvacuate={() => {
-              audioEngine.init();
-              engine.startAccidentEvacuation();
-              requestUiSync();
-            }}
-            onAccidentChooseRemoval={(mode) => {
-              audioEngine.init();
-              engine.chooseAccidentRemoval(mode);
-              requestUiSync();
-            }}
-            onAccidentClear={() => {
-              audioEngine.init();
-              engine.completeAccidentClearance();
-              requestUiSync();
-            }}
-            onAccidentCancelHlp={() => {
-              engine.cancelAccidentHlpMode();
-              requestUiSync();
-            }}
-            onSetServiceMode={(mode) => {
-              audioEngine.init();
-              engine.setPlayerServiceMode(mode);
-              requestUiSync();
-            }}
-            onCollisionCallPcc={() => {
-              audioEngine.init();
-              engine.callPccForCollision();
-              requestUiSync();
-            }}
-            onCollisionAnnounce={() => {
-              audioEngine.init();
-              engine.announceCollision();
-              requestUiSync();
-            }}
-            onCollisionCut750v={() => {
-              audioEngine.init();
-              engine.cut750vForCollision();
-              requestUiSync();
-            }}
-            onCollisionFinishMission={() => {
-              engine.finishCollisionMission();
-              requestUiSync();
-            }}
-            onToggleCabBulkheadDoor={(cab) => {
-              audioEngine.init();
-              engine.toggleCabBulkheadDoor(cab);
-              requestUiSync();
-            }}
-          />
-
-          {/* Right Thumb Zone: À quai -> Gestion complète des portes + interrupteur vers actions globales ; En ligne -> grille 5x2 */}
-          <div className="flex shrink-0 items-stretch gap-1.5">
-          {isDockedAtPlatform && !dockShowGlobalControls ? (
-            <div
-              className={`grid w-[368px] shrink-0 grid-cols-6 gap-1.5 rounded-xl border p-2 ${
-                isT14
-                  ? 'border-[#00A88F]/35 bg-[#0A1724]'
-                  : 'border-slate-800 bg-[#0D151E]'
-              }`}
-            >
-              {(() => {
-                const leftHasOpen = tram.doorLeftStates.some(
-                  (s) => s === 'OPEN' || s === 'OPENING'
-                );
-                const leftAuthorized =
-                  tram.authorizedSide === 'LEFT' || tram.authorizedSide === 'BOTH';
-                const leftActive = leftHasOpen || leftAuthorized;
-                const canOpenBtnLeft =
-                  tram.doorState === 'CLOSED' &&
-                  !tram.doorsLocked &&
-                  tram.authorizedSide === null;
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.init();
-                      triggerHaptic('CONTROL');
-                      engine.pressDoorSide('LEFT');
-                      requestUiSync();
-                    }}
-                    onContextMenu={(e) => e.preventDefault()}
-                    className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                      leftActive
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                        : canOpenBtnLeft
-                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(34,197,94,0.35)]'
-                          : expectedPlatformSide === 'LEFT'
-                            ? 'border-sky-400 bg-sky-500/20 text-white'
-                            : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                    }`}
-                  >
-                    {leftActive ? (
-                      <Lock className="h-4 w-4 text-emerald-300" />
-                    ) : (
-                      <DoorOpen className={`h-4 w-4 ${canOpenBtnLeft ? 'text-emerald-300' : ''}`} />
-                    )}
-                    <span className="leading-tight">
-                      {leftActive
-                        ? 'Fermer G'
-                        : canOpenBtnLeft
-                          ? 'Bouton G'
-                          : tram.doorOpenMode === 'MANUAL'
-                            ? 'Autoriser G'
-                            : 'Ouvrir G'}
-                    </span>
-                    <span className="text-[9px] font-normal text-slate-400">
-                      {leftActive
-                        ? 'Fermer & verrou.'
-                        : canOpenBtnLeft
-                          ? 'Ouvrir porte'
-                          : expectedPlatformSide === 'LEFT'
-                            ? 'Côté quai'
-                            : 'Gauche'}
-                    </span>
-                  </button>
-                );
-              })()}
-
-              {(() => {
-                const rightHasOpen = tram.doorRightStates.some(
-                  (s) => s === 'OPEN' || s === 'OPENING'
-                );
-                const rightAuthorized =
-                  tram.authorizedSide === 'RIGHT' || tram.authorizedSide === 'BOTH';
-                const rightActive = rightHasOpen || rightAuthorized;
-                const canOpenBtnRight =
-                  tram.doorState === 'CLOSED' &&
-                  !tram.doorsLocked &&
-                  tram.authorizedSide === null;
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.init();
-                      triggerHaptic('CONTROL');
-                      engine.pressDoorSide('RIGHT');
-                      requestUiSync();
-                    }}
-                    onContextMenu={(e) => e.preventDefault()}
-                    className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                      rightActive
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                        : canOpenBtnRight
-                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(34,197,94,0.35)]'
-                          : expectedPlatformSide === 'RIGHT'
-                            ? 'border-sky-400 bg-sky-500/20 text-white'
-                            : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                    }`}
-                  >
-                    {rightActive ? (
-                      <Lock className="h-4 w-4 text-emerald-300" />
-                    ) : (
-                      <DoorOpen className={`h-4 w-4 ${canOpenBtnRight ? 'text-emerald-300' : ''}`} />
-                    )}
-                    <span className="leading-tight">
-                      {rightActive
-                        ? 'Fermer D'
-                        : canOpenBtnRight
-                          ? 'Bouton D'
-                          : tram.doorOpenMode === 'MANUAL'
-                            ? 'Autoriser D'
-                            : 'Ouvrir D'}
-                    </span>
-                    <span className="text-[9px] font-normal text-slate-400">
-                      {rightActive
-                        ? 'Fermer & verrou.'
-                        : canOpenBtnRight
-                          ? 'Ouvrir porte'
-                          : expectedPlatformSide === 'RIGHT'
-                            ? 'Côté quai'
-                            : 'Droite'}
-                    </span>
-                  </button>
-                );
-              })()}
-
-              {(() => {
-                const targetSide =
-                  tram.blockedDoorSide ??
-                  (tram.openSide === 'LEFT' || tram.openSide === 'RIGHT'
-                    ? tram.openSide
-                    : expectedPlatformSide ?? 'RIGHT');
-                const sideChar = targetSide === 'LEFT' ? 'G' : 'D';
-                const sideLabel = targetSide === 'LEFT' ? 'gauche' : 'droite';
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.init();
-                      triggerHaptic('CONTROL');
-                      engine.forceOpenSideDoors(targetSide);
-                      requestUiSync();
-                    }}
-                    onContextMenu={(e) => e.preventDefault()}
-                    className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                      tram.openSide === targetSide && tram.doorState !== 'CLOSED'
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                        : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                    }`}
-                  >
-                    <DoorOpen className="h-4 w-4 text-sky-300" />
-                    <span className="leading-tight">Forcer {sideChar}</span>
-                    <span className="text-[9px] font-normal text-slate-400">Toutes à {sideLabel}</span>
-                  </button>
-                );
-              })()}
-
-              {/* Swap Mode d'ouverture : Automatique toutes portes <-> Manuelle par boutons voyageurs */}
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.init();
-                  triggerHaptic('CONTROL');
-                  engine.toggleDoorOpenMode();
-                  requestUiSync();
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                title="Basculer entre Ouverture automatique de toutes les portes et Ouverture manuelle par les voyageurs (boutons)"
-                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                  tram.doorOpenMode === 'MANUAL'
-                    ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                    : 'border-indigo-400/70 bg-indigo-500/20 text-indigo-100'
-                }`}
-              >
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono-tabular text-[9px] font-extrabold ${
-                    tram.doorOpenMode === 'MANUAL'
-                      ? 'bg-sky-500/35 text-sky-200'
-                      : 'bg-indigo-500/35 text-indigo-200'
-                  }`}
-                >
-                  {tram.doorOpenMode === 'MANUAL' ? 'MANUEL' : 'AUTO'}
-                </span>
-                <span className="leading-tight">
-                  {tram.doorOpenMode === 'MANUAL' ? 'Ouv. boutons' : 'Ouv. auto'}
-                </span>
-                <span className="text-[9px] font-normal text-slate-300">
-                  {tram.doorOpenMode === 'MANUAL' ? '⇄ Toutes' : '⇄ Boutons'}
-                </span>
-              </button>
-
-              {/* Interrupteur ON / OFF : Fermeture auto individuelle sans verrouiller */}
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.init();
-                  triggerHaptic('CONTROL');
-                  engine.toggleDoorAutoClose();
-                  requestUiSync();
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                title="Interrupteur ON/OFF : chaque porte vide se referme seule sans verrouiller"
-                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                  tram.doorAutoCloseEnabled
-                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
-                    : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-1">
-                  <Unlock
-                    className={`h-3.5 w-3.5 ${
-                      tram.doorAutoCloseEnabled ? 'text-emerald-300' : 'text-slate-400'
-                    }`}
-                  />
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono-tabular text-[9px] font-extrabold ${
-                      tram.doorAutoCloseEnabled
-                        ? 'bg-emerald-500/35 text-emerald-200'
-                        : 'bg-slate-700 text-slate-400'
-                    }`}
-                  >
-                    {tram.doorAutoCloseEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </div>
-                <span className="leading-tight">Fermeture auto</span>
-                <span className="text-[9px] font-normal text-slate-400">
-                  {tram.doorAutoCloseEnabled ? 'Sans verrou.' : 'Reste ouvert'}
-                </span>
-              </button>
-
-              {/* Forcer fermeture & verrouillage immédiat */}
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.init();
-                  triggerHaptic('CONTROL');
-                  engine.forceCloseDoors();
-                  requestUiSync();
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                className={`col-span-2 flex min-h-[54px] touch-none select-none flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                  tram.doorBlockMode === 'JAMMED' || tram.doorManualFixNeeded
-                    ? 'border-red-400 bg-red-600/30 text-red-100'
-                    : (tram.blockedDoorIndices?.length ?? 0) > 0 ||
-                        tram.blockedDoorIndex !== null ||
-                        tram.doorForceCloseNeeded ||
-                        tram.doorBlockMode === 'FORCED_TRYING'
-                      ? 'border-orange-400 bg-orange-500/25 text-orange-100'
-                      : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                }`}
-              >
-                <ShieldAlert className="h-4 w-4 text-orange-300" />
-                <span className="leading-tight">Forcer ferm.</span>
-                <span className="text-[9px] font-normal text-slate-400">
-                  Verrouiller
-                </span>
-              </button>
-            </div>
-          ) : (
-          <div
-            className={`grid shrink-0 grid-cols-5 gap-1.5 rounded-xl border p-2 ${
-              isT14
-                ? 'border-[#00A88F]/35 bg-[#0A1724]'
-                : 'border-slate-800 bg-[#0D151E]'
-            }`}
-          >
-            {/* Doors Left */}
-            {(() => {
-              const leftBlocked =
-                (tram.blockedDoorIndex !== null || tram.doorForceCloseNeeded) &&
-                (tram.openSide === 'LEFT' || tram.openSide === 'BOTH');
-              const isClosedUnlocked = tram.doorState === 'CLOSED' && !tram.doorsLocked;
-              return (
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.init();
-                    triggerHaptic('CONTROL');
-                    engine.pressDoorSide('LEFT');
-                    requestUiSync();
-                  }}
-                  className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
-                    leftBlocked
-                      ? 'border-orange-400 bg-orange-500/25 text-orange-200'
-                      : tram.doorState !== 'CLOSED' && (tram.openSide === 'LEFT' || tram.openSide === 'BOTH')
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                        : isClosedUnlocked
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                          : expectedPlatformSide === 'LEFT' && tram.speedKmh < 1
-                            ? 'border-sky-400 bg-sky-500/20 text-white'
-                            : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                  }`}
-                >
-                  {tram.doorState !== 'CLOSED' && (tram.openSide === 'LEFT' || tram.openSide === 'BOTH') ? (
-                    <DoorOpen className="h-4 w-4" />
-                  ) : isClosedUnlocked ? (
-                    <Lock className="h-4 w-4 text-amber-300" />
-                  ) : (
-                    <DoorClosed className="h-4 w-4" />
-                  )}
-                  <span>{leftBlocked ? 'Forcer (G)' : isClosedUnlocked ? 'Verr. (G)' : 'Portes G'}</span>
-                </button>
-              );
-            })()}
-
-            {/* Doors Right */}
-            {(() => {
-              const rightBlocked =
-                (tram.blockedDoorIndex !== null || tram.doorForceCloseNeeded) &&
-                (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH');
-              const isClosedUnlocked = tram.doorState === 'CLOSED' && !tram.doorsLocked;
-              return (
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioEngine.init();
-                    triggerHaptic('CONTROL');
-                    engine.pressDoorSide('RIGHT');
-                    requestUiSync();
-                  }}
-                  className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
-                    rightBlocked
-                      ? 'border-orange-400 bg-orange-500/25 text-orange-200'
-                      : tram.doorState !== 'CLOSED' && (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH')
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                        : isClosedUnlocked
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                          : expectedPlatformSide === 'RIGHT' && tram.speedKmh < 1
-                            ? 'border-sky-400 bg-sky-500/20 text-white'
-                            : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-                  }`}
-                >
-                  {tram.doorState !== 'CLOSED' && (tram.openSide === 'RIGHT' || tram.openSide === 'BOTH') ? (
-                    <DoorOpen className="h-4 w-4" />
-                  ) : isClosedUnlocked ? (
-                    <Lock className="h-4 w-4 text-amber-300" />
-                  ) : (
-                    <DoorClosed className="h-4 w-4" />
-                  )}
-                  <span>{rightBlocked ? 'Forcer (D)' : isClosedUnlocked ? 'Verr. (D)' : 'Portes D'}</span>
-                </button>
-              );
-            })()}
-
-            {tram.doorState === 'CLOSED' && !tram.doorsLocked && (
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.init();
-                  triggerHaptic('CONTROL');
-                  engine.pressPassengerDoorButton(expectedPlatformSide ?? undefined);
-                  requestUiSync();
-                }}
-                className="col-span-5 flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/60 bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 active:scale-95"
-              >
-                <DoorOpen className="h-3.5 w-3.5" />
-                <span>Bouton porte : Ouvrir portes ({expectedPlatformSide === 'LEFT' ? 'Gauche' : 'Droite'})</span>
-              </button>
-            )}
-
-            {/* Gong */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('HORN');
-                engine.ringGong();
-                careerTracker.notifyGongPressed();
+              onPressDoorSide={(side) => {
+                audioEngine.init();
+                engine.pressDoorSide(side);
+                requestUiSync();
               }}
-              className="flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/75 px-2 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700 active:scale-95"
-            >
-              <Bell className="h-4 w-4 text-amber-300" />
-              <span>Gong</span>
-            </button>
-
-            {/* Horn */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('HORN');
-                engine.soundHorn();
+              onForceOpenSideDoors={(side) => {
+                audioEngine.init();
+                engine.forceOpenSideDoors(side);
+                requestUiSync();
               }}
-              className="flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/75 px-2 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700 active:scale-95"
-            >
-              <Volume2 className="h-4 w-4 text-red-300" />
-              <span>{isT14 ? 'Trompe' : 'Klaxon'}</span>
-            </button>
-
-            {/* Sanding */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('CONTROL');
+              onToggleDoorOpenMode={() => {
+                audioEngine.init();
+                engine.toggleDoorOpenMode();
+                requestUiSync();
+              }}
+              onToggleDoorAutoClose={() => {
+                audioEngine.init();
+                engine.toggleDoorAutoClose();
+                requestUiSync();
+              }}
+              onForceCloseDoors={() => {
+                audioEngine.init();
+                engine.forceCloseDoors();
+                requestUiSync();
+              }}
+              onToggleSingleCabDoor={(side) => {
+                audioEngine.init();
+                engine.toggleSingleCabDoor(side);
+                requestUiSync();
+              }}
+              onSetReverser={(pos) => {
+                audioEngine.init();
+                engine.setReverserPosition(pos);
+                requestUiSync();
+              }}
+              onSetCabLightLevel={(lvl) => {
+                audioEngine.init();
+                engine.setCabLightLevel(lvl);
+                requestUiSync();
+              }}
+              onSetSaloonLightLevel={(lvl) => {
+                audioEngine.init();
+                engine.setSaloonLightLevel(lvl);
+                requestUiSync();
+              }}
+              onSetHvacMode={(mode) => {
+                audioEngine.init();
+                engine.setHvacMode(mode);
+                requestUiSync();
+              }}
+              onToggleSanding={() => {
                 engine.toggleSanding();
                 requestUiSync();
               }}
-              className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
-                tram.sandingActive
-                  ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                  : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Sablière</span>
-            </button>
-
-            {/* Wipers */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('CONTROL');
+              onCycleWipers={() => {
                 engine.cycleWipers();
                 requestUiSync();
               }}
-              className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
-                tram.wiperLevel > 0
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                  : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <Wind className="h-4 w-4" />
-              <span>
-                Essuie {tram.wiperLevel === 0 ? '0' : tram.wiperLevel === 1 ? 'I' : 'II'}
-              </span>
-            </button>
-
-            {/* Headlights */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('CONTROL');
+              onTriggerWasher={() => {
+                engine.triggerWasherPulse();
+                requestUiSync();
+              }}
+              onToggleDefogger={() => {
+                engine.toggleDefogger();
+                requestUiSync();
+              }}
+              onToggleHeadlights={() => {
                 engine.toggleHeadlights();
                 requestUiSync();
               }}
-              className={`flex min-h-[54px] min-w-[66px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 ${
-                tram.headlights
-                  ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                  : 'border-slate-700 bg-slate-800/75 text-slate-400 hover:bg-slate-700'
-              }`}
-            >
-              <Lightbulb className="h-4 w-4" />
-              <span>Phares</span>
-            </button>
-
-            {/* VACMA Dead-Man Vigilance / Signal d'alarme voyageurs */}
-            <button
-              type="button"
-              onClick={() => {
+              onToggleHighBeams={() => {
+                engine.toggleHighBeams();
+                requestUiSync();
+              }}
+              onAckVacma={() => {
                 audioEngine.init();
-                triggerHaptic('CONTROL');
                 engine.acknowledgeVacma();
                 requestUiSync();
               }}
-              className={`flex min-h-[54px] min-w-[62px] flex-col items-center justify-center gap-1 rounded-lg border px-1.5 text-[11px] font-semibold transition active:scale-95 whitespace-nowrap ${
-                tram.passengerAlarmActive || tram.vacmaWarning
-                  ? 'border-red-400 bg-red-600/35 text-red-100'
-                  : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-              }`}
-              title="Acquitter la veille VACMA ou le signal d'alarme (touche V)"
-            >
-              {tram.passengerAlarmActive || tram.vacmaWarning ? (
-                <ShieldAlert className="h-4 w-4 text-amber-300" />
-              ) : (
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              )}
-              <span>
-                {tram.passengerAlarmActive
-                  ? 'Alarme !'
-                  : tram.vacmaWarning
-                    ? 'VACMA !'
-                    : 'VACMA'}
-              </span>
-            </button>
-
-            {/* Radio PCC Régulation */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('INTERFACE');
+              onCallOrFocusPcc={() => {
                 if (
                   engine.activeRadioIncident ||
                   engine.pccRegulation.holdUntilNotice ||
@@ -2494,57 +1673,119 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 }
                 requestUiSync();
               }}
-              className={`col-span-2 flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition active:scale-95 whitespace-nowrap ${
-                activeRadioIncident || canCallPcc
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
-                  : 'border-slate-700 bg-slate-800/75 text-slate-200 hover:bg-slate-700'
-              }`}
-              title={`Contacter le PCC Régulation ${snapshot.lineShortCode ?? 'T9'} (touche R)`}
-            >
-              <Radio
-                className={`h-4 w-4 ${
-                  activeRadioIncident || canCallPcc ? 'text-amber-300' : 'text-sky-300'
-                }`}
-              />
-              <span>{activeRadioIncident ? 'Incident !' : 'Radio PCC'}</span>
-            </button>
-          </div>
-          )}
-          {isDockedAtPlatform && (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('INTERFACE');
-                setDockShowGlobalControls((v) => !v);
+              onRingGong={() => {
+                engine.ringGong();
+                careerTracker.notifyGongPressed();
               }}
-              title={
-                dockShowGlobalControls
-                  ? 'Revenir aux actions précises des portes'
-                  : 'Basculer vers les actions globales du tram'
-              }
-              className={`flex w-[34px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border px-0.5 text-[9px] font-bold uppercase tracking-wider transition active:scale-95 ${
-                dockShowGlobalControls
-                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                  : isT14
-                    ? 'border-[#00A88F]/40 bg-[#0A1724] text-[#5CE1CC] hover:bg-[#112438]'
-                    : 'border-slate-700 bg-[#0D151E] text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <span
-                className={`h-2.5 w-2.5 rounded-full transition ${
-                  dockShowGlobalControls ? 'bg-amber-300' : 'bg-sky-400'
-                }`}
-              />
-              <span className="[writing-mode:vertical-rl] rotate-180">
-                {dockShowGlobalControls ? 'Portes' : 'Rame'}
-              </span>
-            </button>
+              onSoundHorn={() => {
+                engine.soundHorn();
+              }}
+              onSetCruiseKmh={(kmh) => {
+                engine.setCruiseControlKmh(kmh);
+                requestUiSync();
+              }}
+              onToggleVoltageMode={() => {
+                engine.toggleVoltageMode();
+                requestUiSync();
+              }}
+              onResetCircuitBreaker={() => {
+                engine.resetCircuitBreaker();
+                requestUiSync();
+              }}
+              onTogglePmrRamp={() => {
+                engine.togglePmrRamp();
+                requestUiSync();
+              }}
+              onPlayAnnouncement={(presetId) => {
+                audioEngine.init();
+                careerTracker.notifySaeivChecked();
+                engine.playCustomAnnouncement(presetId);
+                requestUiSync();
+              }}
+              onResolveIncident={(optionId) => {
+                audioEngine.init();
+                careerTracker.notifySaeivChecked();
+                engine.resolveRadioIncident(optionId);
+                requestUiSync();
+              }}
+              onCallPcc={() => {
+                audioEngine.init();
+                careerTracker.notifySaeivChecked();
+                engine.callPcc();
+                requestUiSync();
+              }}
+              onRequestPriority={() => {
+                audioEngine.init();
+                careerTracker.notifySaeivChecked();
+                engine.requestSignalPriorityFromPcc();
+                requestUiSync();
+              }}
+              onReportCrowd={() => {
+                audioEngine.init();
+                engine.reportCrowdToPcc();
+                requestUiSync();
+              }}
+              onAckPccHold={() => {
+                audioEngine.init();
+                engine.acknowledgePccHold();
+                requestUiSync();
+              }}
+              onDismissPccPaceNotice={() => {
+                engine.dismissSaeivPaceNotice();
+                requestUiSync();
+              }}
+              onAccidentEvacuate={() => {
+                audioEngine.init();
+                engine.startAccidentEvacuation();
+                requestUiSync();
+              }}
+              onAccidentChooseRemoval={(mode) => {
+                audioEngine.init();
+                engine.chooseAccidentRemoval(mode);
+                requestUiSync();
+              }}
+              onAccidentClear={() => {
+                audioEngine.init();
+                engine.completeAccidentClearance();
+                requestUiSync();
+              }}
+              onAccidentCancelHlp={() => {
+                engine.cancelAccidentHlpMode();
+                requestUiSync();
+              }}
+              onSetServiceMode={(mode) => {
+                audioEngine.init();
+                engine.setPlayerServiceMode(mode);
+                requestUiSync();
+              }}
+              onCollisionCallPcc={() => {
+                audioEngine.init();
+                engine.callPccForCollision();
+                requestUiSync();
+              }}
+              onCollisionAnnounce={() => {
+                audioEngine.init();
+                engine.announceCollision();
+                requestUiSync();
+              }}
+              onCollisionCut750v={() => {
+                audioEngine.init();
+                engine.cut750vForCollision();
+                requestUiSync();
+              }}
+              onCollisionFinishMission={() => {
+                engine.finishCollisionMission();
+                requestUiSync();
+              }}
+              onToggleCabBulkheadDoor={(cab) => {
+                audioEngine.init();
+                engine.toggleCabBulkheadDoor(cab);
+                requestUiSync();
+              }}
+            />
           )}
-          </div>
         </div>
-      </footer>
-        );
-      })()}
+      </div>
 
       {/* Portrait Mobile Orientation Recommendation (Dismissible) */}
       {!portraitDismissed && (

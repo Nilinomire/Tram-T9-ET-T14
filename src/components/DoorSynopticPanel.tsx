@@ -23,6 +23,7 @@ interface DoorSynopticPanelProps {
   doorBlockMode?: TramState['doorBlockMode'];
   isDualis?: boolean;
   onToggleCabDoor?: (side: DoorSide) => void;
+  compact?: boolean;
 }
 
 type LeafVisualStatus = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING' | 'BLOCKED' | 'ISOLATED';
@@ -57,6 +58,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
   doorBlockMode = 'NONE',
   isDualis,
   onToggleCabDoor,
+  compact = false,
 }) => {
   // Citadis Dualis (4 modules / 4 pairs of doors) or Citadis 405 (7 modules / 6 pairs of doors)
   const is4Doors = doorLeftOpenings.length === 4;
@@ -334,25 +336,28 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
 
   return (
     <div
-      className={`flex w-[312px] sm:w-[340px] flex-col justify-between rounded-xl border px-3 py-1.5 ${
+      onPointerDown={(e) => e.stopPropagation()}
+      className={`flex flex-col justify-between rounded-lg border ${
+        compact ? 'w-full px-2 py-1' : 'w-[312px] sm:w-[340px] rounded-xl px-3 py-1.5'
+      } ${
         useDualisStyle
-          ? 'border-[#00A88F]/35 bg-[#0A1724]'
-          : 'border-slate-800 bg-[#0D151E]'
+          ? 'border-[#00A88F]/35 bg-[#09141F]'
+          : 'border-slate-700/80 bg-[#0B131E]'
       }`}
     >
       {/* Top Status Strip */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1">
-          <span className="text-[11px] font-semibold text-slate-400">
+          <span className="text-[10px] font-semibold text-slate-400">
             PORTES
           </span>
           {useDualisStyle && (
-            <span className="rounded bg-[#00A88F]/20 px-1 py-0.5 font-mono-tabular text-[9px] font-bold text-teal-300">
+            <span className="rounded bg-[#00A88F]/20 px-1 py-0.5 font-mono-tabular text-[8px] font-bold text-teal-300">
               DUALIS
             </span>
           )}
           <span
-            className={`rounded px-1 py-0.5 font-mono-tabular text-[9px] font-bold ${
+            className={`rounded px-1 py-0.5 font-mono-tabular text-[8.5px] font-bold ${
               doorOpenMode === 'MANUAL'
                 ? 'bg-sky-500/20 text-sky-300'
                 : 'bg-slate-800 text-slate-300'
@@ -361,7 +366,7 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
             {doorOpenMode === 'MANUAL' ? 'MAN.' : 'AUTO'}
           </span>
           <span
-            className={`rounded px-1 py-0.5 font-mono-tabular text-[9px] font-bold ${
+            className={`rounded px-1 py-0.5 font-mono-tabular text-[8.5px] font-bold ${
               doorAutoCloseEnabled
                 ? 'bg-emerald-500/20 text-emerald-300'
                 : 'bg-slate-800 text-slate-500'
@@ -370,14 +375,14 @@ export const DoorSynopticPanel: React.FC<DoorSynopticPanelProps> = React.memo(({
             F.{doorAutoCloseEnabled ? 'ON' : 'OFF'}
           </span>
         </div>
-        <span className={`font-mono-tabular text-[11px] font-bold ${globalColor}`}>
+        <span className={`font-mono-tabular text-[10px] font-bold ${globalColor}`}>
           {globalLabel}
         </span>
       </div>
 
       {/* Full Citadis Door Schematic (zoomé + porte cabine G1/D1 cliquable) */}
       <div className="relative my-0.5 flex items-center justify-center">
-        <svg viewBox="2 0 252 76" className="h-[88px] w-full">
+        <svg viewBox="2 0 252 76" className={compact ? 'h-[62px] w-full' : 'h-[88px] w-full'}>
           {/* Side Indicators */}
           <text
             x="4"

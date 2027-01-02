@@ -40,6 +40,7 @@ interface SAEIVPanelProps {
   onCollisionCut750v?: () => void;
   onCollisionFinishMission?: () => void;
   onToggleCabBulkheadDoor?: (cab: 'A' | 'B') => void;
+  embeddedClassName?: string;
 }
 
 const ANNOUNCEMENT_PRESETS: { id: string; title: string; subtitle: string }[] = [
@@ -170,6 +171,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   onCollisionCut750v,
   onCollisionFinishMission,
   onToggleCabBulkheadDoor,
+  embeddedClassName,
 }) => {
   const [activeTab, setActiveTab] = useState<SaeivTab>('MAP');
   const [incidentExpanded, setIncidentExpanded] = useState(false);
@@ -673,22 +675,26 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
     );
   };
 
+  const isEmbedded = Boolean(embeddedClassName);
+
   return (
     <div
-      className={`flex h-[170px] sm:h-[182px] min-w-[310px] flex-1 overflow-hidden rounded-xl border-2 border-slate-700/90 bg-[#0B121B] ring-1 ring-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_0_#060B12,0_6px_14px_rgba(0,0,0,0.55)] transition-opacity ${
-        tram.powered ? 'opacity-100' : 'opacity-75'
-      }`}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={`${
+        embeddedClassName ??
+        'flex h-[170px] sm:h-[182px] min-w-[310px] flex-1 overflow-hidden rounded-xl border-2 border-slate-700/90 bg-[#0B121B] ring-1 ring-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_0_#060B12,0_6px_14px_rgba(0,0,0,0.55)] transition-opacity'
+      } ${tram.powered ? 'opacity-100' : 'opacity-75'}`}
     >
       {/* COLONNE PRINCIPALE : En-tête + Écran central (Pleine largeur si TCMS/Portes/Alerte/Annonces/PCC) + 5 Boutons DDU du bas */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* En-tête DDU / SAEIV Alstom Citadis */}
-        <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-gradient-to-r from-[#0C1726] via-[#102033] to-[#0C1726] px-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex h-6 shrink-0 items-center justify-between gap-1.5 border-b border-slate-800 bg-gradient-to-r from-[#0C1726] via-[#102033] to-[#0C1726] px-1.5">
+          <div className="flex min-w-0 items-center gap-1">
             <span
-              className="shrink-0 rounded px-1.5 py-0.5 font-display text-[9px] font-bold text-white"
+              className="shrink-0 rounded px-1 py-0.5 font-display text-[8.5px] font-bold text-white"
               style={{ backgroundColor: snapshot.lineColorHex ?? '#0066CC' }}
             >
-              DDU · {snapshot.lineShortCode ?? 'T9'} · {tram.activeCab}
+              {isEmbedded ? `${snapshot.lineShortCode ?? 'T9'}·${tram.activeCab}` : `DDU · ${snapshot.lineShortCode ?? 'T9'} · ${tram.activeCab}`}
             </span>
             <span className="truncate text-[10px] font-semibold text-slate-200">
               {tram.serviceMode === 'HORS_SERVICE'
@@ -724,7 +730,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 font-mono-tabular text-[10px]">
+          <div className="flex shrink-0 items-center gap-1 font-mono-tabular text-[9.5px]">
             {isFullWidthView && (
               <span
                 className={`rounded px-1 text-[9px] font-bold ${
@@ -748,10 +754,14 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
               }`}
             >
               <Users className="h-3 w-3" />
-              {tram.passengerCount}/{tram.maxPassengers}
+              {tram.passengerCount}{isEmbedded ? '' : `/${tram.maxPassengers}`}
             </span>
-            <span className="hidden sm:inline text-slate-500">·</span>
-            <span className="hidden sm:inline text-sky-300">{headwayMinutes}m</span>
+            {!isEmbedded && (
+              <>
+                <span className="hidden sm:inline text-slate-500">·</span>
+                <span className="hidden sm:inline text-sky-300">{headwayMinutes}m</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -2010,7 +2020,11 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
 
       {/* BANDE VERTICALE À DROITE DU SAEIV : masquée en mode alerte/menu pleine largeur pour lisibilité maximale */}
       {!isFullWidthView && (
-        <div className="flex w-[106px] sm:w-[118px] shrink-0 flex-col justify-between gap-1 border-l border-slate-800 bg-[#080E16] p-1.5">
+        <div
+          className={`flex shrink-0 flex-col justify-between gap-1 border-l border-slate-800 bg-[#080E16] ${
+            isEmbedded ? 'w-[84px] p-1' : 'w-[106px] sm:w-[118px] p-1.5'
+          }`}
+        >
           {/* 1. Bloc Départ dans [temps] ou STOP PCC */}
           <div
             className={`flex flex-col justify-center rounded-lg border px-1.5 py-1.5 text-center ${

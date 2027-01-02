@@ -658,6 +658,11 @@ export class TramSimulationEngine {
       pmrBoardingProgress: 0,
       cruiseControlKmh: null,
       highBeamsOn: false,
+      reverserPosition: 'AV',
+      cabLightLevel: 1,
+      saloonLightLevel: 2,
+      hvacMode: 'VENT',
+      washerActiveTimer: 0,
       kvbWarning: false,
       t14MissionCode: this.t14MissionCode,
       t14ExpressMode: this.t14ExpressMode,
@@ -2373,6 +2378,80 @@ export class TramSimulationEngine {
     );
   }
 
+  public setReverserPosition(pos: 'AV' | 'N' | 'AR') {
+    this.resetVacma(false);
+    if (Math.abs(this.tram.speedKmh) > 1.2) {
+      this.pushToast('Arrêtez complètement la rame avant de basculer l’inverseur.', 'WARNING');
+      return;
+    }
+    this.tram.reverserPosition = pos;
+    if (pos === 'N' && this.tram.throttleCommand > 0) {
+      this.tram.throttleCommand = 0;
+      this.tram.notch = 0;
+    }
+    audioEngine.playSwitchClick(true);
+    const label =
+      pos === 'AV'
+        ? 'Inverseur : Marche Avant (AV)'
+        : pos === 'AR'
+          ? 'Inverseur : Marche Arrière lente (AR · max 12 km/h)'
+          : 'Inverseur : Neutre (N · traction inhibée)';
+    this.pushToast(label, 'INFO');
+  }
+
+  public setCabLightLevel(level: 0 | 1 | 2) {
+    this.resetVacma(false);
+    this.tram.cabLightLevel = level;
+    audioEngine.playSwitchClick(false);
+  }
+
+  public cycleCabLight() {
+    const cur = this.tram.cabLightLevel ?? 1;
+    const next = ((cur + 1) % 3) as 0 | 1 | 2;
+    this.setCabLightLevel(next);
+  }
+
+  public setSaloonLightLevel(level: 0 | 1 | 2) {
+    this.resetVacma(false);
+    this.tram.saloonLightLevel = level;
+    audioEngine.playSwitchClick(false);
+  }
+
+  public cycleSaloonLight() {
+    const cur = this.tram.saloonLightLevel ?? 2;
+    const next = ((cur + 1) % 3) as 0 | 1 | 2;
+    this.setSaloonLightLevel(next);
+  }
+
+  public setHvacMode(mode: 'OFF' | 'AC' | 'VENT' | 'HEAT') {
+    this.resetVacma(false);
+    this.tram.hvacMode = mode;
+    audioEngine.playSwitchClick(false);
+    const labels: Record<'OFF' | 'AC' | 'VENT' | 'HEAT', string> = {
+      OFF: 'Climatisation / Chauffage cabine coupé',
+      AC: 'Climatisation froide (AC) activée',
+      VENT: 'Ventilation pare-brise active',
+      HEAT: 'Chauffage & désembuage thermique activé',
+    };
+    this.pushToast(labels[mode], 'INFO');
+  }
+
+  public cycleHvacMode() {
+    const order: Array<'OFF' | 'AC' | 'VENT' | 'HEAT'> = ['OFF', 'AC', 'VENT', 'HEAT'];
+    const cur = this.tram.hvacMode ?? 'VENT';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.setHvacMode(next);
+  }
+
+  public triggerWasherPulse() {
+    if (!this.tram.powered) return;
+    this.resetVacma(false);
+    this.tram.washerActiveTimer = 2.2;
+    this.tram.windshieldFog = Math.max(0, (this.tram.windshieldFog ?? 0) * 0.25);
+    audioEngine.playSwitchClick(false);
+    this.pushToast('Lave-glace pare-brise actionné.', 'INFO');
+  }
+
   public triggerManualSwitchFault(switchId?: string) {
     const target =
       (switchId ? this.manualSwitchFaults.find((f) => f.id === switchId) : null) ??
@@ -3089,8 +3168,12 @@ export class TramSimulationEngine {
       audioEngine.playThunderClap();
     }
 
-    // 2. Wiper sweep animation + stroke SFX
-    if (this.tram.powered && this.tram.wiperLevel > 0) {
+    // 2. Wiper sweep animation + stroke SFX (+ lave-glace automatique)
+    if ((this.tram.washerActiveTimer ?? 0) > 0) {
+      this.tram.washerActiveTimer = Math.max(0, (this.tram.washerActiveTimer ?? 0) - dt);
+    }
+    const washerSweeping = this.tram.powered && (this.tram.washerActiveTimer ?? 0) > 0;
+    if (this.tram.powered && (this.tram.wiperLevel > 0 || washerSweeping)) {
       const freq = this.tram.wiperLevel === 2 ? 2.1 : 1.05;
       const nextAngle = (this.tram.wiperAngle + dt * freq) % 1;
       if (

@@ -310,8 +310,11 @@ export function adjustWalkLookImpl(engine: TramSimulationEngine, deltaYaw: numbe
 
 export function adjustCabLookImpl(engine: TramSimulationEngine, deltaYaw: number, deltaPitch = 0) {
     if (engine.tram.controlMode !== 'DRIVING') return;
-    engine.cabLookYaw = Math.max(-0.85, Math.min(0.85, engine.cabLookYaw + deltaYaw));
-    engine.cabLookPitch = Math.max(-0.28, Math.min(0.28, engine.cabLookPitch + deltaPitch));
+    const maxYaw = 0.78;
+    const minPitch = -0.38;
+    const maxPitch = 0.34;
+    engine.cabLookYaw = Math.max(-maxYaw, Math.min(maxYaw, engine.cabLookYaw + deltaYaw));
+    engine.cabLookPitch = Math.max(minPitch, Math.min(maxPitch, engine.cabLookPitch + deltaPitch));
   }
 
 export function resetCabLookImpl(engine: TramSimulationEngine) {
