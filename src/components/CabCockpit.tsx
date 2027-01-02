@@ -23,6 +23,7 @@ import { audioEngine } from '../sim/audioEngine';
 import {
   computeCabOverlayTransform,
   isCabLookOffCenter,
+  isCabMotionIdle,
 } from '../sim/cabPerspectiveMath';
 import { computeDriverMicroMotion } from '../sim/immersionPhysics';
 import {
@@ -463,11 +464,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             needsStaticRedraw = true;
           }
           if (engine.tram.controlMode === 'DRIVING') {
-            const isIdleStationary =
-              Math.abs(engine.tram.speedKmh) < 0.25 &&
-              engine.cabMotion.shakeIntensity < 0.25 &&
-              Math.abs(engine.cabMotion.cabSwayX) < 1.4 &&
-              Math.abs(engine.cabMotion.cabSwayY) < 1.4;
+            const isIdleStationary = isCabMotionIdle(
+              engine.tram.speedKmh,
+              engine.cabMotion.shakeIntensity,
+              engine.cabMotion.cabSwayX,
+              engine.cabMotion.cabSwayY
+            );
             const micro = isIdleStationary
               ? { breathY: 0, swayX: 0, swayY: 0, leverJitterX: 0, leverJitterY: 0 }
               : computeDriverMicroMotion({
@@ -486,32 +488,14 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               viewportW: cabSurface.width,
               viewportH: cabSurface.height,
             });
+            // Corps rigide unique : la totalité du poste de conduite DOM (moniteur quai,
+            // accoudoir gauche, arche principale, aile droite, grille basse) partage EXACTEMENT
+            // la même matrice (translate3d + rotate) que les montants A du canvas.
             if (cabOverlayRef.current) {
               const nextOverlay = `translate3d(${xform.frameTranslateX.toFixed(1)}px, ${xform.frameTranslateY.toFixed(1)}px, 0) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
               if (nextOverlay !== lastOverlayTransformRef.current) {
                 lastOverlayTransformRef.current = nextOverlay;
                 cabOverlayRef.current.style.transform = nextOverlay;
-              }
-            }
-            if (cabDeskRef.current) {
-              const nextDesk = `translate3d(${xform.deskTranslateX.toFixed(1)}px, ${xform.deskTranslateY.toFixed(1)}px, 0) rotateX(${xform.deskRotateXDeg.toFixed(2)}deg) rotateY(${xform.deskRotateYDeg.toFixed(2)}deg) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
-              if (nextDesk !== lastDeskTransformRef.current) {
-                lastDeskTransformRef.current = nextDesk;
-                cabDeskRef.current.style.transform = nextDesk;
-              }
-            }
-            if (cabUpperHoodRef.current) {
-              const nextUpper = `rotateX(${xform.upperHoodRotateXDeg.toFixed(2)}deg)`;
-              if (nextUpper !== lastUpperTransformRef.current) {
-                lastUpperTransformRef.current = nextUpper;
-                cabUpperHoodRef.current.style.transform = nextUpper;
-              }
-            }
-            if (cabLowerDeckRef.current) {
-              const nextLower = `rotateX(${xform.lowerDeckRotateXDeg.toFixed(2)}deg)`;
-              if (nextLower !== lastLowerTransformRef.current) {
-                lastLowerTransformRef.current = nextLower;
-                cabLowerDeckRef.current.style.transform = nextLower;
               }
             }
             const offCenter = isCabLookOffCenter(engine.cabLookYaw, engine.cabLookPitch);
@@ -1301,8 +1285,13 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 engine.resetCabLook();
+                lastOverlayTransformRef.current = 'translate3d(0.0px, 0.0px, 0) rotate(0.000deg)';
+                if (cabOverlayRef.current) {
+                  cabOverlayRef.current.style.transform = 'translate3d(0px, 0px, 0) rotate(0deg)';
+                }
                 lookOffCenterRef.current = false;
                 setCabOffCenter(false);
+                requestUiSync();
               }}
               className="pointer-events-auto absolute bottom-3 right-3 z-30 flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-[#0E1622]/92 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
             >

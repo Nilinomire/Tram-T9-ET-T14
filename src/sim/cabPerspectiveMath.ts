@@ -13,14 +13,12 @@ export const CAB_LOOK_LIMITS = {
 } as const;
 
 export const CAB_PARALLAX_COEFFS = {
-  // Séparation stricte caméra-joueur / meuble-tram :
-  // quand la tête tourne (yaw/pitch), tout le poste CabInteriorRig reste fixé au train
-  // et sort naturellement du champ de vision.
-  yawRatio: 0.72,
-  pitchRatio: 0.85,
-  deskPitchDropRatio: 1.95,
-  deskPitchLiftRatio: 0.72,
-  deskMaxYawDeg: 32,
+  // Corps rigide unique soudé au châssis du tramway :
+  // montants A, pare-brise, essuie-glaces, moniteur quai, accoudoir gauche
+  // et pupitre Citadis 405 se déplacent EXACTEMENT du même vecteur (tx, ty, roll)
+  // avec 0 px de dérive relative quand la tête du joueur tourne.
+  yawRatio: 0.78,
+  pitchRatio: 1.12,
   rollScale: 0.24,
   maxRollRad: 0.025,
 } as const;
@@ -84,9 +82,27 @@ export interface CabOverlayTransformResult {
 }
 
 /**
- * Calcule la projection caméra-tête du joueur par rapport au repère fixe du tramway :
- * le cadre pare-brise (montants, visière, essuie-glaces), le boîtier gauche, le moniteur quai
- * et le meuble physique CabInteriorRig restent soudés entre eux dans l'espace de la cabine.
+ * Détermine si la rame est parfaitement immobile au repos (zéro vibration/oscillation).
+ * Utilisé à l'identique par le renderer canvas et par l'overlay DOM pour éviter toute dérive.
+ */
+export function isCabMotionIdle(
+  speedKmh: number,
+  shakeIntensity: number,
+  cabSwayX: number,
+  cabSwayY: number
+): boolean {
+  return (
+    Math.abs(speedKmh) < 0.25 &&
+    shakeIntensity < 0.25 &&
+    Math.abs(cabSwayX) < 1.4 &&
+    Math.abs(cabSwayY) < 1.4
+  );
+}
+
+/**
+ * Calcule la transformation rigide UNIQUE du repère cabine du tramway :
+ * cadre pare-brise (montants A, visière, essuie-glaces), moniteur quai, accoudoir gauche
+ * et pupitre Citadis 405 sont soudés dans le même repère rigide (tx, ty, roll).
  */
 export function computeCabOverlayTransform(params: CabParallaxParams): CabOverlayTransformResult {
   const {
@@ -105,30 +121,8 @@ export function computeCabOverlayTransform(params: CabParallaxParams): CabOverla
   const lookParallaxX = -clampedLook.yaw * viewportW * CAB_PARALLAX_COEFFS.yawRatio;
   const lookParallaxY = clampedLook.pitch * viewportH * CAB_PARALLAX_COEFFS.pitchRatio;
 
-  const canvasSwayX = cabSwayX + lookParallaxX + microSwayX * 0.85;
-  const canvasSwayY = cabSwayY + lookParallaxY + microSwayY * 0.85;
-
-  // Quand le conducteur lève la tête (pitch > 0), le pupitre s'abaisse franchement et quitte l'écran.
-  // Quand il baisse la tête (pitch < 0), le meuble remonte pour dégager l'intégralité du tablier bas.
-  const deskLookY =
-    clampedLook.pitch >= 0
-      ? clampedLook.pitch * viewportH * CAB_PARALLAX_COEFFS.deskPitchDropRatio
-      : clampedLook.pitch * viewportH * CAB_PARALLAX_COEFFS.deskPitchLiftRatio;
-
-  // Rotation 3D du meuble fixe vue depuis la tête qui pivote (Gauche/Droite & Haut/Bas)
-  const deskRotateXDeg = clampNumber(-clampedLook.pitch * 34, -15, 18);
-  const deskRotateYDeg = clampNumber(
-    (-clampedLook.yaw / CAB_LOOK_LIMITS.maxYaw) * CAB_PARALLAX_COEFFS.deskMaxYawDeg,
-    -CAB_PARALLAX_COEFFS.deskMaxYawDeg,
-    CAB_PARALLAX_COEFFS.deskMaxYawDeg
-  );
-
-  // Plans soudés au châssis du pupitre Alstom Citadis 405 :
-  // - Casquette supérieure (~10° au neutre)
-  // - Tablier inférieur incliné (~22° au neutre, se redresse vers 6° quand on regarde en bas)
-  const pitchFactor = clampedLook.pitch;
-  const upperHoodRotateXDeg = clampNumber(10 + pitchFactor * 18, 2, 20);
-  const lowerDeckRotateXDeg = clampNumber(22 + pitchFactor * 42, 6, 42);
+  const rigidX = cabSwayX + lookParallaxX + microSwayX * 0.85;
+  const rigidY = cabSwayY + lookParallaxY + microSwayY * 0.85;
 
   const clampedRollRad = clampNumber(
     rollRad * CAB_PARALLAX_COEFFS.rollScale,
@@ -137,17 +131,17 @@ export function computeCabOverlayTransform(params: CabParallaxParams): CabOverla
   );
 
   return {
-    frameTranslateX: canvasSwayX,
-    frameTranslateY: canvasSwayY,
-    deskTranslateX: cabSwayX + lookParallaxX,
-    deskTranslateY: cabSwayY + deskLookY,
-    deskRotateXDeg: Number(deskRotateXDeg.toFixed(2)),
-    deskRotateYDeg: Number(deskRotateYDeg.toFixed(2)),
-    upperHoodRotateXDeg: Number(upperHoodRotateXDeg.toFixed(2)),
-    lowerDeckRotateXDeg: Number(lowerDeckRotateXDeg.toFixed(2)),
+    frameTranslateX: rigidX,
+    frameTranslateY: rigidY,
+    deskTranslateX: rigidX,
+    deskTranslateY: rigidY,
+    deskRotateXDeg: 0,
+    deskRotateYDeg: 0,
+    upperHoodRotateXDeg: 0,
+    lowerDeckRotateXDeg: 0,
     rotateDeg: (clampedRollRad * 180) / Math.PI,
-    canvasSwayX,
-    canvasSwayY,
+    canvasSwayX: rigidX,
+    canvasSwayY: rigidY,
   };
 }
 

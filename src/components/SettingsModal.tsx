@@ -3,6 +3,7 @@ import {
   Eye,
   Gauge,
   Megaphone,
+  RefreshCw,
   Settings,
   Smartphone,
   Volume2,
@@ -35,6 +36,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ lineId = 'T9', onC
   const [targetFps, setTargetFps] = useState<TargetFpsOption>(() => getSavedTargetFps());
   const [fovDeg, setFovDeg] = useState<number>(() => getSavedFovDeg());
   const [hapticOn, setHapticOn] = useState<boolean>(() => isHapticEnabled());
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleForceRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+      }
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((k) => window.caches.delete(k).catch(() => false)));
+      }
+    } catch {
+      // Poursuit le rechargement même si le cache est inaccessible
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('v', String(Date.now()));
+    window.location.replace(url.toString());
+  };
 
   const handleAmbientChange = (val: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
@@ -290,6 +312,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ lineId = 'T9', onC
               }`}
             >
               {hapticOn ? 'Activées' : 'Désactivées'}
+            </button>
+          </div>
+
+          {/* Forcer la mise à jour / rafraîchissement de la page */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0B1117] p-3.5">
+            <div className="flex items-center gap-2.5">
+              <RefreshCw
+                className={`h-4 w-4 text-sky-400 ${refreshing ? 'animate-spin' : ''}`}
+              />
+              <div>
+                <div className="text-xs font-semibold text-white">
+                  Forcer le rafraîchissement
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Vide le cache local et recharge la dernière version du jeu
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={handleForceRefresh}
+              className="flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-sky-400/70 bg-sky-500/20 px-3 py-1 text-xs font-bold text-sky-100 transition hover:bg-sky-500/35 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Actualisation…' : 'Actualiser'}</span>
             </button>
           </div>
         </div>

@@ -29,7 +29,7 @@ test('clampCabLook enforces symmetric yaw and ergonomic up/down pitch bounds', (
   assert.equal(isCabLookOffCenter(0, -0.09), true);
 });
 
-test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera look, pitch, yaw and roll', () => {
+test('computeCabOverlayTransform locks frame, canvas A-pillars, and cab desk into one rigid body with zero drift', () => {
   const neutral = computeCabOverlayTransform({
     cabLookYaw: 0,
     cabLookPitch: 0,
@@ -41,25 +41,31 @@ test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera lo
     viewportW: 1200,
     viewportH: 800,
   });
+  assert.equal(neutral.deskTranslateX, 0);
+  assert.equal(neutral.deskTranslateY, 0);
+  assert.equal(neutral.frameTranslateX, 0);
+  assert.equal(neutral.frameTranslateY, 0);
   assert.equal(neutral.deskRotateXDeg, 0);
   assert.equal(neutral.deskRotateYDeg, 0);
-  assert.ok(neutral.lowerDeckRotateXDeg > neutral.upperHoodRotateXDeg);
 
   const upView = computeCabOverlayTransform({
     cabLookYaw: 0,
     cabLookPitch: 0.3,
-    cabSwayX: 0,
-    cabSwayY: 0,
-    microSwayX: 0,
-    microSwayY: 0,
+    cabSwayX: 3,
+    cabSwayY: -2,
+    microSwayX: 1,
+    microSwayY: 2,
     rollRad: 0,
     viewportW: 1200,
     viewportH: 800,
   });
-  // Looking UP drops desk far down (+Y) so it exits the bottom edge cleanly
-  assert.ok(upView.deskTranslateY > upView.frameTranslateY);
-  assert.ok(upView.deskTranslateY > 440);
-  assert.ok(upView.deskRotateXDeg < 0);
+  // Looking UP shifts the ENTIRE rigid cab down together with exact 0px relative drift
+  assert.equal(upView.deskTranslateX, upView.frameTranslateX);
+  assert.equal(upView.deskTranslateY, upView.frameTranslateY);
+  assert.equal(upView.deskTranslateX, upView.canvasSwayX);
+  assert.equal(upView.deskTranslateY, upView.canvasSwayY);
+  assert.ok(upView.deskTranslateY > 250);
+  assert.equal(upView.deskRotateXDeg, 0);
 
   const downView = computeCabOverlayTransform({
     cabLookYaw: 0,
@@ -72,27 +78,27 @@ test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera lo
     viewportW: 1200,
     viewportH: 800,
   });
-  // Looking DOWN moves desk UP (-Y) and flattens lower deck so controls face the driver
-  assert.ok(downView.deskTranslateY < 0);
-  assert.ok(downView.lowerDeckRotateXDeg < neutral.lowerDeckRotateXDeg);
-  assert.ok(downView.deskRotateXDeg > 0);
+  // Looking DOWN lifts the entire rigid cab up together with zero drift
+  assert.equal(downView.deskTranslateY, downView.frameTranslateY);
+  assert.ok(downView.deskTranslateY < -200);
 
   const rightView = computeCabOverlayTransform({
     cabLookYaw: 0.6,
     cabLookPitch: 0,
     cabSwayX: 2,
     cabSwayY: -1,
-    microSwayX: 0,
-    microSwayY: 0,
+    microSwayX: 0.5,
+    microSwayY: -0.5,
     rollRad: 0.04,
     viewportW: 1200,
     viewportH: 800,
   });
-  // Strict world-space separation: turning head RIGHT shifts the entire desk strongly LEFT out of view
-  assert.ok(rightView.frameTranslateX < -450);
-  assert.ok(rightView.deskTranslateX < -450);
-  assert.ok(Math.abs(rightView.deskTranslateX - (rightView.frameTranslateX)) < 2);
-  assert.ok(rightView.deskRotateYDeg < -20);
+  // Turning head RIGHT shifts the entire rigid cab strongly LEFT with 0px relative drift
+  assert.ok(rightView.frameTranslateX < -500);
+  assert.equal(rightView.deskTranslateX, rightView.frameTranslateX);
+  assert.equal(rightView.deskTranslateX, rightView.canvasSwayX);
+  assert.equal(rightView.deskTranslateY, rightView.frameTranslateY);
+  assert.equal(rightView.deskRotateYDeg, 0);
   assert.ok(rightView.rotateDeg > 0 && rightView.rotateDeg < 2);
 
   const leftView = computeCabOverlayTransform({
@@ -106,8 +112,8 @@ test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera lo
     viewportW: 1200,
     viewportH: 800,
   });
-  assert.ok(leftView.deskTranslateX > 450);
-  assert.ok(leftView.deskRotateYDeg > 20);
+  assert.ok(leftView.deskTranslateX > 500);
+  assert.equal(leftView.deskTranslateX, leftView.frameTranslateX);
 });
 
 test('shouldShowStationaryDoorView shows doors when stopped or unlocked and digital speedometer when moving', () => {

@@ -33,7 +33,7 @@ import {
   computeTunnelFactor,
   getTunnelGeometryMetrics,
 } from '../sim/immersionPhysics';
-import { computeCabOverlayTransform } from '../sim/cabPerspectiveMath';
+import { computeCabOverlayTransform, isCabMotionIdle } from '../sim/cabPerspectiveMath';
 import { TramSimulationEngine } from '../sim/tramEngine';
 import {
   AheadTram,
@@ -3219,19 +3219,27 @@ export class CabViewRenderer {
 
     // 9. Pare-brise & Cadre Cabine uniquement en mode conduite avant (pas en caméra rétroviseur)
     if (isDriving) {
-      const micro = computeDriverMicroMotion({
-        timeSec: timeMs * 0.001,
-        throttleAbs: Math.abs(tram.throttleCommand),
-        speedKmh: Math.abs(tram.speedKmh),
-      });
+      const isIdleStationary = isCabMotionIdle(
+        tram.speedKmh,
+        engine.cabMotion.shakeIntensity,
+        engine.cabMotion.cabSwayX,
+        engine.cabMotion.cabSwayY
+      );
+      const micro = isIdleStationary
+        ? { breathY: 0, swayX: 0, swayY: 0, leverJitterX: 0, leverJitterY: 0 }
+        : computeDriverMicroMotion({
+            timeSec: timeMs * 0.001,
+            throttleAbs: Math.abs(tram.throttleCommand),
+            speedKmh: Math.abs(tram.speedKmh),
+          });
       const cabXform = computeCabOverlayTransform({
         cabLookYaw: engine.cabLookYaw,
         cabLookPitch: engine.cabLookPitch,
-        cabSwayX: engine.cabMotion.cabSwayX,
-        cabSwayY: engine.cabMotion.cabSwayY,
+        cabSwayX: isIdleStationary ? 0 : engine.cabMotion.cabSwayX,
+        cabSwayY: isIdleStationary ? 0 : engine.cabMotion.cabSwayY,
         microSwayX: micro.swayX,
         microSwayY: micro.swayY,
-        rollRad: engine.cabMotion.rollRad,
+        rollRad: isIdleStationary ? 0 : engine.cabMotion.rollRad,
         viewportW: width,
         viewportH: height,
       });
