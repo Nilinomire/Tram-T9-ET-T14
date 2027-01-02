@@ -13,9 +13,11 @@ export const CAB_LOOK_LIMITS = {
 } as const;
 
 export const CAB_PARALLAX_COEFFS = {
-  yawRatio: 0.16,
-  pitchRatio: 0.44,
-  deskPitchBoost: 1.08,
+  yawRatio: 0.14,
+  pitchRatio: 0.36,
+  deskPitchDropRatio: 1.85,
+  deskPitchLiftRatio: 0.62,
+  deskMaxYawDeg: 18,
   rollScale: 0.24,
   maxRollRad: 0.025,
 } as const;
@@ -39,6 +41,19 @@ export function isCabLookOffCenter(yaw: number, pitch: number): boolean {
   );
 }
 
+/**
+ * Détermine si l'écran central affiche la visualisation des portes (rame à l'arrêt
+ * ou portes non verrouillées / ouvertes) au lieu du compteur de vitesse numérique.
+ */
+export function shouldShowStationaryDoorView(
+  speedKmh: number,
+  doorState: string,
+  doorsLocked: boolean
+): boolean {
+  if (doorState !== 'CLOSED' || !doorsLocked) return true;
+  return Math.abs(speedKmh) < 0.8;
+}
+
 export interface CabParallaxParams {
   cabLookYaw: number;
   cabLookPitch: number;
@@ -56,6 +71,10 @@ export interface CabOverlayTransformResult {
   frameTranslateY: number;
   deskTranslateX: number;
   deskTranslateY: number;
+  deskRotateXDeg: number;
+  deskRotateYDeg: number;
+  upperHoodRotateXDeg: number;
+  lowerDeckRotateXDeg: number;
   rotateDeg: number;
   canvasSwayX: number;
   canvasSwayY: number;
@@ -63,8 +82,9 @@ export interface CabOverlayTransformResult {
 
 /**
  * Calcule simultanément le décalage du cadre pare-brise Canvas (montants, visière,
- * essuie-glaces) et celui du pupitre DOM en perspective afin de maintenir un verrouillage
- * spatial parfait à 60 FPS sans déclencher de re-rendus React.
+ * essuie-glaces) et les transformations 3D réelles (perspective + translation + rotations X/Y/Z)
+ * du pupitre massif en deux plans inclinés afin de maintenir un verrouillage spatial
+ * parfait à 60 FPS sans déclencher de re-rendus React.
  */
 export function computeCabOverlayTransform(params: CabParallaxParams): CabOverlayTransformResult {
   const {
@@ -79,13 +99,34 @@ export function computeCabOverlayTransform(params: CabParallaxParams): CabOverla
     viewportH,
   } = params;
 
-  const lookParallaxX = -cabLookYaw * viewportW * CAB_PARALLAX_COEFFS.yawRatio;
-  const lookParallaxY = cabLookPitch * viewportH * CAB_PARALLAX_COEFFS.pitchRatio;
+  const clampedLook = clampCabLook(cabLookYaw, cabLookPitch);
+  const lookParallaxX = -clampedLook.yaw * viewportW * CAB_PARALLAX_COEFFS.yawRatio;
+  const lookParallaxY = clampedLook.pitch * viewportH * CAB_PARALLAX_COEFFS.pitchRatio;
 
   const canvasSwayX = cabSwayX + lookParallaxX + microSwayX * 0.85;
   const canvasSwayY = cabSwayY + lookParallaxY + microSwayY * 0.85;
 
-  const deskExtraY = cabLookPitch * viewportH * (CAB_PARALLAX_COEFFS.pitchRatio * (CAB_PARALLAX_COEFFS.deskPitchBoost - 1));
+  // Quand le conducteur lève la tête (pitch > 0), le pupitre s'abaisse fortement et sort du bas de l'écran.
+  // Quand il baisse la tête (pitch < 0), le pupitre remonte dans la vue en découvrant le tablier bas.
+  const deskLookY =
+    clampedLook.pitch >= 0
+      ? clampedLook.pitch * viewportH * CAB_PARALLAX_COEFFS.deskPitchDropRatio
+      : clampedLook.pitch * viewportH * CAB_PARALLAX_COEFFS.deskPitchLiftRatio;
+
+  // Rotation 3D du meuble entier liée à la tête (haut/bas & gauche/droite)
+  const deskRotateXDeg = clampNumber(-clampedLook.pitch * 30, -14, 16);
+  const deskRotateYDeg = clampNumber(
+    (-clampedLook.yaw / CAB_LOOK_LIMITS.maxYaw) * CAB_PARALLAX_COEFFS.deskMaxYawDeg,
+    -CAB_PARALLAX_COEFFS.deskMaxYawDeg,
+    CAB_PARALLAX_COEFFS.deskMaxYawDeg
+  );
+
+  // Plans physically bolted into the desk:
+  // - Écrans hauts légèrement inclinés vers le conducteur (~12° au neutre)
+  // - Tablier traction/boutons bas incliné en 3D (~24° au neutre, se redresse vers 8° quand on regarde en bas)
+  const pitchFactor = clampedLook.pitch;
+  const upperHoodRotateXDeg = clampNumber(12 + pitchFactor * 18, 4, 22);
+  const lowerDeckRotateXDeg = clampNumber(24 + pitchFactor * 42, 8, 44);
 
   const clampedRollRad = clampNumber(
     rollRad * CAB_PARALLAX_COEFFS.rollScale,
@@ -96,8 +137,12 @@ export function computeCabOverlayTransform(params: CabParallaxParams): CabOverla
   return {
     frameTranslateX: canvasSwayX,
     frameTranslateY: canvasSwayY,
-    deskTranslateX: cabSwayX + lookParallaxX,
-    deskTranslateY: cabSwayY + lookParallaxY + deskExtraY,
+    deskTranslateX: cabSwayX + lookParallaxX * 0.85,
+    deskTranslateY: cabSwayY + deskLookY,
+    deskRotateXDeg: Number(deskRotateXDeg.toFixed(2)),
+    deskRotateYDeg: Number(deskRotateYDeg.toFixed(2)),
+    upperHoodRotateXDeg: Number(upperHoodRotateXDeg.toFixed(2)),
+    lowerDeckRotateXDeg: Number(lowerDeckRotateXDeg.toFixed(2)),
     rotateDeg: (clampedRollRad * 180) / Math.PI,
     canvasSwayX,
     canvasSwayY,

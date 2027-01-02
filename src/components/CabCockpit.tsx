@@ -138,8 +138,12 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
   const sideCamCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cabOverlayRef = useRef<HTMLDivElement | null>(null);
   const cabDeskRef = useRef<HTMLDivElement | null>(null);
+  const cabUpperHoodRef = useRef<HTMLDivElement | null>(null);
+  const cabLowerDeckRef = useRef<HTMLDivElement | null>(null);
   const lastOverlayTransformRef = useRef<string>('');
   const lastDeskTransformRef = useRef<string>('');
+  const lastUpperTransformRef = useRef<string>('');
+  const lastLowerTransformRef = useRef<string>('');
   const lookOffCenterRef = useRef(false);
   const [cabOffCenter, setCabOffCenter] = useState(false);
   const cabRendererRef = useRef(new CabViewRenderer());
@@ -490,10 +494,24 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               }
             }
             if (cabDeskRef.current) {
-              const nextDesk = `translate3d(${xform.deskTranslateX.toFixed(1)}px, ${xform.deskTranslateY.toFixed(1)}px, 0) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
+              const nextDesk = `translate3d(${xform.deskTranslateX.toFixed(1)}px, ${xform.deskTranslateY.toFixed(1)}px, 0) rotateX(${xform.deskRotateXDeg.toFixed(2)}deg) rotateY(${xform.deskRotateYDeg.toFixed(2)}deg) rotate(${xform.rotateDeg.toFixed(3)}deg)`;
               if (nextDesk !== lastDeskTransformRef.current) {
                 lastDeskTransformRef.current = nextDesk;
                 cabDeskRef.current.style.transform = nextDesk;
+              }
+            }
+            if (cabUpperHoodRef.current) {
+              const nextUpper = `rotateX(${xform.upperHoodRotateXDeg.toFixed(2)}deg)`;
+              if (nextUpper !== lastUpperTransformRef.current) {
+                lastUpperTransformRef.current = nextUpper;
+                cabUpperHoodRef.current.style.transform = nextUpper;
+              }
+            }
+            if (cabLowerDeckRef.current) {
+              const nextLower = `rotateX(${xform.lowerDeckRotateXDeg.toFixed(2)}deg)`;
+              if (nextLower !== lastLowerTransformRef.current) {
+                lastLowerTransformRef.current = nextLower;
+                cabLowerDeckRef.current.style.transform = nextLower;
               }
             }
             const offCenter = isCabLookOffCenter(engine.cabLookYaw, engine.cabLookPitch);
@@ -1549,6 +1567,8 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
               snapshot={snapshot}
               overlayTransformRef={cabOverlayRef}
               deskTransformRef={cabDeskRef}
+              upperHoodRef={cabUpperHoodRef}
+              lowerDeckRef={cabLowerDeckRef}
               sideCamCanvasRef={sideCamCanvasRef}
               sideCamCollapsed={sideCamCollapsed}
               onToggleSideCamCollapsed={setSideCamCollapsed}

@@ -41,6 +41,7 @@ interface SAEIVPanelProps {
   onCollisionFinishMission?: () => void;
   onToggleCabBulkheadDoor?: (cab: 'A' | 'B') => void;
   embeddedClassName?: string;
+  embeddedLarge?: boolean;
 }
 
 const ANNOUNCEMENT_PRESETS: { id: string; title: string; subtitle: string }[] = [
@@ -172,6 +173,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
   onCollisionFinishMission,
   onToggleCabBulkheadDoor,
   embeddedClassName,
+  embeddedLarge = false,
 }) => {
   const [activeTab, setActiveTab] = useState<SaeivTab>('MAP');
   const [incidentExpanded, setIncidentExpanded] = useState(false);
@@ -675,7 +677,7 @@ export const SAEIVPanel: React.FC<SAEIVPanelProps> = React.memo(({
     );
   };
 
-  const isEmbedded = Boolean(embeddedClassName);
+  const isEmbedded = Boolean(embeddedClassName) && !embeddedLarge;
 
   return (
     <div

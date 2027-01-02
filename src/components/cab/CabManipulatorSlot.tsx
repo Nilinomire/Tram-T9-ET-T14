@@ -130,7 +130,7 @@ export const CabManipulatorSlot: React.FC<CabManipulatorSlotProps> = React.memo(
 
   const handleRatio = commandToHandleRatio(throttleCommand, isEmergencyBrake);
   const pctVal = Math.round(throttleCommand * 100);
-  const trackH = compact ? 132 : 162;
+  const trackH = compact ? 132 : 148;
 
   return (
     <div
@@ -138,17 +138,17 @@ export const CabManipulatorSlot: React.FC<CabManipulatorSlotProps> = React.memo(
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Metallic engraved plate framing the slotted track */}
+      {/* Recessed heavy brushed-metal engraved plate anchored in the 3D desk */}
       <div
-        className="relative flex items-center gap-1.5 rounded-lg border border-slate-600/80 bg-gradient-to-b from-[#232F43] via-[#1B2536] to-[#141C29] px-2 py-1.5 shadow-[inset_0_2px_5px_rgba(0,0,0,0.65),0_2px_4px_rgba(0,0,0,0.5)]"
+        className="relative flex items-center gap-2 rounded-xl border-2 border-slate-500/75 bg-gradient-to-b from-[#1D283B] via-[#151E2C] to-[#0D131D] px-2.5 py-2 shadow-[inset_0_4px_10px_rgba(0,0,0,0.85),0_1px_0_rgba(255,255,255,0.16)]"
       >
         {/* Left engraved rail scale marks */}
         <div
-          className="flex flex-col justify-between py-1 text-right font-mono-tabular text-[7px] font-bold tracking-wider text-slate-300"
+          className="flex flex-col justify-between py-1 text-right font-mono-tabular text-[8px] font-extrabold tracking-wider text-slate-200"
           style={{ height: trackH }}
         >
           <span className="text-emerald-300">TRACTION</span>
-          <span className="text-slate-400">─</span>
+          <span className="text-slate-500">──</span>
           <button
             type="button"
             onClick={(e) => {
@@ -157,7 +157,7 @@ export const CabManipulatorSlot: React.FC<CabManipulatorSlotProps> = React.memo(
               if (throttleCommand !== 0) triggerHaptic('NEUTRAL');
               onSetCommand(0);
             }}
-            className="cursor-pointer rounded bg-slate-800/80 px-1 py-0.5 text-[7px] font-extrabold text-slate-100 hover:bg-slate-700"
+            className="cursor-pointer rounded border border-slate-600/80 bg-slate-800/90 px-1.5 py-0.5 text-[7.5px] font-extrabold text-slate-100 hover:bg-slate-700"
             title="Ramener au Neutre (erre)"
           >
             NEUTRE
@@ -182,47 +182,53 @@ export const CabManipulatorSlot: React.FC<CabManipulatorSlotProps> = React.memo(
           onPointerCancel={handlePointerUp}
           onKeyDown={handleKeyDown}
           style={{ height: trackH }}
-          className="relative w-12 cursor-ns-resize touch-none rounded-md border border-slate-700/80 bg-[#0A0F17] shadow-[inset_0_2px_8px_rgba(0,0,0,0.9)] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
+          className={`relative cursor-ns-resize touch-none rounded-lg border-2 border-slate-700/90 bg-[#070B11] shadow-[inset_0_4px_12px_rgba(0,0,0,0.95)] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 ${
+            compact ? 'w-14' : 'w-16'
+          }`}
         >
           {/* Central black guide slot */}
-          <div className="pointer-events-none absolute inset-y-2 left-1/2 w-2.5 -translate-x-1/2 rounded-full border border-slate-800 bg-[#04070B]" />
+          <div className="pointer-events-none absolute inset-y-2.5 left-1/2 w-3.5 -translate-x-1/2 rounded-full border border-slate-800 bg-[#020408] shadow-[inset_0_2px_6px_rgba(0,0,0,1)]" />
 
           {/* Neutral horizontal crosshair notch */}
           <div
-            className="pointer-events-none absolute inset-x-1.5 h-[2px] bg-slate-500/70"
+            className="pointer-events-none absolute inset-x-1.5 h-[2.5px] bg-slate-400/80"
             style={{ top: '45.5%' }}
           />
 
           {/* Bottom red emergency detent zone */}
-          <div className="pointer-events-none absolute inset-x-1.5 bottom-1 h-2.5 rounded-sm bg-red-600/35 ring-1 ring-red-500/60" />
+          <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 h-3 rounded-sm bg-red-600/40 ring-1 ring-red-500/70" />
 
           {/* Chrome shaft connecting handle to slot */}
           <div
-            className="pointer-events-none absolute left-1/2 w-2 -translate-x-1/2 rounded-full bg-gradient-to-r from-slate-400 via-slate-100 to-slate-500 shadow"
+            className="pointer-events-none absolute left-1/2 w-2.5 -translate-x-1/2 rounded-full bg-gradient-to-r from-slate-500 via-slate-100 to-slate-600 shadow-md"
             style={{
               top: `${Math.min(45.5, handleRatio * 100)}%`,
               height: `${Math.abs(handleRatio * 100 - 45.5)}%`,
             }}
           />
 
-          {/* Petrol-Teal 3D T-Handle Grip matching reference image */}
+          {/* Oversized Petrol-Teal 3D T-Handle Grip */}
           <div
-            className="pointer-events-none absolute left-1/2 flex w-[52px] -translate-x-1/2 -translate-y-1/2 flex-col items-center transition-[top] duration-75 ease-out"
+            className={`pointer-events-none absolute left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center transition-[top] duration-75 ease-out ${
+              compact ? 'w-[62px]' : 'w-[76px]'
+            }`}
             style={{ top: `${Math.max(8, Math.min(93, handleRatio * 100))}%` }}
           >
-            {/* Ergonomic T-head */}
+            {/* Ergonomic T-head with heavy drop shadow inside slot */}
             <div
-              className={`flex h-6 w-full items-center justify-center rounded-full border shadow-[0_5px_10px_rgba(0,0,0,0.75),inset_0_2px_3px_rgba(255,255,255,0.28)] ${
+              className={`flex w-full items-center justify-center rounded-full border-2 shadow-[0_7px_14px_rgba(0,0,0,0.85),inset_0_2px_4px_rgba(255,255,255,0.34)] ${
+                compact ? 'h-7' : 'h-9'
+              } ${
                 isEmergencyBrake
-                  ? 'border-red-300 bg-gradient-to-b from-red-500 to-red-800 text-white'
+                  ? 'border-red-300 bg-gradient-to-b from-red-500 via-red-600 to-red-900 text-white'
                   : tractionEngaging && throttleCommand > 0.03
-                    ? 'border-amber-200 bg-gradient-to-b from-amber-400 to-amber-700 text-slate-950'
+                    ? 'border-amber-200 bg-gradient-to-b from-amber-300 via-amber-500 to-amber-800 text-slate-950'
                     : isDualis
-                      ? 'border-teal-300/80 bg-gradient-to-b from-[#2A8A96] via-[#1B6470] to-[#0F3F49] text-white'
-                      : 'border-cyan-300/70 bg-gradient-to-b from-[#2E8294] via-[#1D5D6D] to-[#113B47] text-white'
+                      ? 'border-teal-300/85 bg-gradient-to-b from-[#33A0AD] via-[#1C6B78] to-[#0E3C46] text-white'
+                      : 'border-cyan-300/80 bg-gradient-to-b from-[#3594A8] via-[#1F6575] to-[#0F3944] text-white'
               }`}
             >
-              <span className="font-mono-tabular text-[9px] font-black tracking-tight drop-shadow">
+              <span className="font-mono-tabular text-[11px] font-black tracking-tight drop-shadow">
                 {isEmergencyBrake
                   ? 'URG'
                   : tractionEngaging && throttleCommand > 0.03

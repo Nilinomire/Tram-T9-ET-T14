@@ -499,68 +499,105 @@ export function drawCabFrameImpl(
       }
     }
 
-    // Montants de pare-brise trapézoïdaux fidèles à l'inclinaison du pare-brise cabine
-    ctx.fillStyle = '#0B1117';
+    // Montants de pare-brise fins et profilés : vitres latérales 100 % ouvertes sur l'extérieur (aucun bord noir massif)
+    // Montant A gauche (incliné vers l'intérieur du pavillon, bordure joint caoutchouc + arête métallique)
+    const lpTopIn = width * 0.145;
+    const lpTopOut = width * 0.105;
+    const lpBotIn = width * 0.068;
+    const lpBotOut = width * 0.018;
+    const lpBaseY = height * 1.12;
+
+    const leftPillarGrad = ctx.createLinearGradient(lpTopOut, 0, lpTopIn, 0);
+    leftPillarGrad.addColorStop(0, '#101824');
+    leftPillarGrad.addColorStop(0.55, '#1D293B');
+    leftPillarGrad.addColorStop(1, '#0A1019');
+    ctx.fillStyle = leftPillarGrad;
     ctx.beginPath();
-    ctx.moveTo(-width * 0.6, -height * 0.4);
-    ctx.lineTo(width * 0.12, -height * 0.4);
-    ctx.lineTo(width * 0.09, height * 0.03);
-    ctx.lineTo(width * 0.24, height * 0.66);
-    ctx.lineTo(width * 0.26, height * 1.3);
-    ctx.lineTo(-width * 0.6, height * 1.4);
+    ctx.moveTo(lpTopOut, -height * 0.35);
+    ctx.lineTo(lpTopIn, -height * 0.35);
+    ctx.lineTo(lpBotIn, lpBaseY);
+    ctx.lineTo(lpBotOut, lpBaseY);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(71, 85, 105, 0.42)';
+    // Joint vitrage & reflet intérieur du montant gauche
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.5)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(lpTopIn - 2, height * 0.025);
+    ctx.lineTo(lpBotIn - 2, lpBaseY);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.moveTo(width * 0.092, height * 0.03);
-    ctx.lineTo(width * 0.238, height * 0.66);
+    ctx.moveTo(lpTopOut + 1, height * 0.025);
+    ctx.lineTo(lpBotOut + 1, lpBaseY);
     ctx.stroke();
 
-    ctx.fillStyle = '#0B1117';
+    // Montant A droit symétrique
+    const rpTopIn = width * 0.855;
+    const rpTopOut = width * 0.895;
+    const rpBotIn = width * 0.932;
+    const rpBotOut = width * 0.982;
+
+    const rightPillarGrad = ctx.createLinearGradient(rpTopIn, 0, rpTopOut, 0);
+    rightPillarGrad.addColorStop(0, '#0A1019');
+    rightPillarGrad.addColorStop(0.45, '#1D293B');
+    rightPillarGrad.addColorStop(1, '#101824');
+    ctx.fillStyle = rightPillarGrad;
     ctx.beginPath();
-    ctx.moveTo(width * 1.6, -height * 0.4);
-    ctx.lineTo(width * 0.88, -height * 0.4);
-    ctx.lineTo(width * 0.91, height * 0.03);
-    ctx.lineTo(width * 0.77, height * 0.66);
-    ctx.lineTo(width * 0.75, height * 1.3);
-    ctx.lineTo(width * 1.6, height * 1.4);
+    ctx.moveTo(rpTopIn, -height * 0.35);
+    ctx.lineTo(rpTopOut, -height * 0.35);
+    ctx.lineTo(rpBotOut, lpBaseY);
+    ctx.lineTo(rpBotIn, lpBaseY);
     ctx.closePath();
     ctx.fill();
 
+    // Joint vitrage & reflet intérieur du montant droit
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.5)';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(width * 0.908, height * 0.03);
-    ctx.lineTo(width * 0.772, height * 0.66);
+    ctx.moveTo(rpTopIn + 2, height * 0.025);
+    ctx.lineTo(rpBotIn + 2, lpBaseY);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(rpTopOut - 1, height * 0.025);
+    ctx.lineTo(rpBotOut - 1, lpBaseY);
     ctx.stroke();
 
-    // Rétroviseurs extérieurs profilés arrondis gauche & droite
-    const mirrorW = Math.max(18, width * 0.028);
-    const mirrorH = Math.max(36, height * 0.088);
-    const mirrorY = height * 0.135;
-    // Bras + coque gauche discrète
+    // Fin cadre vitre latérale supérieure (jonction pavillon <-> vitres de côté)
+    ctx.fillStyle = '#0F1724';
+    ctx.fillRect(-width * 0.5, -height * 0.35, width * 2.0, height * 0.375);
+
+    // Rétroviseurs extérieurs profilés montés hors des montants A fins
+    const mirrorW = Math.max(18, width * 0.025);
+    const mirrorH = Math.max(36, height * 0.085);
+    const mirrorY = height * 0.16;
+    // Bras + coque gauche
     ctx.strokeStyle = '#1E293B';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(width * 0.08, mirrorY + mirrorH * 0.45);
-    ctx.quadraticCurveTo(width * 0.04, mirrorY + mirrorH * 0.42, width * 0.008, mirrorY + mirrorH * 0.48);
+    ctx.moveTo(width * 0.102, mirrorY + mirrorH * 0.45);
+    ctx.quadraticCurveTo(width * 0.06, mirrorY + mirrorH * 0.42, width * 0.032, mirrorY + mirrorH * 0.48);
     ctx.stroke();
     ctx.fillStyle = '#182230';
     ctx.beginPath();
-    ctx.roundRect(width * 0.006, mirrorY, mirrorW * 0.82, mirrorH, 8);
+    ctx.roundRect(width * 0.015, mirrorY, mirrorW * 0.85, mirrorH, 8);
     ctx.fill();
-    // Bras + coque droite principale
+    // Bras + coque droite
     ctx.beginPath();
-    ctx.moveTo(width * 0.915, mirrorY + mirrorH * 0.45);
-    ctx.quadraticCurveTo(width * 0.96, mirrorY + mirrorH * 0.4, width * 0.988, mirrorY + mirrorH * 0.48);
+    ctx.moveTo(width * 0.898, mirrorY + mirrorH * 0.45);
+    ctx.quadraticCurveTo(width * 0.94, mirrorY + mirrorH * 0.4, width * 0.968, mirrorY + mirrorH * 0.48);
     ctx.stroke();
     ctx.fillStyle = '#182230';
     ctx.beginPath();
-    ctx.roundRect(width * 0.955, mirrorY, mirrorW, mirrorH, 9);
+    ctx.roundRect(width * 0.96, mirrorY, mirrorW * 0.9, mirrorH, 9);
     ctx.fill();
     ctx.fillStyle = '#334155';
     ctx.beginPath();
-    ctx.roundRect(width * 0.958, mirrorY + 4, mirrorW * 0.74, mirrorH - 8, 6);
+    ctx.roundRect(width * 0.962, mirrorY + 4, mirrorW * 0.68, mirrorH - 8, 6);
     ctx.fill();
 
     // Discret badge cabine active en haut à gauche du pare-brise (dégagé du montant incliné)
@@ -568,7 +605,7 @@ export function drawCabFrameImpl(
     const liveT14 = isT14 ? renderer.lastEngine : null;
     const t14Code = liveT14?.t14MissionCode ?? 'T14-A';
     const badgeW = isT14 ? 148 : 96;
-    const badgeX = width * 0.118;
+    const badgeX = width * 0.158;
     ctx.fillStyle =
       damaged
         ? 'rgba(127, 29, 29, 0.9)'

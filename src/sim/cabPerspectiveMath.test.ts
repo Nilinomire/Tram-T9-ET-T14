@@ -11,6 +11,7 @@ import {
   detectManipulatorHaptic,
   isCabLookOffCenter,
   mapManipulatorPointerToCommand,
+  shouldShowStationaryDoorView,
 } from './cabPerspectiveMath';
 
 test('clampCabLook enforces symmetric yaw and ergonomic up/down pitch bounds', () => {
@@ -28,10 +29,10 @@ test('clampCabLook enforces symmetric yaw and ergonomic up/down pitch bounds', (
   assert.equal(isCabLookOffCenter(0, -0.09), true);
 });
 
-test('computeCabOverlayTransform keeps frame and desk aligned with camera look and roll', () => {
-  const upView = computeCabOverlayTransform({
+test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera look, pitch, yaw and roll', () => {
+  const neutral = computeCabOverlayTransform({
     cabLookYaw: 0,
-    cabLookPitch: 0.25,
+    cabLookPitch: 0,
     cabSwayX: 0,
     cabSwayY: 0,
     microSwayX: 0,
@@ -40,13 +41,29 @@ test('computeCabOverlayTransform keeps frame and desk aligned with camera look a
     viewportW: 1200,
     viewportH: 800,
   });
-  // Looking UP slides desk DOWN (+Y) so upper R17 signals & catenary clear cleanly
+  assert.equal(neutral.deskRotateXDeg, 0);
+  assert.equal(neutral.deskRotateYDeg, 0);
+  assert.ok(neutral.lowerDeckRotateXDeg > neutral.upperHoodRotateXDeg);
+
+  const upView = computeCabOverlayTransform({
+    cabLookYaw: 0,
+    cabLookPitch: 0.3,
+    cabSwayX: 0,
+    cabSwayY: 0,
+    microSwayX: 0,
+    microSwayY: 0,
+    rollRad: 0,
+    viewportW: 1200,
+    viewportH: 800,
+  });
+  // Looking UP drops desk far down (+Y) so it exits the bottom edge cleanly
   assert.ok(upView.deskTranslateY > upView.frameTranslateY);
-  assert.ok(upView.frameTranslateY > 0);
+  assert.ok(upView.deskTranslateY > 340);
+  assert.ok(upView.deskRotateXDeg < 0);
 
   const downView = computeCabOverlayTransform({
     cabLookYaw: 0,
-    cabLookPitch: -0.25,
+    cabLookPitch: -0.3,
     cabSwayX: 0,
     cabSwayY: 0,
     microSwayX: 0,
@@ -55,8 +72,10 @@ test('computeCabOverlayTransform keeps frame and desk aligned with camera look a
     viewportW: 1200,
     viewportH: 800,
   });
-  // Looking DOWN moves desk UP (-Y) to show lower console switches & FU button
+  // Looking DOWN moves desk UP (-Y) and flattens lower deck so controls face the driver
   assert.ok(downView.deskTranslateY < 0);
+  assert.ok(downView.lowerDeckRotateXDeg < neutral.lowerDeckRotateXDeg);
+  assert.ok(downView.deskRotateXDeg > 0);
 
   const rightView = computeCabOverlayTransform({
     cabLookYaw: 0.5,
@@ -70,8 +89,19 @@ test('computeCabOverlayTransform keeps frame and desk aligned with camera look a
     viewportH: 800,
   });
   assert.ok(rightView.frameTranslateX < 0);
-  assert.equal(rightView.frameTranslateX, rightView.deskTranslateX);
+  assert.ok(rightView.deskTranslateX < 0);
+  assert.ok(rightView.deskRotateYDeg < 0);
   assert.ok(rightView.rotateDeg > 0 && rightView.rotateDeg < 2);
+});
+
+test('shouldShowStationaryDoorView shows doors when stopped or unlocked and digital speedometer when moving', () => {
+  assert.equal(shouldShowStationaryDoorView(0, 'OPEN', false), true);
+  assert.equal(shouldShowStationaryDoorView(0, 'CLOSED', true), true);
+  assert.equal(shouldShowStationaryDoorView(0.4, 'CLOSED', true), true);
+  assert.equal(shouldShowStationaryDoorView(12, 'OPEN', false), true);
+  assert.equal(shouldShowStationaryDoorView(12, 'CLOSED', false), true);
+  assert.equal(shouldShowStationaryDoorView(1.2, 'CLOSED', true), false);
+  assert.equal(shouldShowStationaryDoorView(45, 'CLOSED', true), false);
 });
 
 test('mapManipulatorPointerToCommand maps top traction, neutral deadband, progressive braking, and emergency slot', () => {

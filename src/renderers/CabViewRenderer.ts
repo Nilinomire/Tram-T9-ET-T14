@@ -1979,9 +1979,9 @@ export class CabViewRenderer {
       items.push({ dist: p.rz + distBias, draw });
     };
 
-    // Immeubles & arbres avenue tous les 24m (cull derrière caméra en conduite pour MediaTek)
+    // Immeubles & arbres avenue tous les 24m (garde les vitres latérales pleinement peuplées)
     const sceneryMaxDist = Math.min(isMirrorView ? 185 : 260, maxDrawDist);
-    const sceneryMinRz = (isDriving && Math.abs(engine.cabLookYaw) < 0.7) || isMirrorView ? -18 : -32;
+    const sceneryMinRz = isMirrorView ? -18 : -30;
     const firstProp = Math.ceil(minRenderS / 24) * 24;
     let scenerySegIdx = 0;
     const segLenScenery = segments.length;
