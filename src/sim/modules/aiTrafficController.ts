@@ -89,6 +89,11 @@ import {
 } from './constants';
 import { PassengerManager } from './passengerManager';
 import { TrafficManager } from './trafficManager';
+import {
+  PARALLEL_TRAFFIC_CONFIG,
+  getParallelTrafficDensity,
+  shouldParallelCarWaitAtIntersection,
+} from '../roadTrafficConfig';
 import { WEATHER_PROFILES, WeatherManager } from './weatherManager';
 import {
   AccidentRecoveryState,
@@ -399,7 +404,7 @@ export function updateAntiBugWatchdogImpl(engine: TramSimulationEngine, dt: numb
 
 export function initParallelTrafficImpl(engine: TramSimulationEngine, _playerStartS: number) {
     engine.parallelCars = [];
-    const density = engine.realismLevel === 'CALM' ? 28 : engine.realismLevel === 'INTENSE' ? 72 : 48;
+    const density = getParallelTrafficDensity(engine.realismLevel);
     const span = Math.max(1200, engine.routeLengthM - 160);
     // 4 voies parallèles hors gabarit quais [-8.95, +5.35] :
     // Gauche (-s) : -10.4 (rapide), -12.9 (bus/droite) | Droite (+s) : +7.8 (rapide), +11.6 (bus/droite)
@@ -455,15 +460,16 @@ export function updateParallelTrafficImpl(engine: TramSimulationEngine, dt: numb
 
       let stopForIx = false;
       for (const ix of engine.intersections) {
-        if (ix.kind !== 'INTERSECTION') continue;
         const d = (ix.s - car.s) * car.dir;
-        if (ix.isRoundabout) {
-          const rbR = ix.roundaboutRadiusM ?? 38;
-          if (d > rbR + 2 && d < rbR + 22 && ix.phase !== 'ROAD_GREEN') {
-            stopForIx = true;
-            break;
-          }
-        } else if (d > 4 && d < 28 && ix.phase !== 'ROAD_GREEN') {
+        if (
+          shouldParallelCarWaitAtIntersection({
+            ixKind: ix.kind,
+            ixPhase: ix.phase,
+            forwardDistM: d,
+            isRoundabout: Boolean(ix.isRoundabout),
+            roundaboutRadiusM: ix.roundaboutRadiusM,
+          })
+        ) {
           stopForIx = true;
           break;
         }
@@ -484,18 +490,25 @@ export function updateParallelTrafficImpl(engine: TramSimulationEngine, dt: numb
         }
       }
 
-      const cruiseSpd = car.type === 'BUS_RATP' ? 9.6 : car.type === 'VAN' ? 11.4 : 12.6;
+      const cruiseSpd =
+        car.type === 'BUS_RATP'
+          ? PARALLEL_TRAFFIC_CONFIG.cruiseBusMs
+          : car.type === 'VAN'
+            ? PARALLEL_TRAFFIC_CONFIG.cruiseVanMs
+            : PARALLEL_TRAFFIC_CONFIG.cruiseSedanMs;
       let targetSpd = stopForIx ? 0 : cruiseSpd;
-      if (minLeadGap < 11.5) {
+      if (minLeadGap < PARALLEL_TRAFFIC_CONFIG.leadStopGapM) {
         targetSpd = 0;
-      } else if (minLeadGap < 23 && leadCarSpeed !== null) {
+      } else if (minLeadGap < PARALLEL_TRAFFIC_CONFIG.leadSlowGapM && leadCarSpeed !== null) {
         targetSpd = Math.min(targetSpd, Math.max(0, leadCarSpeed * 0.92));
       }
 
       car.braking = targetSpd < car.speedMs - 0.8 || (targetSpd === 0 && car.speedMs < 0.6);
-      const accelRate = targetSpd < car.speedMs ? 4.4 : 2.6;
+      const accelRate = targetSpd < car.speedMs ? 4.4 : 2.3;
       car.speedMs += (targetSpd - car.speedMs) * Math.min(1, effDt * accelRate);
-      if ((stopForIx || minLeadGap < 11.5) && car.speedMs < 0.25) car.speedMs = 0;
+      if ((stopForIx || minLeadGap < PARALLEL_TRAFFIC_CONFIG.leadStopGapM) && car.speedMs < 0.25) {
+        car.speedMs = 0;
+      }
       car.s += car.dir * car.speedMs * effDt;
 
       if (car.s > engine.routeLengthM - 80) {

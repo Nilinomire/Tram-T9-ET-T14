@@ -58,7 +58,7 @@ test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera lo
   });
   // Looking UP drops desk far down (+Y) so it exits the bottom edge cleanly
   assert.ok(upView.deskTranslateY > upView.frameTranslateY);
-  assert.ok(upView.deskTranslateY > 340);
+  assert.ok(upView.deskTranslateY > 440);
   assert.ok(upView.deskRotateXDeg < 0);
 
   const downView = computeCabOverlayTransform({
@@ -78,7 +78,7 @@ test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera lo
   assert.ok(downView.deskRotateXDeg > 0);
 
   const rightView = computeCabOverlayTransform({
-    cabLookYaw: 0.5,
+    cabLookYaw: 0.6,
     cabLookPitch: 0,
     cabSwayX: 2,
     cabSwayY: -1,
@@ -88,10 +88,26 @@ test('computeCabOverlayTransform keeps frame and 3D desk anchored with camera lo
     viewportW: 1200,
     viewportH: 800,
   });
-  assert.ok(rightView.frameTranslateX < 0);
-  assert.ok(rightView.deskTranslateX < 0);
-  assert.ok(rightView.deskRotateYDeg < 0);
+  // Strict world-space separation: turning head RIGHT shifts the entire desk strongly LEFT out of view
+  assert.ok(rightView.frameTranslateX < -450);
+  assert.ok(rightView.deskTranslateX < -450);
+  assert.ok(Math.abs(rightView.deskTranslateX - (rightView.frameTranslateX)) < 2);
+  assert.ok(rightView.deskRotateYDeg < -20);
   assert.ok(rightView.rotateDeg > 0 && rightView.rotateDeg < 2);
+
+  const leftView = computeCabOverlayTransform({
+    cabLookYaw: -0.6,
+    cabLookPitch: 0,
+    cabSwayX: 0,
+    cabSwayY: 0,
+    microSwayX: 0,
+    microSwayY: 0,
+    rollRad: 0,
+    viewportW: 1200,
+    viewportH: 800,
+  });
+  assert.ok(leftView.deskTranslateX > 450);
+  assert.ok(leftView.deskRotateYDeg > 20);
 });
 
 test('shouldShowStationaryDoorView shows doors when stopped or unlocked and digital speedometer when moving', () => {

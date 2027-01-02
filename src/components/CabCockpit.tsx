@@ -1291,23 +1291,24 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
                 </div>
               )}
 
-              {/* Bouton Recentrer la caméra cabine dès qu'on a regardé sur les côtés / haut / bas */}
-              {cabOffCenter && (
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
-                    engine.resetCabLook();
-                    lookOffCenterRef.current = false;
-                    setCabOffCenter(false);
-                  }}
-                  className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-[#0E1622]/90 px-2.5 py-1 text-[11px] font-semibold text-sky-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
-                >
-                  <Compass className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Recentrer vue</span>
-                </button>
-              )}
             </div>
+          )}
+
+          {/* Bouton discret Recentrer la tête (coin bas-droit, jamais recouvert par la check-list ou les alertes PCC) */}
+          {!isWalking && cabOffCenter && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                engine.resetCabLook();
+                lookOffCenterRef.current = false;
+                setCabOffCenter(false);
+              }}
+              className="pointer-events-auto absolute bottom-3 right-3 z-30 flex items-center gap-1.5 rounded-lg border border-sky-400/55 bg-[#0E1622]/92 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 shadow-lg transition hover:bg-slate-800 active:scale-95"
+            >
+              <Compass className="h-3.5 w-3.5 text-sky-400" />
+              <span>Recentrer la tête</span>
+            </button>
           )}
 
           {/* Alert / Infraction Toast */}
@@ -1417,7 +1418,7 @@ export const CabCockpit: React.FC<CabCockpitProps> = ({
             careerTracker.isDepotMission &&
             !careerTracker.depotChecklistComplete &&
             snapshot.status === 'RUNNING' && (
-              <div className="pointer-events-auto absolute left-3 top-3 z-20 w-[236px] rounded-xl border border-sky-400/55 bg-[#0B1117]/92 p-3 shadow-xl">
+              <div className="pointer-events-auto absolute left-[92px] top-12 z-20 w-[224px] rounded-xl border border-sky-400/55 bg-[#0B1117]/92 p-2.5 shadow-xl lg:left-[136px] lg:top-3 lg:w-[236px] lg:p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-sky-300">
                     <ClipboardCheck className="h-3.5 w-3.5" />

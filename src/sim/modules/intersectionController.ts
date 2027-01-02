@@ -98,6 +98,7 @@ import {
 } from './constants';
 import { PassengerManager } from './passengerManager';
 import { TrafficManager } from './trafficManager';
+import { CROSSING_TRAFFIC_CONFIG, shouldCrossingCarWaitAtRed } from '../roadTrafficConfig';
 import { WEATHER_PROFILES, WeatherManager } from './weatherManager';
 import {
   AccidentRecoveryState,
@@ -457,8 +458,8 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
 
     for (let ixIdx = 0; ixIdx < engine.intersections.length; ixIdx++) {
       const ix = engine.intersections[ixIdx];
-      if (engine.sandbox.timeScale >= 12 && ix.kind === 'INTERSECTION' && !ix.isT3aCrossing && ix.vehicles.length > 0) {
-        // Purge les véhicules routiers non immobilisés pour éviter qu'une voiture figée sur les rails ne bloque les feux à >= x12
+      if (engine.sandbox.timeScale >= CROSSING_TRAFFIC_CONFIG.fastTimeScaleCutoff && ix.kind === 'INTERSECTION' && !ix.isT3aCrossing && ix.vehicles.length > 0) {
+        // Purge les véhicules routiers non immobilisés uniquement à très haute vitesse de simulation (>= x24)
         let hasNormalVeh = false;
         for (let vi = 0; vi < ix.vehicles.length; vi++) {
           if (!ix.vehicles[vi].strandedOnRails) {
@@ -2529,8 +2530,8 @@ export function updateIntersectionsImpl(engine: TramSimulationEngine, dt: number
         }
       }
 
-      // Tout le monde vit sur l'ensemble de la ligne (trafic routier coupé aux vitesses rapides >= x12 pour stabilité)
-      if (engine.sandbox.timeScale < 12) {
+      // Tout le monde vit sur l'ensemble de la ligne (trafic routier maintenu jusqu'à x24 pour des files réalistes)
+      if (engine.sandbox.timeScale < CROSSING_TRAFFIC_CONFIG.fastTimeScaleCutoff) {
         if (ix.kind === 'INTERSECTION' && !ix.isT3aCrossing) {
           const isNearVehUpdate =
             Math.abs(ix.s - camS) <= 320 ||
@@ -2606,8 +2607,10 @@ export function updateIntersectionVehiclesImpl(engine: TramSimulationEngine, ix:
       }
 
       ix.spawnCooldown -= dt;
-      if (ix.spawnCooldown <= 0 && ix.vehicles.length < 11) {
-        ix.spawnCooldown = 1.45 + Math.random() * 1.75;
+      if (ix.spawnCooldown <= 0 && ix.vehicles.length < CROSSING_TRAFFIC_CONFIG.maxVehiclesRoundabout) {
+        ix.spawnCooldown =
+          CROSSING_TRAFFIC_CONFIG.spawnCooldownRoundaboutBaseSec +
+          Math.random() * CROSSING_TRAFFIC_CONFIG.spawnCooldownRoundaboutJitterSec;
         const armSide: 1 | -1 = Math.random() > 0.5 ? 1 : -1;
         const laneIdx: 0 | 1 = Math.random() > 0.42 ? 0 : 1;
         const laneR = getRoundaboutLaneRadius(rbRadius, laneIdx);
@@ -2863,14 +2866,46 @@ export function updateIntersectionVehiclesImpl(engine: TramSimulationEngine, ix:
 
     const stopLineOffset = ix.isLevelCrossing ? 6.8 : 7.5; // meters from track center
 
-    // Spawn new cars periodically (trafic routier plus riche)
+    // Amorçage initial de véhicules en approche pour que les carrefours soient immédiatement vivants
+    if (ix.vehicles.length === 0) {
+      const types: RoadVehicle['type'][] = ['SEDAN', 'SEDAN', 'SUV', 'VAN', 'BUS'];
+      for (let sIdx = 0; sIdx < CROSSING_TRAFFIC_CONFIG.initialSeedCarsRegular; sIdx++) {
+        const lane: 0 | 1 = sIdx % 2 === 0 ? 0 : 1;
+        const slot = Math.floor(sIdx / 2);
+        const startX =
+          lane === 0
+            ? -(18 + slot * 16 + Math.random() * 6)
+            : 18 + slot * 16 + Math.random() * 6;
+        const type = types[Math.floor(Math.random() * types.length)];
+        ix.vehicles.push({
+          id: `veh-${engine.vehicleSeq++}`,
+          lane,
+          lateralPos: startX,
+          speedMs: roadIsGreen ? (type === 'BUS' ? 6.5 : 8.2) : 0,
+          maxSpeedMs:
+            type === 'BUS'
+              ? CROSSING_TRAFFIC_CONFIG.cruiseBusMs
+              : CROSSING_TRAFFIC_CONFIG.cruiseSedanMs,
+          lengthM: type === 'BUS' ? 9.5 : type === 'VAN' ? 5.2 : 4.3,
+          color: CAR_COLORS[engine.vehicleSeq % CAR_COLORS.length],
+          type,
+          braking: !roadIsGreen,
+          honkedAt: false,
+        });
+      }
+    }
+
+    // Génération dense et continue de voitures/bus qui restent longtemps et forment de vraies files aux feux
     ix.spawnCooldown -= dt;
-    if (ix.spawnCooldown <= 0 && ix.vehicles.length < 8) {
-      ix.spawnCooldown = 1.5 + Math.random() * 2.1;
+    if (ix.spawnCooldown <= 0 && ix.vehicles.length < CROSSING_TRAFFIC_CONFIG.maxVehiclesRegular) {
+      ix.spawnCooldown =
+        CROSSING_TRAFFIC_CONFIG.spawnCooldownRegularBaseSec +
+        Math.random() * CROSSING_TRAFFIC_CONFIG.spawnCooldownRegularJitterSec;
       const lane: 0 | 1 = Math.random() > 0.5 ? 0 : 1;
-      const spawnX = lane === 0 ? -42 : 42;
+      const spawnX =
+        lane === 0 ? -CROSSING_TRAFFIC_CONFIG.spawnLateralM : CROSSING_TRAFFIC_CONFIG.spawnLateralM;
       const blocked = ix.vehicles.some(
-        (v) => v.lane === lane && Math.abs(v.lateralPos - spawnX) < 11
+        (v) => v.lane === lane && Math.abs(v.lateralPos - spawnX) < CROSSING_TRAFFIC_CONFIG.spawnClearanceM
       );
       if (!blocked) {
         const types: RoadVehicle['type'][] = ['SEDAN', 'SEDAN', 'SUV', 'VAN', 'BUS'];
@@ -2879,8 +2914,11 @@ export function updateIntersectionVehiclesImpl(engine: TramSimulationEngine, ix:
           id: `veh-${engine.vehicleSeq++}`,
           lane,
           lateralPos: spawnX,
-          speedMs: 11,
-          maxSpeedMs: type === 'BUS' ? 10 : 12.8,
+          speedMs: type === 'BUS' ? 7.8 : 9.4,
+          maxSpeedMs:
+            type === 'BUS'
+              ? CROSSING_TRAFFIC_CONFIG.cruiseBusMs
+              : CROSSING_TRAFFIC_CONFIG.cruiseSedanMs,
           lengthM: type === 'BUS' ? 9.5 : type === 'VAN' ? 5.2 : 4.3,
           color: CAR_COLORS[engine.vehicleSeq % CAR_COLORS.length],
           type,
@@ -2931,14 +2969,18 @@ export function updateIntersectionVehiclesImpl(engine: TramSimulationEngine, ix:
 
       let shouldStop = false;
 
-      // Check red/amber light or closing barrier before stop line
-      const stopDetectSpan = ix.isLevelCrossing ? 36 : 28;
-      if (!roadIsGreen && distToStopLine > -0.3 && distToStopLine < stopDetectSpan) {
-        if (roadIsAmber && distToStopLine < 4.5 && veh.speedMs > 8 && !veh.honkedAt) {
-          shouldStop = false;
-        } else {
-          shouldStop = true;
-        }
+      // Check red/amber light or closing barrier before stop line (longue détection pour les files denses)
+      if (
+        shouldCrossingCarWaitAtRed({
+          roadIsGreen,
+          roadIsAmber,
+          distToStopLineM: distToStopLine,
+          speedMs: veh.speedMs,
+          isLevelCrossing: Boolean(ix.isLevelCrossing),
+          honkedAt: veh.honkedAt,
+        })
+      ) {
+        shouldStop = true;
       }
 
       // Ne s'arrêter pour un tram pendant ROAD_GREEN que si une rame occupe physiquement la traversée ;
@@ -3012,13 +3054,13 @@ export function updateIntersectionVehiclesImpl(engine: TramSimulationEngine, ix:
           shouldStop = true;
         }
 
-        // Check car ahead in same lane
+        // Check car ahead in same lane (file serrée et réaliste derrière les feux rouges)
         for (let j = 0; j < ix.vehicles.length; j++) {
           if (i === j) continue;
           const other = ix.vehicles[j];
           if (other.lane !== veh.lane) continue;
           const gap = (other.lateralPos - veh.lateralPos) * dir - (other.lengthM + veh.lengthM) * 0.5;
-          if (gap > 0 && gap < 8.5 && !insideRailsBox) {
+          if (gap > 0 && gap < CROSSING_TRAFFIC_CONFIG.queueGapM && !insideRailsBox) {
             shouldStop = true;
             break;
           }
@@ -3033,13 +3075,13 @@ export function updateIntersectionVehiclesImpl(engine: TramSimulationEngine, ix:
         veh.braking = false;
         veh.speedMs = Math.min(
           veh.maxSpeedMs,
-          veh.speedMs + (insideRailsBox || veh.forceClearRails ? 7.2 : 3.6) * dt
+          veh.speedMs + (insideRailsBox || veh.forceClearRails ? 7.2 : 3.2) * dt
         );
       }
 
       veh.lateralPos += dir * veh.speedMs * dt;
 
-      if (Math.abs(veh.lateralPos) > 52) {
+      if (Math.abs(veh.lateralPos) > CROSSING_TRAFFIC_CONFIG.despawnLateralM) {
         ix.vehicles.splice(i, 1);
       }
     }
